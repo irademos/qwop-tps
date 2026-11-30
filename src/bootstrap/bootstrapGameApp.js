@@ -12077,6 +12077,24 @@ async function initCore(runtimeContext) {
       _phoneBuzz('kill');
     },
     onFree: () => town?.feed?.('It shook free of the arrow.'),
+    // The jaguar shark (src/town/diveShark.js)
+    onSharkAppear: () => town?.feed?.('Something big is circling out there…'),
+    onSharkBite: (at, damage = 1) => {
+      if (playerDead) return;
+      window.localHealth = Math.max(0, statsState.health - damage);
+      spawnBloodBurst(scene, at, { groundY: at.y - 3, intensity: 1 });
+      _townSfx('hit', at);
+      _phoneBuzz('hit');
+    },
+    onSharkHit: (at) => {
+      audioManager.playSound?.('splash', { volume: 0.5, at });
+      _phoneBuzz('hit');
+      town?.feed?.('Speared the shark — hold on!');
+    },
+    onSnap: () => {
+      _phoneBuzz('hit');
+      town?.feed?.('The string snapped!');
+    },
     onChange: () => { playerControls?.refreshActionButtons?.(); _phoneSwordStatusNow?.(); },
     onDive: (c) => {
       const level = _activeMap?.water?.(c.x, c.z);
