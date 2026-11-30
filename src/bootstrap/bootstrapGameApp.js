@@ -12095,6 +12095,21 @@ async function initCore(runtimeContext) {
       _phoneBuzz('hit');
       town?.feed?.('The string snapped!');
     },
+    // The night octopus under water (src/town/diveOctopus.js)
+    onOctopusAppear: () => town?.feed?.('Something with many arms is coming through the dark…'),
+    onOctopusArrive: () => town?.feed?.('An octopus! Spear it with an arrow before its tentacles get you.'),
+    onOctopusStrike: (at, damage = 1) => {
+      if (playerDead) return;
+      window.localHealth = Math.max(0, statsState.health - damage);
+      audioManager.playSound?.('splash', { volume: 0.5, at });
+      _townSfx('hit', at);
+      _phoneBuzz('hit');
+    },
+    onOctopusHit: (at) => {
+      audioManager.playSound?.('splash', { volume: 0.5, at });
+      _phoneBuzz('hit');
+      town?.feed?.('Speared the octopus — hold on!');
+    },
     onChange: () => { playerControls?.refreshActionButtons?.(); _phoneSwordStatusNow?.(); },
     onDive: (c) => {
       const level = _activeMap?.water?.(c.x, c.z);

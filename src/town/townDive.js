@@ -37,6 +37,9 @@
 // bite (ctx.onBite) and it's off. An arrow on its string hitting it first sticks: it bolts, and
 // the player's dragged along behind on the string (`towed` — kept within the string's length of
 // the arrow, turned to face it, both hands on the string) till it snaps (ctx.onSnap).
+// At night the octopus (diveOctopus.js) comes instead now and then: it swims in to just off them
+// and attacks with its tentacles (ctx.onOctopusStrike) — a few times, then it's off; an arrow in
+// it first and it drags them off behind it the shark's way (the speared one: `shot.tower`).
 //
 // The controls side: PlayerControls.ride { y, yaw, pitch, pivot, camPitch } + holdStill (like
 // the broom), `diveAnim` for the clip (src/controls/controls.js).
@@ -44,6 +47,7 @@
 import * as THREE from 'three';
 import { createGoldenFishMesh, createKoiFishMesh } from '../items/fishModels.js';
 import { createDiveShark } from './diveShark.js';
+import { createDiveOctopus } from './diveOctopus.js';
 
 // ── Movement ──
 const SWIM_SPEED = 2.4;         // m/s holding Dive
@@ -354,6 +358,8 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  *   putAway() → put whatever's in hand away, getNight() → 0…1,
  *   onChange() → the buttons / phone status, onDive(center) → a splash going under,
  *   the shark: onSharkAppear(), onSharkBite(mouthPos, damage), onSharkHit(at), onSnap(at),
+ *   the night octopus: onOctopusAppear(), onOctopusArrive(at), onOctopusStrike(at, damage),
+ *     onOctopusHit(at), onOctopusLeave(),
  * }
  */
 export function createTownDive(ctx) {
@@ -378,6 +384,15 @@ export function createTownDive(ctx) {
     getBottom: (x, z, level) => bottomAt(x, z, level),
     onAppear: () => ctx.onSharkAppear?.(),
     onBite: (at, damage) => ctx.onSharkBite?.(at, damage),
+  });
+  const octopus = createDiveOctopus({
+    scene: ctx.scene,
+    getWaterLevel: ctx.getWaterLevel,
+    getBottom: (x, z, level) => bottomAt(x, z, level),
+    onAppear: () => ctx.onOctopusAppear?.(),
+    onArrive: (at) => ctx.onOctopusArrive?.(at),
+    onStrike: (at, damage) => ctx.onOctopusStrike?.(at, damage),
+    onLeave: () => ctx.onOctopusLeave?.(),
   });
 
   const pivot = () => PIVOT * (ctx.heightScale?.() || 1);
@@ -452,7 +467,7 @@ export function createTownDive(ctx) {
   const setReelHands = (on) => {
     const pm = ctx.getPlayerModel();
     if (on) {
-      const f = shot?.fish ?? (shot?.phase === 'towed' ? shark : null);
+      const f = shot?.fish ?? (shot?.phase === 'towed' ? shot.tower : null);
       if (!pm || !f) return false;
       const h = ctx.heightScale?.() || 1;
       // (toward the fish in the body's own frame, kept in front of the chest)
@@ -499,7 +514,7 @@ export function createTownDive(ctx) {
     if (!shot) return;
     disposeArrow(shot.mesh);
     if (shot.fish) { look.removeFish(shot.fish); setReel(false); }
-    if (shot.phase === 'towed') { shark.release(); gyroRebase(); }
+    if (shot.phase === 'towed') { shot.tower.release(); gyroRebase(); }
     shot = null;
     line.visible = false;
     ctx.onChange?.();
@@ -526,16 +541,17 @@ export function createTownDive(ctx) {
       _prev.copy(s.pos);
       s.vel.multiplyScalar(Math.exp(-SHOT_DRAG * dt));
       s.pos.addScaledVector(s.vel, dt);
-      const hitShark = shark.hitBy(_prev, s.pos);
-      const f = hitShark ? null : look.takeFishOn(_prev, s.pos);
-      if (hitShark) {
-        // Into the shark: the arrow sticks in it and it bolts, dragging them along the string
+      const tower = shark.hitBy(_prev, s.pos) ? shark : octopus.hitBy(_prev, s.pos) ? octopus : null;
+      const f = tower ? null : look.takeFishOn(_prev, s.pos);
+      if (tower) {
+        // Into the shark / octopus: the arrow sticks in it and it bolts, dragging them along the string
         s.phase = 'towed';
+        s.tower = tower;
         s.mesh.position.copy(s.pos);
-        shark.holder.attach(s.mesh);
+        tower.holder.attach(s.mesh);
         s.rope = THREE.MathUtils.clamp(s.pos.distanceTo(center), TOW_ROPE_MIN, STRING_LEN);
-        shark.hook(center);
-        ctx.onSharkHit?.(s.pos);
+        tower.hook(center);
+        if (tower === shark) ctx.onSharkHit?.(s.pos); else ctx.onOctopusHit?.(s.pos);
         ctx.onChange?.();
       } else if (f) {
         // Speared: the arrow stays in it (moved with it from now on), the reel comes up
@@ -557,8 +573,8 @@ export function createTownDive(ctx) {
         if (s.phase === 'fly') s.mesh.lookAt(_look.copy(s.pos).add(s.vel));
       }
     } else if (s.phase === 'towed') {
-      // (the shark's done dragging them: the string snaps)
-      if (!shark.isTowing()) {
+      // (the shark / octopus is done dragging them: the string snaps)
+      if (!s.tower.isTowing()) {
         s.mesh.getWorldPosition(_to);
         cutLine();
         ctx.onSnap?.(_to);
@@ -641,7 +657,7 @@ export function createTownDive(ctx) {
     baseYaw = ride.yaw;
     stickPitch = aimPitch;
   }
-  // Dragged by the speared shark: kept within the string's length of the arrow, turned to face it
+  // Dragged by the speared shark / octopus: kept within the string's length of the arrow, turned to face it
   const _towAt = new THREE.Vector3();
   const tow = (dt, c, pos) => {
     shot.mesh.getWorldPosition(_towAt);
@@ -766,9 +782,11 @@ export function createTownDive(ctx) {
       head.set(center.x + Math.sin(ride.yaw) * Math.cos(aimPitch) * 0.45,
         center.y + Math.sin(aimPitch) * 0.45 + 0.1, center.z + Math.cos(ride.yaw) * Math.cos(aimPitch) * 0.45);
       const sdt = Math.min(Math.max(dt || 0, 0), 0.1);
-      shark.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night: ctx.getNight?.() ?? 0 });
+      const night = ctx.getNight?.() ?? 0;
+      shark.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: octopus.isHere() });
+      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: shark.isHere() });
       if (under) updateShot(sdt);
-      look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night: ctx.getNight?.() ?? 0, swimSpeed: speed, heading: ride.yaw });
+      look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night, swimSpeed: speed, heading: ride.yaw });
     },
     setHeld(on) {
       held = !!on;
@@ -788,11 +806,12 @@ export function createTownDive(ctx) {
     hasQuestFish: (id) => look.hasQuestFish(id),
     questFishPos: (id) => look.questFishPos(id),
     clearQuestFish: () => look.clearQuestFish(),
-    clear() { end(); held = false; look.clear(); shark.clear(); },
-    /** Being dragged by a speared shark. */
+    clear() { end(); held = false; look.clear(); shark.clear(); octopus.clear(); },
+    /** Being dragged by a speared shark / octopus. */
     isTowed: () => shot?.phase === 'towed',
     debug: () => ({ under, held, speed, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
-      shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw) }),
+      shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
+      octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw) }),
   };
 }
