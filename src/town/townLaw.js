@@ -365,24 +365,39 @@ export function installTownLaw(T, ctx) {
     });
   };
   // The cell is in the jail house's room (townRooms.js): it's drawn while the player's in there
+  // (the jail a ruin — townRebuild.js: the cage of bars outside it instead, out in the street)
   const startJail = () => {
-    T.jail = { left: JAIL_S };
+    const cage = T.jailCage?.() ?? null;
+    T.jail = { left: JAIL_S, cage: !!cage };
     if (T.layout.props.door) T.layout.props.door.rotation.y = 0;
     const sheriff = T.npcs.find((n) => n.alive && n.role === 'sheriff');
     if (sheriff) T.remember(sheriff, 'jailed');
-    T.inRoom = 'jail';
-    T.rooms.setInside('jail');
-    ctx.setPositionConstraint(T.rooms.constrainToCell);
+    if (cage) {
+      T.inRoom = null;
+      ctx.setPositionConstraint(T.constrainToCage);
+      T.refreshObstacles?.(); // (its bars no wall to the one inside)
+    } else {
+      T.inRoom = 'jail';
+      T.rooms.setInside('jail');
+      ctx.setPositionConstraint(T.rooms.constrainToCell);
+    }
     renderJail();
   };
   // Out of the cell (still in the jail house: walked out through its door)
   const endJail = (text) => {
     if (!T.jail) return;
+    const caged = T.jail.cage;
     T.jail = null;
     T.jailChip.classList.add('hidden');
     T.feedLine(text);
     const p = T.playerPos();
-    if (T.rooms.roomAt(p.x, p.z) === 'jail') {
+    if (caged) {
+      // (out of the cage's door, into the street)
+      ctx.setPositionConstraint(null);
+      const out = T.jailCageDoor?.();
+      if (out) ctx.teleport(out.x, out.z, out.yaw);
+      T.refreshObstacles?.();
+    } else if (T.rooms.roomAt(p.x, p.z) === 'jail') {
       const out = T.rooms.outsideCell();
       ctx.teleport(out.x, out.z, 0);
       T.inRoom = 'jail';

@@ -307,6 +307,17 @@ export const NIGHT_RAID_HOURS = [22, 4];    // the raid sets off at the first, n
 export const NIGHT_RAID_ACTS = 2;           // break-ins / robberies / fields each raider does in a night
 export const NIGHT_RAID_STAY = 1;           // bandits (the chief first) who stay to watch the camp
 export const RAID_PLAYER_HOUSE_CHANCE = 0.35; // a night a player's (bought) house is one of the break-ins
+// Wrecking (townRebuild.js): a raid of WRECK_MIN_RAIDERS or more bandits tears down a building —
+// one more for every WRECK_PER_RAIDERS past that, at most WRECK_MAX a night (a townsperson's home,
+// the shop, the jail); a raider smashes at it WRECK_S, the building's owner rebuilds it with
+// REBUILD_WOOD wood brought to the rubble (the job pays REBUILD_REWARD)
+export const WRECK_MIN_RAIDERS = 5;
+export const WRECK_PER_RAIDERS = 4;
+export const WRECK_MAX = 3;
+export const WRECK_S = [9, 13];
+export const REBUILD_WOOD = 30;
+export const REBUILD_REWARD = 60;
+export const REBUILD_S = 8;                 // s the owner works at the rubble (in a cloud of smoke) before it stands again
 export const BURGLE_S = [4, 7];             // s a burglar spends inside
 export const BURGLE_SHARE = 0.3;            // of a townsperson's money a break-in takes…
 export const BURGLE_MAX = 15;               // …at most

@@ -45,7 +45,12 @@ export function installTownMarket(T, ctx) {
   let offerOpen = null;
 
   // ── The spots: { key, indoor, room, x, z (its middle), keeper, customer } (world) ──
+  // (the shop torn down — townRebuild.js: nobody sells in it, only out at the market stalls)
   const spots = () => {
+    const all = allSpots();
+    return T.isRuined?.('shop') ? all.filter((s) => !s.indoor) : all;
+  };
+  const allSpots = () => {
     if (spotsCache || !T.layout) return spotsCache ?? [];
     const out = (T.layout.places.marketStalls ?? []).map((st) => ({ ...st, indoor: false, room: null }));
     for (const sp of SHOP_SELL_SPOTS) {

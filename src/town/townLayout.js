@@ -420,7 +420,14 @@ export function installTownLayout(T, ctx) {
     // The fishing spot (one for now): the shore spot nearest the middle — the first fisher's too
     const fishSpot = shore[0] ?? null;
     const places = {
-      center: C, market, marketStalls, shops, rooms, merchantSpot, customerSpot, fire, jail: jailPos, jailYaw, officeSpot,
+      center: C, market, marketStalls, shops, rooms, fire,
+      // (the shop / the jail torn down by the bandits — townRebuild.js: the weaponsmith by its
+      // rubble, the cell a cage of bars outside the jail, the sheriff beside it)
+      get merchantSpot() { return T.ruinSpots?.('shop')?.keeper ?? merchantSpot; },
+      get customerSpot() { return T.ruinSpots?.('shop')?.customer ?? customerSpot; },
+      get jail() { return T.jailCage?.()?.cell ?? jailPos; },
+      get jailYaw() { return T.jailCage?.()?.yaw ?? jailYaw; },
+      get officeSpot() { return T.jailCage?.()?.office ?? officeSpot; },
       homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard,
       // the player arrives between the shop and the fire
       spawn: (() => {
@@ -461,6 +468,7 @@ export function installTownLayout(T, ctx) {
       const signSprite = makeTextSprite(text, { height: 0.34 });
       signSprite.position.set(door.x + Math.sin(exitYaw) * 0.3, groundAt(door.x, door.z) + 2.5, door.z + Math.cos(exitYaw) * 0.3);
       group.add(signSprite);
+      places.shops[key].sign = signSprite; // (hidden while it's a ruin — townRebuild.js)
     }
     // Each house's door shows its room (townRooms.js setDoor: a pane in the doorway — a faint
     // gold one till the room's captured — and, inside, the street through the doorway)

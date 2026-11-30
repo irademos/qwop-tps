@@ -116,7 +116,12 @@ export function installTownFolk(T, ctx) {
     const st = T.rooms;
     const P = T.layout.places;
     const from = st.roomAt(n.x, n.z);
-    const to = st.roomAt(x, z);
+    let to = st.roomAt(x, z);
+    // (a house the bandits tore down — townRebuild.js: no way in; as far as its rubble)
+    if (to && T.isRuined?.(to)) {
+      ({ x, z } = P.rooms[to].door);
+      to = null;
+    }
     if (from && from === to) {
       n.path = st.roomPath(from, n.x, n.z, x, z);
       n.pathI = 0;
