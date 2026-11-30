@@ -497,6 +497,7 @@ export function createTownMode(ctx) {
     raidNight: T.raidNight,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
+    gangTopDay: T.gangTopDay,
     nightKills: { ...T.nightKills },
     pending: T.arrivals.map((a) => a.role),
     departed: T.departed,
@@ -531,6 +532,7 @@ export function createTownMode(ctx) {
     raidNight: T.raidNight,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
+    gangTopDay: T.gangTopDay,
     ...T.ruinsSnapshot(),
     at: Date.now(),
   });

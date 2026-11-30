@@ -317,21 +317,24 @@ export const RAID_NOTICE_DIST = 7;          // m — a raider who sees the playe
 export const NIGHT_ROB = 10;                // coins a raider asks of an unarmed player (pay or run — a fight)…
 export const NIGHT_ROB_EVERY_S = 60;        // …at most once in this long
 export const HOLDUP_REACH_S = 12;           // s a bandit holding the player up walks after them before giving up
-// The gang (townBandits.js): the bandits at the camp are the ones who raid — the ones the player
-// beats are gone for good, and each morning one more turns up (a gang of `T.gangSize`)
+// The gang (townBandits.js): the bandits at the camp are the ones who raid — and the night
+// defense's wave (townDefense.js): the ones the player beats are gone for good, and each morning
+// one more turns up (a gang of `T.gangSize`), never fewer than GANG_MIN by nightfall
 export const GANG_GROW_PER_DAY = 1;         // newcomers at the camp each morning…
 export const GANG_GROW_HOUR = 7;            // …at this hour…
-export const GANG_MAX = 10;                 // …up to this many
+export const GANG_MAX = 40;                 // …up to this many (Endless's biggest wave — _endlessWave)
+export const GANG_MIN = 7;                  // the gang's never smaller than this come the morning…
+export const GANG_TOPUP_HOUR = 18;          // …nor at this hour (beaten down by day: more turn up for the night)
 // A bigger gang is better armed: from this many bandits, some carry this (the chief all of it)
-export const BANDIT_GEAR_FROM = { bombs: 5, shield: 6, gun: 7, wand: 8, bubble: 9 };
+export const BANDIT_GEAR_FROM = { bombs: 8, shield: 10, gun: 12, wand: 15, bubble: 18 };
 export const BANDIT_GEAR_SHARE = 0.5;       // of the bandits who carry each piece unlocked
 // The sheriff's thanks: the morning after the player beats bandits at night, he comes over with a
 // reward (a job ready to be paid — townMissions.js 'nightThanks')
 // The night defense (townDefense.js): from the first hour, for three hours, the sheriff looks for
 // the player to help hold the bandits off — accepted, he leads them to a spot on the Endless walk
-// near where he asked and a wave comes at them along it (their own gear, no auto-buy). Missed,
-// turned down or lost: the wave's bandits the player didn't beat raid the town (as many of the
-// camp's gang as that); won: no raid tonight
+// near where he asked and a wave comes at them along it (their own gear, no auto-buy). The wave
+// IS the camp's gang: each one beaten in it is dead in town. Missed, turned down or lost: the
+// ones the player didn't beat raid the town; won: no raid tonight (and no gang left)
 export const DEFENSE_HOURS = [21, 24];      // the sheriff's window to find the player
 export const DEFENSE_HARDER_EVERY = 3;      // nights: every this many the wave is a step harder
 export const DEFENSE_LEVEL_MAX = 15;        // (the Endless wave it plays at most)

@@ -88,7 +88,14 @@ const FIRST_NAMES = [
   'Cora', 'Dunstan', 'Elsie', 'Fitz', 'Greta', 'Hamish', 'Iona', 'Jory', 'Lark', 'Marigold',
 ];
 const TITLE_FOR_ROLE = { guard: 'Guard', nightGuard: 'Watchman', sheriff: 'Sheriff', banditBoss: 'Chief' };
-export const BANDIT_NAMES = ['Grub', 'Snag', 'Rotfang', 'Mudge', 'Scab', 'Knuckles', 'Slink', 'Bogwart', 'Gristle', 'Twitch'];
+// (enough for a full gang — GANG_MAX — without two of the same name)
+export const BANDIT_NAMES = [
+  'Grub', 'Snag', 'Rotfang', 'Mudge', 'Scab', 'Knuckles', 'Slink', 'Bogwart', 'Gristle', 'Twitch',
+  'Croak', 'Sludge', 'Warty', 'Leech', 'Muckle', 'Fester', 'Gob', 'Squelch', 'Ratsy', 'Bilge',
+  'Grime', 'Skulk', 'Nettle', 'Mire', 'Spud', 'Clod', 'Gnash', 'Wheeze', 'Splint', 'Drool',
+  'Lurk', 'Blister', 'Hob', 'Sneer', 'Rusty', 'Crud', 'Fink', 'Mangle', 'Pox', 'Slop',
+  'Grizzle', 'Dreg', 'Shank', 'Ooze', 'Grubby',
+];
 export const randomName = (role, taken = new Set()) => {
   const names = role === 'bandit' || role === 'banditBoss' ? BANDIT_NAMES : FIRST_NAMES;
   const free = names.filter((n) => !taken.has(n));

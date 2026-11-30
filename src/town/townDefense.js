@@ -4,12 +4,14 @@
 // routes joined up — not far from where he asked (ctx.waveSpot), and there the wave begins
 // (ctx.startWave → bootstrapGameApp.js `_townWave`: the player auto-walks a stretch of the
 // walk from there while an Endless wave comes at them — the player's own Town gear, no auto-buy;
-// every DEFENSE_HARDER_EVERY nights a step harder). The wave's bandits aren't the camp's: they're
-// there for the wave only, and beating them doesn't shrink the gang.
-//   won     — no raid tonight, the sheriff's reward
-//   lost    — (the player went down) the wave's bandits they didn't beat raid the town
-//   missed  — (the window went by, or "Not tonight") the whole wave's worth raid it
-// The raid itself is townBandits.js' (startRaidNight(max) — as many of the camp's gang as that).
+// every DEFENSE_HARDER_EVERY nights a step harder). The wave IS the camp's gang (townBandits.js —
+// GANG_MIN … GANG_MAX of them): as many enemies as there are bandits at the camp (their frog / the
+// chief's tree looks; the chief is the wave's champion, last), and each one beaten in the wave is
+// one of them dead in town (`waveKill`).
+//   won     — no raid tonight (nobody's left to raid), the sheriff's reward
+//   lost    — (the player went down) the bandits they didn't beat raid the town
+//   missed  — (the window went by, or "Not tonight") the whole gang raids it
+// The raid itself is townBandits.js' (startRaidNight(max) — the gang's survivors, up to that many).
 // The sheriff fights beside the player with his bow (townAllies.js); badly hurt he runs home and
 // hides like everyone else, and the bandits after him turn back on the player.
 // While the wave's on, every townsperson (the law too; not the bandits, nor the wizard up his
@@ -20,7 +22,7 @@
 
 import { firstName, fillLine } from './townPeople.js';
 import {
-  DEFENSE_HARDER_EVERY, DEFENSE_HOURS, DEFENSE_LEVEL_MAX, DEFENSE_REASK_S, DEFENSE_REWARD, DEFENSE_START_R,
+  DEAD_BODY_S, GANG_MAX, DEFENSE_HARDER_EVERY, DEFENSE_HOURS, DEFENSE_LEVEL_MAX, DEFENSE_REASK_S, DEFENSE_REWARD, DEFENSE_START_R,
   TALK_RANGE, dist2, inHours, pickOf,
 } from './townConfig.js';
 import { newLead } from './townGuide.js';
@@ -60,6 +62,34 @@ export function installTownDefense(T, ctx) {
   // The player can be asked / led now
   const playerFree = () => T.law.stars <= 0 && !T.jail && !ctx.isPlayerDead() && !T.sequence;
   const busy = () => !!T.defense && ['lead', 'fight'].includes(T.defense.phase);
+  // The gang who'll come tonight — the camp's bandits who're free (not fighting already, jailed,
+  // following anyone): the wave, the chief first (the champion)
+  const waveGang = () => T.npcs.filter((n) => n.alive && n.def.outlaw && T.mine(n) && !n.fighter && !n.campStandoff
+    && n.jailedUntil <= T.simT && !n.following && !n.questing)
+    .sort((a, b) => (b.role === 'banditBoss') - (a.role === 'banditBoss'))
+    .slice(0, GANG_MAX);
+  // One beaten in the wave (the champion: the chief): dead in town too — quietly, out at the camp
+  const waveKill = (D, { champion = false } = {}) => {
+    let id = null;
+    if (champion && D.bossId != null) { id = D.bossId; D.bossId = null; }
+    while (id == null && D.queue?.length) id = D.queue.shift();
+    const n = id != null ? T.npcById?.(id) : null;
+    if (!n?.alive) return;
+    if (n.fighter) { ctx.removeFighter?.(n.fighter); n.fighter = null; }
+    n.alive = false;
+    n.moving = false;
+    n.task = null;
+    T.clearTalk(n);
+    if (n.body) {
+      T.clearBubble(n);
+      n.body.character.playDeath();
+      n.dying = { until: T.simT + DEAD_BODY_S };
+    }
+    if (T.netMode === 'client') T.net.send(T.net.hostId(), { w: 1, op: 'died', id: n.id, by: T.myId() });
+    else T.worldDeath(n, T.myId());
+    T.onJobDeath(n, false);
+    T.feedLine(`${n.name} is down.`);
+  };
 
   const miss = (D, why) => {
     D.phase = 'missed';
@@ -76,9 +106,9 @@ export function installTownDefense(T, ctx) {
       if (D && ['lead', 'fight'].includes(D.phase)) return; // (a fight going on past midnight: still tonight's)
       if (!inHours(T.hour(), DEFENSE_HOURS)) return;
       const level = levelFor(night);
-      D = T.defense = { night, phase: 'seek', level, total: ctx.defenseWaveSize(level), left: 0, start: null, lead: null, sheriffId: null, askAt: 0 };
-      // (no sheriff, or nothing to fight with: tonight's raid as it always was)
-      if (!sheriffOf() || !ctx.hasWeapon()) { D.phase = 'none'; return; }
+      D = T.defense = { night, phase: 'seek', level, total: waveGang().length, left: 0, start: null, lead: null, sheriffId: null, askAt: 0 };
+      // (no sheriff, nothing to fight with, or no gang left: tonight's raid as it always was)
+      if (!sheriffOf() || !ctx.hasWeapon() || !D.total) { D.phase = 'none'; return; }
     }
     if (D.phase !== 'seek') return;
     if (!inHours(T.hour(), DEFENSE_HOURS)) {
@@ -89,6 +119,8 @@ export function installTownDefense(T, ctx) {
     // (the sheriff on his way over: his task does the rest)
     const s = D.sheriffId != null ? sheriffById(D.sheriffId) : null;
     if (s?.task?.type === 'defend') return;
+    D.total = waveGang().length; // (the gang as it is now — he tells the player how many)
+    if (!D.total) { D.phase = 'none'; return; }
     const sheriff = s ?? sheriffOf();
     if (!sheriff) { miss(D, 'The sheriff is gone — nobody stands between the town and the bandits tonight.'); return; }
     if (!playerFree() || T.questEngaged?.() || !T.take(sheriff)) return;
@@ -182,8 +214,20 @@ export function installTownDefense(T, ctx) {
     }
   };
   const startFight = (D, sheriff) => {
+    // The wave: the camp's gang, one enemy each (the chief the champion, last)
+    const gang = waveGang();
+    const boss = gang.find((n) => n.role === 'banditBoss') ?? null;
+    D.ids = gang.map((n) => n.id);
+    D.bossId = boss?.id ?? null;
+    D.queue = gang.filter((n) => n !== boss).map((n) => n.id);
     D.phase = 'fight';
-    D.total = ctx.startWave({ x: D.start.x, z: D.start.z, level: D.level, onEnd: (res) => endFight(D, res) }) || D.total;
+    if (!gang.length) { endFight(D, { won: true, killed: 0, total: 0 }); return; }
+    D.total = ctx.startWave({
+      x: D.start.x, z: D.start.z, level: D.level, count: gang.length, champion: !!boss,
+      championName: boss?.name, look: 'bandit',
+      onKill: (k) => waveKill(D, k),
+      onEnd: (res) => endFight(D, res),
+    }) || D.total;
     if (sheriff) {
       T.say(sheriff, pickOf(AT_START), { big: true });
       if (sheriff.task?.type === 'defend') sheriff.task = null;
@@ -228,6 +272,8 @@ export function installTownDefense(T, ctx) {
   const endFight = (D, { won, killed = 0, total = D.total }) => {
     if (D.phase !== 'fight') return;
     D.total = total;
+    // (won: every one of them's down — any the kill count missed go too)
+    if (won) while (D.bossId != null || D.queue?.length) waveKill(D, { champion: D.bossId != null });
     const ally = sheriffById(D.sheriffId);
     if (won) {
       D.phase = 'won';
@@ -242,7 +288,8 @@ export function installTownDefense(T, ctx) {
       if (s) s.attitude = Math.min(1, (s.attitude ?? 0) + 0.15);
     } else {
       D.phase = 'lost';
-      D.left = Math.max(0, total - killed);
+      // (the gang's survivors — the ones in the wave still alive)
+      D.left = (D.ids ?? []).filter((id) => T.npcById?.(id)?.alive).length || Math.max(0, total - killed);
       T.feedLine(D.left
         ? `${D.left} bandit${D.left > 1 ? 's' : ''} got past you — they're heading into town!`
         : 'You went down, but none of them got past you.');
