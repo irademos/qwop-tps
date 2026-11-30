@@ -5,7 +5,8 @@
 // A job: { id, kind, title, desc, giverId, reward: { coins, attitude, item?, town? },
 //   status: 'open' (offered — ❗ over the giver) | 'active' | 'done' (❓ — back to the giver for
 //   the reward), progress?, data: { target?: { x, z, h } — its 📍 } }
-// kinds: nightThanks (the sheriff's reward for bandits beaten in the night — townBandits.js)
+// kinds: nightThanks (the sheriff's reward for bandits beaten in the night — townBandits.js),
+//   rebuild (wood for a building the bandits wrecked — townRebuild.js)
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);

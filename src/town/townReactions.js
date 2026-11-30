@@ -266,6 +266,8 @@ export function installTownReactions(T, ctx) {
       }
       case 'quest': return T.updateQuestNpc(n, t, dt); // (the first day / a job — townQuests.js)
       case 'seek': return T.updateSeek(n, t, dt); // (the sheriff coming over — townBandits.js)
+      case 'wreck': return T.updateWreck(n, t, dt); // (a raider tearing a building down — townRebuild.js)
+      case 'rebuild': return T.updateRebuildTask(n, t, dt); // (its owner building it back up)
       case 'defend': return T.updateDefenseNpc(n, t, dt); // (the sheriff's night defense — townDefense.js)
       case 'ally': return T.updateAllyNpc(n, t, dt); // (fighting beside the player — townAllies.js)
       case 'holdup': return T.updateHoldup(n, t, dt); // (a bandit robbing the player — townBandits.js)

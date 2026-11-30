@@ -1,6 +1,7 @@
 // Town: missions (townJobs.js) — the jobs townsfolk hand out (none round town for now: the
 // townsfolk's work comes in order, one job after another — townQuests.js; the sheriff's thanks
-// after a night's fighting — townBandits.js — is the one kind left), progress, markers
+// after a night's fighting — townBandits.js — and an owner's 'rebuild' after the bandits wreck
+// their building — townRebuild.js), progress, markers
 // (❗ / 📍 / ❓) and the job talk.
 
 import * as THREE from 'three';
@@ -131,6 +132,7 @@ export function installTownMissions(T, ctx) {
   const helpedText = (j) => {
     switch (j.kind) {
       case 'nightThanks': return 'fighting off the bandits in the night';
+      case 'rebuild': return 'rebuilding after the bandits tore it down';
       default: return 'that job';
     }
   };
@@ -237,6 +239,7 @@ export function installTownMissions(T, ctx) {
       const beaten = j.data.beaten ?? 0;
       const lines = {
         nightThanks: `${beaten === 1 ? 'That bandit' : `The ${beaten} bandits`} you took down in the night — word gets round, ${ctx.getPlayerName()}. Brindlewick owes you. Here.`,
+        rebuild: `Look at it — standing again, every wall! I couldn't have done it without that wood, ${ctx.getPlayerName()}. This is for you.`,
       };
       T.jobTalk.open({
         who, sub: j.title, text: lines[j.kind] ?? 'You did it! Here, this is yours.', reward: `Reward: ${reward}`,
@@ -263,7 +266,7 @@ export function installTownMissions(T, ctx) {
   };
   // Saved jobs back (only the kinds there still are: the jobs handed out round town before —
   // deliveries, debts, bounties, the authored chains… — are gone)
-  const KINDS = new Set(['nightThanks']);
+  const KINDS = new Set(['nightThanks', 'rebuild']);
   const restoreJobs = (state) => {
     T.jobs = Array.isArray(state?.jobs) ? state.jobs.filter((j) => j && KINDS.has(j.kind) && j.data) : [];
     T.jobs = T.jobs.filter((j) => j.status !== 'open' || npcById(j.giverId));

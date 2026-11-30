@@ -155,7 +155,7 @@ export function installTownTrade(T, ctx) {
     if (playerRoom()) return null;
     const p = T.playerPos();
     for (const [key, r] of Object.entries(T.layout.places.rooms)) {
-      if (dist2(p.x, p.z, r.door.x, r.door.z) < dist) return key;
+      if (dist2(p.x, p.z, r.door.x, r.door.z) < dist && !T.isRuined?.(key)) return key;
     }
     return null;
   };
@@ -230,7 +230,8 @@ export function installTownTrade(T, ctx) {
   };
   const doorAt = (p) => {
     if (playerRoom()) return null;
-    for (const [key, r] of Object.entries(T.layout.places.rooms)) if (atDoorway(r, p)) return key;
+    // (a ruin's no door to walk in by — townRebuild.js)
+    for (const [key, r] of Object.entries(T.layout.places.rooms)) if (atDoorway(r, p) && !T.isRuined?.(key)) return key;
     return null;
   };
   // Outside: walking into a house's door (close to it, heading for the house) goes in — no button
@@ -458,7 +459,8 @@ export function installTownTrade(T, ctx) {
     },
   })).concat(T.octopusMagicTargets?.() ?? [], T.chickenMagicTargets?.() ?? []) : []);
   // ── The shop (the weaponsmith behind its counter) and the wizard's stall ──
-  const shopOpen = () => !!workingMerchant();
+  // (not while it's a heap of rubble — townRebuild.js)
+  const shopOpen = () => !T.isRuined?.('shop') && !!workingMerchant();
   // The weaponsmith, if they're at the counter now
   const workingMerchant = () => T.npcs.find((m) => m.alive && !m.fighter && m.role === 'merchant'
     && T.isWorking(m)) ?? null;

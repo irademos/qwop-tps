@@ -48,6 +48,7 @@
 // shared town the others don't see the ship sail.
 
 import * as THREE from 'three';
+import { buildIronCage } from '../items/ironCage.js';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 
 const CANOE_RING_DEPTH = 1.0;   // m of water all round the canoe's ring…
@@ -703,37 +704,8 @@ export function installTownPirates(T, ctx) {
       if (!best || score < best.score) best = { ...c, score };
     }
     if (!best) return null;
-    const g = new THREE.Group();
-    const iron = new THREE.MeshStandardMaterial({ color: 0x2f2f35, roughness: 0.6, metalness: 0.3 });
-    const barGeo = new THREE.CylinderGeometry(0.025, 0.025, CAGE_HEIGHT, 6).translate(0, CAGE_HEIGHT / 2, 0);
-    const railGeo = new THREE.BoxGeometry(1, 0.06, 0.06);
-    const h = CAGE_SIZE / 2;
-    const bars = (parent, x0, z0, x1, z1, n) => {
-      for (let k = 0; k <= n; k++) {
-        const bar = new THREE.Mesh(barGeo, iron);
-        bar.position.set(x0 + (x1 - x0) * (k / n), 0, z0 + (z1 - z0) * (k / n));
-        bar.castShadow = true;
-        parent.add(bar);
-      }
-      for (const y of [0.06, CAGE_HEIGHT - 0.05]) {
-        const rail = new THREE.Mesh(railGeo, iron);
-        rail.scale.x = Math.hypot(x1 - x0, z1 - z0);
-        rail.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
-        rail.rotation.y = -Math.atan2(z1 - z0, x1 - x0);
-        parent.add(rail);
-      }
-    };
     // (the door on the side toward the deck's middle — local +Z here is the holder's shore side)
-    bars(g, -h, -h, h, -h, 8);
-    bars(g, -h, -h, -h, h, 8);
-    bars(g, h, -h, h, h, 8);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(CAGE_SIZE, 0.05, CAGE_SIZE), iron);
-    top.position.y = CAGE_HEIGHT;
-    g.add(top);
-    const door = new THREE.Group();
-    door.position.set(-h, 0, h);
-    bars(door, 0, 0, CAGE_SIZE, 0, 8);
-    g.add(door);
+    const { group: g, door } = buildIronCage({ size: CAGE_SIZE, height: CAGE_HEIGHT });
     const yaw = s.holder.rotation.y + (shoreSide() > 0 ? 0 : Math.PI);
     g.position.set(best.x, best.y, best.z);
     g.rotation.y = yaw;

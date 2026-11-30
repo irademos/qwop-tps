@@ -22,6 +22,7 @@ const SHOUT_RAID_FIGHT = ['Oi! Get out of our way!', 'Witness! Cut them down!', 
 const SHOUT_BURGLE_CAUGHT = ['Wrong house!', 'Leg it!', 'Nobody\'s supposed to be home!'];
 const SHERIFF_GREET = {
   nightThanks: ['There you are, {name}! A word.', '{name}! Hold up — I\'ve been looking for you.'],
+  rebuild: ['{name}! Have you got a minute?', '{name} — please, I need a hand.'],
 };
 // A bandit holding up an unarmed player: what they ask, what they say to each answer
 const HOLDUP_ASK = {
@@ -33,7 +34,7 @@ const HOLDUP_PAID = ['Pleasure doing business.', 'Smart. Now get lost.', 'See? N
 const HOLDUP_RUN = ['Running, are we? Get them!', 'Wrong answer!', 'Oh, you\'ll pay for that.'];
 const HOLDUP_SPARE = ['Not worth my time. Go.', 'Bah. Scram, before I change my mind.'];
 // Raiders at their night's work (camp watch / auto-aim / the job's 📍 skip or look for them)
-const RAIDING = new Set(['raid', 'burgle', 'prowl', 'mug', 'holdup']);
+const RAIDING = new Set(['raid', 'burgle', 'prowl', 'mug', 'holdup', 'wreck']);
 // The gear a big gang carries, in the order it gets it (BANDIT_GEAR_FROM)
 const GEAR_ORDER = Object.keys(BANDIT_GEAR_FROM).sort((a, b) => BANDIT_GEAR_FROM[a] - BANDIT_GEAR_FROM[b]);
 // (the same bandit always draws the same pieces: a hash of their id and the piece)
@@ -47,7 +48,7 @@ export function installTownBandits(T, ctx) {
   const campGang = () => {
     const P = T.layout.places;
     return T.npcs.filter((n) => n.alive && n.def.outlaw && !n.fighter && !n.inside && n.jailedUntil <= T.simT
-      && !['raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup'].includes(n.task?.type)
+      && !['raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup', 'wreck'].includes(n.task?.type)
       && dist2(n.x, n.z, P.camp.x, P.camp.z) < CAMP_WARN_DIST);
   };
   const nearestOf = (list) => list.slice().sort((a, b) => T.distToPlayer(a) - T.distToPlayer(b))[0] ?? null;
@@ -285,8 +286,10 @@ export function installTownBandits(T, ctx) {
       .slice(0, Number.isFinite(max) ? Math.max(0, gang.length - max) : Math.min(NIGHT_RAID_STAY, gang.length - 1));
     const raiders = gang.filter((n) => !stay.includes(n)).slice(0, Math.max(0, max));
     const houses = Object.entries(T.houses).filter(([, h]) => h.b && Math.random() < RAID_PLAYER_HOUSE_CHANCE).map(([i]) => Number(i));
-    T.raidPlan = { night: T.raidNight, houses, hit: new Set(), tally: { houses: 0, mugs: 0, fields: 0 }, reported: false };
+    T.raidPlan = { night: T.raidNight, houses, hit: new Set(), tally: { houses: 0, mugs: 0, fields: 0, wrecked: 0 }, reported: false };
     if (!raiders.length) return;
+    // (enough of them got into town: buildings to tear down — townRebuild.js)
+    T.raidPlan.wrecks = T.planWrecks?.(raiders.length) ?? [];
     for (const n of raiders) {
       n.raidsLeft = NIGHT_RAID_ACTS;
       if (!n.task || n.task.type === 'camp') T.decide(n);
@@ -298,6 +301,8 @@ export function installTownBandits(T, ctx) {
   const startNightRaid = (n) => {
     const P = T.layout.places;
     const plan = T.raidPlan;
+    // (the night's buildings to wreck first, one raider each — townRebuild.js)
+    while (plan?.wrecks?.length) if (T.startWreck?.(n, plan.wrecks.shift())) return true;
     if (plan?.houses.length && startBurgle(n, plan.houses.shift())) return true;
     const r = Math.random();
     if (r < 0.45 && startBurgle(n, townHouse())) return true;
@@ -313,7 +318,9 @@ export function installTownBandits(T, ctx) {
   // A townsfolk house not broken into yet tonight (one with a room first)
   const townHouse = () => {
     const homes = T.layout.places.homes;
-    const ok = homes.map((h, i) => i).filter((i) => !T.houses[i] && !T.raidPlan?.hit.has(i) && residentsOf(i).length);
+    // (not a heap of rubble — nothing left in it to take)
+    const ok = homes.map((h, i) => i).filter((i) => !T.houses[i] && !T.raidPlan?.hit.has(i) && residentsOf(i).length
+      && !(homes[i].room && T.isRuined?.(homes[i].room)));
     const roomed = ok.filter((i) => homes[i].room);
     return roomed.length ? pickOf(roomed) : ok.length ? pickOf(ok) : -1;
   };
@@ -523,8 +530,8 @@ export function installTownBandits(T, ctx) {
     const plan = T.raidPlan;
     if (plan && !plan.reported && T.isHost()) {
       plan.reported = true;
-      const { houses, mugs, fields } = plan.tally;
-      const parts = [houses ? `broke into ${houses} house${houses > 1 ? 's' : ''}` : null, mugs ? `robbed ${mugs} ${mugs > 1 ? 'people' : 'person'}` : null,
+      const { houses, mugs, fields, wrecked = 0 } = plan.tally;
+      const parts = [wrecked ? `tore down ${wrecked} building${wrecked > 1 ? 's' : ''}` : null, houses ? `broke into ${houses} house${houses > 1 ? 's' : ''}` : null, mugs ? `robbed ${mugs} ${mugs > 1 ? 'people' : 'person'}` : null,
         fields ? `raided the fields ${fields > 1 ? `${fields} times` : 'once'}` : null].filter(Boolean);
       if (parts.length) T.feedLine(`Last night the bandits ${parts.join(', ')}.`);
     }
@@ -563,7 +570,7 @@ export function installTownBandits(T, ctx) {
   // (townReactions updateSpecialTask) walking up to the player, then the talk box (the job's)
   const updateSeek = (n, t, dt) => {
     const j = T.jobs.find((x) => x.id === t.jobId);
-    if (!j || !['open', 'done'].includes(j.status) || T.simT > t.until || T.law.stars > 0 || T.jail || ctx.isPlayerDead() || !n.def.law) {
+    if (!j || !['open', 'done'].includes(j.status) || T.simT > t.until || T.law.stars > 0 || T.jail || ctx.isPlayerDead() || (!n.def.law && j.kind !== 'rebuild')) {
       n.task = null;
       T.decide(n);
       return true;

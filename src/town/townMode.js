@@ -128,6 +128,7 @@ import { installTownCart } from './townCart.js';
 import { installTownDrive } from './townDrive.js';
 import { installTownTrees } from './townTrees.js';
 import { installTownRuins } from './townRuins.js';
+import { installTownRebuild } from './townRebuild.js';
 import { installTownBook } from './townBook.js';
 import { installTownDefense } from './townDefense.js';
 import { installTownAllies } from './townAllies.js';
@@ -845,6 +846,7 @@ export function createTownMode(ctx) {
     T.resetFarm();
     T.resetTrees();
     T.resetRuins();
+    T.resetRebuild();
     jobTalk.close();
     lockpick.stop();
     T.questPick = false;
@@ -968,6 +970,7 @@ export function createTownMode(ctx) {
     T.updateTrees(dt);
     T.updateChickens(dt);
     T.updateRuins();
+    T.updateRebuild(dt); // (wrecked buildings: the jail's cage, rebuilding — townRebuild.js)
     if (T.simT > T.growAt) { T.growAt = T.simT + 1; T.updateRegrowth(); }
     T.updateMarket();
     for (const g of T.gossip) if (T.simT - g.at > 240) g.fresh = false;
@@ -1053,6 +1056,7 @@ export function createTownMode(ctx) {
   installTownFarming(T, ctx);
   installTownTrees(T, ctx);
   installTownRuins(T, ctx);
+  installTownRebuild(T, ctx);
   installTownCanoe(T, ctx);
   installTownPirates(T, ctx);
   installTownOctopus(T, ctx);

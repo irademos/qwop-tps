@@ -1,0 +1,484 @@
+// Town: buildings the bandits wreck on a big raid night, and building them back up.
+//
+// • Wrecking: a night's raid of WRECK_MIN_RAIDERS or more bandits (the night defense lost or
+//   missed — townDefense.js —, or no defense: townBandits.js startRaidNight) tears down buildings —
+//   one, and one more for every WRECK_PER_RAIDERS past that (≤ WRECK_MAX): townsfolk's homes, the
+//   shop, the jail (planWrecks; not a player's house). A raider goes to its door and smashes at it
+//   WRECK_S (the `wreck` task — startWreck / updateWreck; beat them first and it stands; not while
+//   the player's inside it), then it comes down in a cloud of smoke (T.ruinBuilding(key, { now }) —
+//   townRuins.js: its GLB out, a heap of dirt and logs in its place, the same as the wizard's cabin).
+// • A ruin: no door to walk in by (townHomes.js doorAccess 'ruined', townTrade.js), townsfolk
+//   headed into it stop at its rubble (townFolk.js planPath), whoever was inside is put out
+//   (onRuinChange). The shop: shut, nobody sells at its counters (townMarket.js spots), the
+//   weaponsmith stands by the rubble (places.merchantSpot — ruinSpots). The jail: a cage of iron
+//   bars outside it (jailCage — src/items/ironCage.js) holds whoever's locked up, the player too
+//   (townLaw.js startJail / endJail — constrainToCage), the sheriff beside it (places.jail /
+//   jailYaw / officeSpot follow it — townLayout.js).
+// • Rebuilding: a job (townMissions.js kind 'rebuild') from its owner — the resident, the
+//   weaponsmith (the shop), the sheriff (the jail) — who comes up to the player by day to ask
+//   (the `seek` task — townBandits.js updateSeek). Taken: REBUILD_WOOD wood brought to the rubble
+//   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 15, so a few trips or
+//   the cart), then the owner walks over and works at it REBUILD_S in a cloud of smoke, it stands
+//   again (T.rebuildBuilding(key, { now })) and they come over with the reward (REBUILD_REWARD).
+//   Jobs are the player's own (saved); a shared town's ruins are everyone's (townRuins.js 'ruin'
+//   op) — whoever brings the wood first rebuilds it, the others' jobs go.
+//
+// T.planWrecks / startWreck / updateWreck / updateRebuildTask / ruinSpots / jailCage /
+// jailCageDoor / constrainToCage / jailCageObstacles / smokeAt / onRuinChange / rebuildActs /
+// updateRebuild / resetRebuild
+
+import * as THREE from 'three';
+import { createSmokeCloud } from '../environment/smokeCloud.js';
+import { buildIronCage } from '../items/ironCage.js';
+import { glbCharacterConfig } from '../models/glbCharacterModel.js';
+import { firstName } from './townPeople.js';
+import {
+  REBUILD_REWARD, REBUILD_S, REBUILD_WOOD, SHERIFF_SEEK_S, WAKE_HOUR, WRECK_MAX, WRECK_MIN_RAIDERS,
+  WRECK_PER_RAIDERS, WRECK_S, dist2, pickOf, rand,
+} from './townConfig.js';
+
+const HOUSE_KEY = /^(shop|jail|home\d+)$/;
+const CAGE_SIZE = 1.6;        // m — the jail's stand-in cage (square)
+const CAGE_HEIGHT = 2.1;
+const CAGE_OUT = 3.2;         // m out from the jail's door…
+const CAGE_SIDE = 2.8;        // …and to one side of it
+const SMASH_EVERY_S = 0.9;    // a raider's blow at the building / the owner's at the rubble
+const PUFF_EVERY_S = 0.7;     // smoke while the owner rebuilds
+const DROP_DIST = 6;          // m from the rubble's door spot: Add wood
+const CART_DROP_DIST = 10;    // m the cart may be from it: Unload the cart
+const ARRIVE_LATE_S = 60;     // s walking to the rubble before the owner's simply put there
+const REOFFER_S = 120;        // s after a rebuild job's dropped before it's offered again
+const SEEK_HOURS = [WAKE_HOUR + 0.5, 20];
+const BUSY = ['seek', 'talk', 'respond', 'search', 'arrest', 'brawl', 'guide', 'flee', 'hide', 'jailed', 'holdup', 'defend', 'lead'];
+
+const SAY_WRECK = ['Tear it down, lads!', 'Bring it all down!', 'Let\'s see them sleep tonight!', 'Kindling, the lot of it!'];
+const SAY_BUILD = ['Nearly there…', 'Mind the dust!', 'A bit more…', 'Up she goes!'];
+const SAY_DONE = ['There — good as new!', 'Standing again! I can hardly believe it.'];
+const DESC = {
+  home: 'The bandits tore my house down last night — nothing left but a heap of dirt and splintered logs. I can build it back up, but I need wood: thirty logs. Bring them to what\'s left of it?',
+  shop: 'They wrecked my shop! The forge, the anvil, every blade — buried. Nobody can buy or sell a thing in there till it\'s built again. Thirty wood would do it. Bring it to the rubble?',
+  jail: 'The bandits pulled the jail down round my ears. I\'ve had to put up a cage out front for the prisoners — it won\'t do for long. Bring thirty wood to the rubble and I\'ll have it standing again.',
+};
+
+const _at = new THREE.Vector3();
+
+export function installTownRebuild(T, ctx) {
+  const clouds = [];
+  const builds = new Map();     // job id → { key, work, puffAt, said } — the owner rebuilding now
+  const jobSeen = {};           // key → when a rebuild job for it was last there
+  let cage = null;              // the jail's stand-in: { group, door, x, y, z, yaw, cell, office, out }
+  let checkAt = 0;
+
+  const P = () => T.layout.places;
+  const roomOf = (key) => P().rooms[key] ?? null;
+  const kindOf = (key) => (key === 'shop' || key === 'jail' ? key : 'home');
+  const homeIndex = (key) => (/^home\d+$/.test(key) ? roomOf(key)?.home ?? -1 : -1);
+  const ruinedHouses = () => Object.keys(T.ruins ?? {}).filter((k) => HOUSE_KEY.test(k) && T.isRuined(k));
+  // Whose it is: the weaponsmith's shop, the sheriff's jail, a home's resident (a grown-up first)
+  const ownerOf = (key) => {
+    const ok = (n) => n.alive && !n.def.outlaw;
+    if (key === 'shop') return T.npcs.find((n) => ok(n) && n.role === 'merchant') ?? null;
+    if (key === 'jail') return T.npcs.find((n) => ok(n) && n.role === 'sheriff') ?? null;
+    const i = homeIndex(key);
+    if (i < 0) return null;
+    const folk = T.npcs.filter((n) => ok(n) && n.homeIndex === i);
+    return folk.find((n) => !n.def.unhurt) ?? folk[0] ?? null;
+  };
+  const nameOf = (key, { the = true } = {}) => {
+    if (key === 'shop') return the ? 'the shop' : 'The shop';
+    if (key === 'jail') return the ? 'the jail' : 'The jail';
+    const o = ownerOf(key);
+    return o ? `${firstName(o.name)}'s house` : (the ? 'a house' : 'A house');
+  };
+  const doorOf = (key) => roomOf(key)?.door ?? null;
+  const centerOf = (key) => { const b = roomOf(key)?.building; return b ? { x: b.x, z: b.z, radius: b.radius } : null; };
+
+  // ── Smoke ──
+  // (a cloud over a building — big: the whole of it, coming down / going up; else a puff)
+  const smokeAt = (t, { big = false, x = t.x, z = t.z } = {}) => {
+    if (!T.root) return;
+    const r = big ? Math.max(3, (t.radius ?? 3) * 1.1) : 1.6;
+    clouds.push(createSmokeCloud(T.root, {
+      x, z, y: T.groundAt(x, z),
+      radius: r, count: big ? 40 : 7, life: big ? [2.8, 4.4] : [1.6, 2.6], rise: big ? 1.6 : 0.9,
+      opacity: big ? 0.95 : 0.7,
+    }));
+  };
+
+  // ── Wrecking (the night's raid — townBandits.js) ──
+  const wreckable = (key) => {
+    const r = roomOf(key);
+    if (!r?.building?.object || T.isRuined(key) || !ownerOf(key)) return false;
+    const i = homeIndex(key);
+    if (i >= 0 && (T.houses?.[i] || P().homes[i]?.extra)) return false; // (not a player's house)
+    return true;
+  };
+  // How many (and which) buildings tonight's raiders tear down
+  const planWrecks = (raiders) => {
+    if (raiders < WRECK_MIN_RAIDERS) return [];
+    const count = Math.min(WRECK_MAX, 1 + Math.floor((raiders - WRECK_MIN_RAIDERS) / WRECK_PER_RAIDERS));
+    const keys = Object.keys(P().rooms).filter(wreckable);
+    for (let i = keys.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [keys[i], keys[j]] = [keys[j], keys[i]]; }
+    return keys.slice(0, count);
+  };
+  const startWreck = (n, key) => {
+    if (!wreckable(key)) return false;
+    const d = doorOf(key);
+    T.setTask(n, { type: 'wreck', to: T.randomNear(d.x, d.z, 0.6), dur: rand(...WRECK_S), run: true, key, blowAt: 0 });
+    return true;
+  };
+  // (townReactions.js updateSpecialTask: walking there as any task; then at it, blow after blow)
+  const updateWreck = (n, t) => {
+    if (t.phase === 'go') return false;
+    const c = centerOf(t.key);
+    if (!c || T.isRuined(t.key)) { n.task = null; T.decide(n); return true; }
+    n.moving = false;
+    n.yaw = Math.atan2(c.x - n.x, c.z - n.z);
+    if (T.simT >= t.blowAt) {
+      t.blowAt = T.simT + SMASH_EVERY_S * rand(0.8, 1.2);
+      n.body?.character.playAction(glbCharacterConfig.throwClip);
+      if (T.distToPlayer(n) < 40) ctx.playSfx?.('chop', _at.set(n.x, T.groundY(n) + 1, n.z));
+      if (!t.said && T.distToPlayer(n) < 30) { t.said = true; T.say(n, pickOf(SAY_WRECK)); }
+    }
+    if (t.t < t.dur) return true;
+    // (the player's in there: not yet — they keep at it)
+    if (T.inRoom === t.key || (t.key === 'jail' && T.jail && !T.jail.cage)) { t.t = t.dur - 3; return true; }
+    wreckNow(t.key);
+    n.loot = (n.loot ?? 0) + 1;
+    n.task = null;
+    T.decide(n);
+    return true;
+  };
+  const wreckNow = (key) => {
+    const what = nameOf(key);
+    T.ruinBuilding(key, { now: true });
+    T.noteRaid?.('wrecked');
+    const c = centerOf(key);
+    const near = c && dist2(T.playerPos().x, T.playerPos().z, c.x, c.z) < 45;
+    if (c) ctx.playSfx?.('fell', _at.set(c.x, T.groundAt(c.x, c.z) + 1, c.z));
+    T.feedLine(`Bandits tore down ${what}!`);
+    if (near && !T.inRoom) ctx.showBanner?.('WRECKED!', `The bandits tore down ${what}`, 2600);
+    const owner = ownerOf(key);
+    if (owner?.body && T.distToPlayer(owner) < 30) T.say(owner, 'No! Not my — !', { big: true });
+    T.save();
+  };
+
+  // ── The ruin in the world (townRuins.js show → here) ──
+  const onRuinChange = (key, ruined) => {
+    if (!HOUSE_KEY.test(key) || !T.layout) return;
+    const sign = P().shops?.[key]?.sign;
+    if (sign) sign.visible = !ruined;
+    if (key === 'jail') syncCage();
+    if (!ruined) return;
+    // Whoever was inside (or on their way in) out by the rubble
+    const d = doorOf(key);
+    for (const n of T.npcs) {
+      if (!n.alive || n.fighter) continue;
+      if (key === 'jail' && n.jailedUntil > T.simT) continue; // (syncCage put them in the cage)
+      const inside = T.rooms.roomAt(n.x, n.z) === key;
+      const headed = n.task?.to && T.rooms.roomAt(n.task.to.x, n.task.to.z) === key;
+      if (inside) { n.x = d.x; n.z = d.z; n.inside = false; n.path = null; }
+      if ((inside || headed) && T.mine(n)) { n.task = null; T.decide(n); }
+    }
+  };
+
+  // ── The jail's cage (while it's a ruin — or while the player's still locked in it) ──
+  const cageWanted = () => !!T.layout && (T.isRuined?.('jail') || !!T.jail?.cage);
+  const buildCage = () => {
+    const r = roomOf('jail');
+    if (!r || !T.root) return null;
+    const nav = T.layout.nav;
+    const ox = Math.sin(r.exitYaw);
+    const oz = Math.cos(r.exitYaw);
+    const sx = Math.cos(r.exitYaw);
+    const sz = -Math.sin(r.exitYaw);
+    // (out in front, to one side: flat open ground, off the doorway)
+    const tries = [];
+    for (const out of [CAGE_OUT, CAGE_OUT + 1.5, CAGE_OUT - 1]) for (const side of [CAGE_SIDE, -CAGE_SIDE, CAGE_SIDE + 1.5, -CAGE_SIDE - 1.5, 0]) tries.push({ x: r.door.x + ox * out + sx * side, z: r.door.z + oz * out + sz * side });
+    const flat = (p) => {
+      const ys = [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 0]].map(([a, b]) => T.groundAt(p.x + a * CAGE_SIZE * 0.5, p.z + b * CAGE_SIZE * 0.5));
+      return Math.max(...ys) - Math.min(...ys);
+    };
+    const okAt = (p) => {
+      const i = nav.indexAt(p.x, p.z);
+      return i >= 0 && nav.walkableIndex(i) && nav.clearanceAt(i) >= 1.2 && flat(p) < 0.35;
+    };
+    const at = tries.find(okAt) ?? tries[0];
+    const y = T.groundAt(at.x, at.z);
+    const yaw = Math.atan2(r.door.x - at.x, r.door.z - at.z); // (its door toward the jail's)
+    const { group, door } = buildIronCage({ size: CAGE_SIZE, height: CAGE_HEIGHT });
+    group.position.set(at.x, y, at.z);
+    group.rotation.y = yaw;
+    T.root.add(group);
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const out = { x: at.x + fx * (CAGE_SIZE / 2 + 0.7), z: at.z + fz * (CAGE_SIZE / 2 + 0.7), yaw };
+    // (the sheriff stands by it, beside its door)
+    const office = { x: at.x + fx * (CAGE_SIZE / 2 + 1.1) + Math.cos(yaw) * 1.1, z: at.z + fz * (CAGE_SIZE / 2 + 1.1) - Math.sin(yaw) * 1.1 };
+    return { group, door, x: at.x, y, z: at.z, yaw, cell: { x: at.x, z: at.z }, office, out };
+  };
+  const removeCage = () => {
+    if (!cage) return;
+    cage.group.removeFromParent();
+    cage = null;
+  };
+  // (the townsfolk locked up: in the cell or the cage, whichever is the jail now)
+  const moveJailed = () => {
+    const j = P().jail;
+    for (const n of T.npcs) {
+      if (!n.alive || !(n.jailedUntil > T.simT)) continue;
+      n.x = j.x + rand(-0.3, 0.3);
+      n.z = j.z + rand(-0.3, 0.3);
+      n.path = null;
+    }
+  };
+  const syncCage = () => {
+    const want = cageWanted();
+    if (want === !!cage) return;
+    if (want) cage = buildCage();
+    else removeCage();
+    moveJailed();
+    T.refreshObstacles?.();
+  };
+  const jailCage = () => {
+    if (!cageWanted()) return null;
+    if (!cage) syncCage();
+    return cage;
+  };
+  const jailCageDoor = () => cage?.out ?? null;
+  // The positionConstraint while the player's locked in it (townLaw.js startJail)
+  const constrainToCage = (controls) => {
+    if (!cage) return;
+    const dx = controls.playerX - cage.x;
+    const dz = controls.playerZ - cage.z;
+    if (Math.hypot(dx, dz) > 30) return; // (taken somewhere else — knocked out, the game's own)
+    const c = Math.cos(cage.yaw);
+    const s = Math.sin(cage.yaw);
+    const m = CAGE_SIZE / 2 - 0.3;
+    const lx = THREE.MathUtils.clamp(dx * c - dz * s, -m, m);
+    const lz = THREE.MathUtils.clamp(dx * s + dz * c, -m, m);
+    controls.playerX = cage.x + lx * c + lz * s;
+    controls.playerZ = cage.z - lx * s + lz * c;
+  };
+  // (solid — but not to the player locked inside it)
+  const jailCageObstacles = () => (cage && !T.jail?.cage ? [{
+    box: true, owner: 'jailCage', x: cage.x, z: cage.z, hx: CAGE_SIZE / 2, hz: CAGE_SIZE / 2, yaw: cage.yaw,
+    y0: cage.y - 1, y1: cage.y + CAGE_HEIGHT,
+  }] : []);
+  // The weaponsmith by the shop's rubble (places.merchantSpot / customerSpot — townLayout.js)
+  const ruinSpots = (key) => {
+    if (!T.isRuined?.(key)) return null;
+    const r = roomOf(key);
+    if (!r) return null;
+    const ox = Math.sin(r.exitYaw);
+    const oz = Math.cos(r.exitYaw);
+    const keeper = { x: r.door.x + ox * 1.2, z: r.door.z + oz * 1.2 };
+    return { keeper, customer: { x: keeper.x + ox * 1.5, z: keeper.z + oz * 1.5 } };
+  };
+
+  // ── The rebuild jobs (the player's own — townMissions.js) ──
+  const rebuildJobs = () => T.jobs.filter((j) => j.kind === 'rebuild');
+  const jobFor = (key) => rebuildJobs().find((j) => j.data.key === key) ?? null;
+  const progressOf = (j) => (j.data.wood >= REBUILD_WOOD ? `${firstName(T.npcById(j.giverId)?.name ?? 'They')} is rebuilding it`
+    : `Wood at the rubble: ${j.data.wood} / ${REBUILD_WOOD}`);
+  const makeRebuildJob = (key, owner) => {
+    const d = doorOf(key);
+    const title = key === 'shop' ? 'Rebuild the shop' : key === 'jail' ? 'Rebuild the jail' : `Rebuild ${firstName(owner.name)}'s house`;
+    const j = T.makeJob({
+      kind: 'rebuild', giverId: owner.id, title, desc: DESC[kindOf(key)],
+      reward: { coins: REBUILD_REWARD, attitude: 0.25, ...(kindOf(key) === 'home' ? {} : { town: 0.05 }) },
+      data: { key, wood: 0, target: { x: d.x, z: d.z, h: 1.6 } },
+    });
+    j.progress = progressOf(j);
+    T.jobs.push(j);
+    return j;
+  };
+  // (every couple of seconds: a job for each ruin with an owner; the ones whose ruin's gone, gone)
+  const tendJobs = () => {
+    for (const j of rebuildJobs()) {
+      jobSeen[j.data.key] = T.simT;
+      if (j.status === 'done' || builds.has(j.id) || T.isRuined(j.data.key)) continue;
+      T.dropJob(j);
+      if (j.status === 'active') T.feedLine(`${nameOf(j.data.key, { the: false })} has been rebuilt — ${j.title.toLowerCase()} is done with.`);
+    }
+    for (const key of ruinedHouses()) {
+      if (jobFor(key) || T.simT - (jobSeen[key] ?? -1e9) < REOFFER_S) continue;
+      const owner = ownerOf(key);
+      if (owner) makeRebuildJob(key, owner);
+    }
+    // (all the wood's there — a save, or just now: the owner gets to work)
+    for (const j of rebuildJobs()) {
+      if (j.status === 'active' && j.data.wood >= REBUILD_WOOD && !builds.has(j.id)) startBuilding(j);
+    }
+    seekOne();
+  };
+  // By day, an owner with a job to offer comes up to the player (once each — then the ❗ stays)
+  const seekOne = () => {
+    const h = T.hour();
+    if (T.isNight || h < SEEK_HOURS[0] || h > SEEK_HOURS[1]) return;
+    if (T.law.stars > 0 || T.inRoom || T.jail || T.sequence || ctx.isPlayerDead() || T.jobTalk.isOpen()) return;
+    if (T.npcs.some((n) => n.alive && n.task?.type === 'seek')) return;
+    for (const j of rebuildJobs()) {
+      if (j.status !== 'open' || j.data.soughtFor === 'open') continue;
+      const n = T.npcById(j.giverId);
+      if (!n || n.fighter || n.questing || n.following || n.jailedUntil > T.simT || BUSY.includes(n.task?.type) || !T.take(n)) continue;
+      if (n.inside) { n.inside = false; if (!T.rooms.roomAt(n.x, n.z)) { n.x = n.home.x; n.z = n.home.z; } }
+      j.data.soughtFor = 'open';
+      T.clearTalk(n);
+      T.setTask(n, { type: 'seek', dur: Infinity, jobId: j.id, until: T.simT + SHERIFF_SEEK_S, greet: 'rebuild' });
+      return;
+    }
+  };
+  // Wood brought to the rubble: from the bag, or the cart's bed
+  const nearRubble = (j) => {
+    const d = doorOf(j.data.key);
+    const c = centerOf(j.data.key);
+    const p = T.playerPos();
+    return !!d && (dist2(p.x, p.z, d.x, d.z) < DROP_DIST || (c && dist2(p.x, p.z, c.x, c.z) < c.radius + 3));
+  };
+  const addWood = (j, n) => {
+    if (n <= 0) return;
+    j.data.wood = Math.min(REBUILD_WOOD, j.data.wood + n);
+    j.progress = progressOf(j);
+    ctx.playSfx?.('chop');
+    T.feedLine(`+${n} wood for the rebuild (${j.data.wood} / ${REBUILD_WOOD})`);
+    if (j.data.wood >= REBUILD_WOOD) {
+      T.feedLine(`That's all the wood! ${firstName(T.npcById(j.giverId)?.name ?? 'The owner')} can rebuild now.`);
+      startBuilding(j);
+    }
+    T.actsAt = 0;
+    T.save();
+  };
+  const giveFromBag = (j) => {
+    const n = Math.min(T.goods.wood ?? 0, REBUILD_WOOD - j.data.wood);
+    if (n <= 0) return;
+    T.goods.wood -= n;
+    T.renderGoods();
+    addWood(j, n);
+  };
+  const giveFromCart = (j) => {
+    const n = Math.min(T.cartHas?.('wood') ?? 0, REBUILD_WOOD - j.data.wood);
+    if (n <= 0) return;
+    T.takeFromCart('wood', n);
+    addWood(j, n);
+  };
+  const rebuildActs = () => {
+    const out = [];
+    for (const j of rebuildJobs()) {
+      if (j.status !== 'active' || j.data.wood >= REBUILD_WOOD || !nearRubble(j)) continue;
+      const left = REBUILD_WOOD - j.data.wood;
+      if ((T.goods.wood ?? 0) > 0) {
+        out.push({ key: `rebuildwood:${j.id}`, label: `Add wood (${j.data.wood}/${REBUILD_WOOD})`, onClick: () => giveFromBag(j) });
+      }
+      const cp = T.cartPose?.();
+      const inCart = T.cartHas?.('wood') ?? 0;
+      if (inCart > 0 && cp && dist2(cp.x, cp.z, j.data.target.x, j.data.target.z) < CART_DROP_DIST) {
+        out.push({ key: `rebuildcart:${j.id}`, label: `Unload the cart's wood (${Math.min(inCart, left)})`, onClick: () => giveFromCart(j) });
+      }
+    }
+    return out;
+  };
+
+  // ── The owner rebuilding it ──
+  const startBuilding = (j) => {
+    if (builds.has(j.id)) return;
+    builds.set(j.id, { key: j.data.key, work: 0, puffAt: 0, said: 0 });
+    j.progress = progressOf(j);
+  };
+  const workSpot = (key) => {
+    const d = doorOf(key);
+    const r = roomOf(key);
+    return { x: d.x + Math.sin(r.exitYaw) * 0.6, z: d.z + Math.cos(r.exitYaw) * 0.6 };
+  };
+  // (townReactions.js updateSpecialTask: the owner walking over, then at work)
+  const updateRebuildTask = (n, t) => {
+    if (!builds.has(t.jobId)) { n.task = null; T.decide(n); return true; }
+    if (t.phase === 'go') {
+      if (t.t > ARRIVE_LATE_S) { const s = workSpot(t.key); n.x = s.x; n.z = s.z; n.path = null; t.phase = 'do'; t.t = 0; }
+      return false;
+    }
+    const c = centerOf(t.key);
+    n.moving = false;
+    if (c) n.yaw = Math.atan2(c.x - n.x, c.z - n.z);
+    if (T.simT >= (t.blowAt ?? 0)) {
+      t.blowAt = T.simT + SMASH_EVERY_S * rand(0.8, 1.2);
+      n.body?.character.playAction(glbCharacterConfig.throwClip);
+    }
+    return true;
+  };
+  const ownerAtWork = (j, b) => {
+    const n = T.npcById(j.giverId);
+    if (!n || n.fighter || !T.mine(n)) return true; // (nobody to wait for: it goes up anyway)
+    if (n.task?.type === 'rebuild') return n.task.phase === 'do';
+    if (BUSY.includes(n.task?.type) || n.questing || n.jailedUntil > T.simT || !T.take(n)) return false;
+    if (n.inside) { n.inside = false; if (!T.rooms.roomAt(n.x, n.z)) { n.x = n.home.x; n.z = n.home.z; } }
+    if (n.following) n.following = false;
+    T.clearTalk(n);
+    T.setTask(n, { type: 'rebuild', to: workSpot(b.key), dur: Infinity, run: true, key: b.key, jobId: j.id });
+    return false;
+  };
+  const updateBuilds = (dt) => {
+    for (const [id, b] of builds) {
+      const j = T.jobs.find((x) => x.id === id);
+      if (!j || j.status !== 'active') { builds.delete(id); continue; }
+      if (!ownerAtWork(j, b)) continue;
+      b.work += dt;
+      const c = centerOf(b.key);
+      if (c && T.simT >= b.puffAt) {
+        b.puffAt = T.simT + PUFF_EVERY_S;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * c.radius * 0.7;
+        smokeAt(c, { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r });
+        if (T.distToPlayer(c) < 40) ctx.playSfx?.('chop', _at.set(c.x, T.groundAt(c.x, c.z) + 1, c.z));
+      }
+      const n = T.npcById(j.giverId);
+      if (n?.body && b.work > (b.said + 1) * 2.6 && b.said < 2) { b.said += 1; T.say(n, pickOf(SAY_BUILD)); }
+      if (b.work < REBUILD_S) continue;
+      // Up it goes, in a cloud of smoke — and the owner over to the player with the reward
+      builds.delete(id);
+      T.rebuildBuilding(b.key, { now: true });
+      if (c) ctx.playSfx?.('fell', _at.set(c.x, T.groundAt(c.x, c.z) + 1, c.z));
+      ctx.showBanner?.('REBUILT!', `${nameOf(b.key, { the: false })} stands again`, 2400);
+      j.status = 'done';
+      j.data.soughtFor = null;
+      j.progress = null;
+      if (n?.task?.type === 'rebuild') {
+        n.task = null;
+        T.say(n, pickOf(SAY_DONE), { big: true });
+        if (T.mine(n)) T.setTask(n, { type: 'seek', dur: Infinity, jobId: j.id, until: T.simT + SHERIFF_SEEK_S, greet: 'rebuild' });
+        j.data.soughtFor = 'done';
+      }
+      T.feedLine(`${nameOf(b.key, { the: false })} is rebuilt — see ${n ? firstName(n.name) : 'them'} for your reward.`);
+      T.save();
+    }
+  };
+
+  // ── Each frame ──
+  const updateRebuild = (dt) => {
+    for (let i = clouds.length - 1; i >= 0; i--) if (!clouds[i].update(dt)) clouds.splice(i, 1);
+    if (!T.ready) return;
+    syncCage();
+    if (cage) {
+      // (its door shut while someone's in it)
+      const occupied = !!T.jail?.cage || T.npcs.some((n) => n.alive && n.jailedUntil > T.simT);
+      const want = occupied ? 0 : -1.9;
+      cage.door.rotation.y += THREE.MathUtils.clamp(want - cage.door.rotation.y, -2.5 * dt, 2.5 * dt);
+    }
+    updateBuilds(dt);
+    if (T.simT < checkAt) return;
+    checkAt = T.simT + 2;
+    tendJobs();
+  };
+  // Leaving Town: the smoke and the cage gone (the ruins themselves — townRuins.js resetRuins)
+  const resetRebuild = () => {
+    for (const c of clouds) c.dispose();
+    clouds.length = 0;
+    builds.clear();
+    removeCage();
+  };
+
+  Object.assign(T, {
+    planWrecks, startWreck, updateWreck, updateRebuildTask, ruinSpots, jailCage, jailCageDoor, constrainToCage,
+    jailCageObstacles, smokeAt, onRuinChange, rebuildActs, updateRebuild, resetRebuild,
+  });
+}

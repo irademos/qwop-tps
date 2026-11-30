@@ -327,6 +327,8 @@ export function installTownHomes(T, ctx) {
   // Can the player walk into that room? { open, why: 'forSale' | 'kept' | 'player' | 'night' | 'closed', owner }
   // (the shop shuts up for the night — 'closed'; a locked door shows no room through it — townRooms.js)
   const doorAccess = (key) => {
+    // (a heap of rubble — townRebuild.js)
+    if (T.isRuined?.(key)) return { open: false, why: 'ruined' };
     if (key === 'shop' && T.isNight) return { open: false, why: 'closed' };
     const i = homeOfRoom(key);
     if (i < 0) return { open: true };
@@ -357,6 +359,7 @@ export function installTownHomes(T, ctx) {
     else if (a.why === 'player') T.feedLine(`${a.owner.n || 'Another player'}'s home — locked.`);
     else if (a.why === 'kept') T.feedLine(`This house is kept for ${a.owner.n || 'another player'}.`);
     else if (a.why === 'closed') T.feedLine('The shop\'s shut for the night. Come back in the morning.');
+    else if (a.why === 'ruined') T.feedLine('Nothing left of it but rubble.');
     else T.feedLine(`${whose(key)} locked for the night. Knock?`);
   };
   const knock = (key) => {
@@ -526,7 +529,7 @@ export function installTownHomes(T, ctx) {
     if (a.why === 'night' && !T.knock && T.simT - (T.knockedAt[key] ?? -1e9) >= KNOCK_AGAIN_S) {
       out.push({ key: `knock:${key}`, label: 'Knock', onClick: () => knock(key) });
     }
-    if (a.why !== 'forSale' && a.why !== 'closed' && T.lockpicks > 0) out.push({ key: `lockpick:${key}`, label: `Pick the lock (${T.lockpicks})`, onClick: () => pickDoor(key) });
+    if (a.why !== 'forSale' && a.why !== 'closed' && a.why !== 'ruined' && T.lockpicks > 0) out.push({ key: `lockpick:${key}`, label: `Pick the lock (${T.lockpicks})`, onClick: () => pickDoor(key) });
     return out;
   };
   // Inside a home, by its chest
