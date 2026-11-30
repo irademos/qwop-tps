@@ -1,0 +1,262 @@
+// Town diving: the jaguar shark. Rarely, under water (time under adds up across dives — after
+// SHARK_FIRST_S of it, a roll every SHARK_CHECK_S at SHARK_CHANCE, SHARK_COOLDOWN_S of it after
+// the last one), a big shark (`jaguar_shark.glb` — one clip, Swim; its head is the model's −Z)
+// turns up out in the murk (SHARK_SPAWN_R, ahead of the player more or less) and circles there
+// (`prowl`, SHARK_PROWL_S) before it turns and charges in (`charge`, the Swim clip sped up).
+//   - It reaches them: one bite (SHARK_DAMAGE — ctx.onBite) and it swims off (`leave`).
+//   - An arrow on its string (townDive.js `shoot`) hits it first (`hitBy`): it sticks in it and
+//     the shark bolts (`tow`) — away and off to one side, wandering, the player dragged along
+//     behind on the string (townDive.js keeps them within the string's length of the arrow) — for
+//     SHARK_TOW_S, then the string snaps (townDive.js sees `isTowing()` go false) and it's gone
+//     (`leave`).
+// Only the player's own (a shared town's others don't see it).
+//
+// Dev console: townDive.debug().shark() — { state, … }; townDive.debug().spawnShark().
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+export const SHARK_MODEL_URL = '/assets/props/jaguar_shark.glb?v=1';
+const SHARK_LEN = 4.2;             // m nose to tail (the model's ~7 m scaled down)
+const SHARK_FIRST_S = 15;          // s under water (all dives together) before the first roll
+const SHARK_CHECK_S = 8;           // s under water between rolls…
+const SHARK_CHANCE = 0.14;         // …this likely each
+const SHARK_COOLDOWN_S = 100;      // s under water after one's gone before the next roll
+const SHARK_SPAWN_R = [15, 18];    // m off it turns up (the fog's at ~22: a shape in the murk)
+const SHARK_SPAWN_SPREAD = 1.2;    // rad either side of the way the player faces
+const SHARK_MIN_DEPTH = 3;         // m of water where it turns up
+const SHARK_PROWL_S = [3.5, 6];    // s circling out there before it charges
+const SHARK_PROWL_SPEED = 2.6;     // m/s
+const SHARK_CHARGE_SPEED = 6.5;    // m/s
+const SHARK_CHARGE_TURN = 2.2;     // rad/s it turns toward them charging
+const SHARK_CHARGE_MAX_S = 7;      // s: not there by then, it gives up (leave)
+const SHARK_BITE_DIST = 1.3;       // m from its mouth to the player's middle: the bite
+const SHARK_DAMAGE = 2;            // health segments a bite takes
+const SHARK_TOW_SPEED = 4.2;       // m/s bolting with the arrow in it
+const SHARK_TOW_S = [4, 6];        // s dragging them before the string snaps
+const SHARK_TOW_WANDER = 0.9;      // rad/s it weaves about
+const SHARK_TOW_WHIP = 4.5;        // rad/s it whips round, hit, to bolt…
+const SHARK_TOW_WHIP_SPEED = 1.2;  // …this slow till it's facing away
+const SHARK_LEAVE_SPEED = 5;       // m/s
+const SHARK_LEAVE_S = 5;           // s swimming off, then gone
+const SHARK_TURN = 1.4;            // rad/s turning (prowling / towing / leaving)
+const SHARK_HIT_R = 0.55;          // m round its body line an arrow hits it
+const SHARK_ANIM_RATE = { prowl: 1.2, charge: 2.6, tow: 2.8, leave: 2 };
+const SHARK_NIGHT_DIM = 0.7;       // its (unlit) colour × (1 − this × night)
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/**
+ * ctx: { scene, getWaterLevel(x, z) → Y | null, getBottom(x, z, level) → the bottom's Y,
+ *   onAppear(), onBite(mouthPos, damage) }
+ */
+export function createDiveShark(ctx) {
+  let model = null;          // the loaded scene, its head turned to +Z, centred, scaled
+  let mixer = null, swimAction = null;
+  let loading = null;
+  const holder = new THREE.Group();
+  holder.rotation.order = 'YXZ';
+  const materials = [];
+  const load = () => {
+    loading ??= new GLTFLoader().loadAsync(SHARK_MODEL_URL).then((g) => {
+      const m = g.scene;
+      m.traverse((o) => {
+        if (!o.isMesh) return;
+        o.castShadow = false;
+        o.frustumCulled = false;
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mat) => {
+          if (mat && !materials.includes(mat)) { mat.userData.sharkColor = mat.color.clone(); materials.push(mat); }
+        });
+      });
+      // (its head is −Z: turned round to +Z, centred on its middle, scaled to SHARK_LEN)
+      const inner = new THREE.Group();
+      inner.add(m);
+      inner.rotation.y = Math.PI;
+      inner.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(inner);
+      const size = box.getSize(new THREE.Vector3());
+      const s = SHARK_LEN / Math.max(size.z, 1e-3);
+      const mid = box.getCenter(new THREE.Vector3());
+      inner.scale.setScalar(s);
+      inner.position.copy(mid).multiplyScalar(-s);
+      holder.add(inner);
+      model = inner;
+      mixer = new THREE.AnimationMixer(m);
+      const clip = g.animations.find((a) => /swim/i.test(a.name)) || g.animations[0];
+      if (clip) { swimAction = mixer.clipAction(clip); swimAction.play(); }
+    }).catch((err) => { console.warn('[diveShark] model failed to load:', err); });
+    return loading;
+  };
+
+  let state = null;          // null (none) | 'prowl' | 'charge' | 'tow' | 'leave'
+  let t = 0, stateS = 0;
+  let heading = 0, pitch = 0, speed = 0;
+  let prowlDir = 1;
+  let towDir = 0;
+  let underT = 0, nextRollAt = SHARK_FIRST_S;
+  const pos = holder.position;
+  const fwd = new THREE.Vector3();
+  const mouth = new THREE.Vector3();
+  const _a = new THREE.Vector3();
+  const _p = new THREE.Vector3();
+  const _seg = new THREE.Vector3();
+
+  const setState = (s, dur = 0) => {
+    state = s; t = 0; stateS = dur;
+    if (swimAction) swimAction.timeScale = SHARK_ANIM_RATE[s] ?? 1;
+  };
+  const remove = () => {
+    holder.removeFromParent();
+    state = null;
+    nextRollAt = underT + SHARK_COOLDOWN_S;
+  };
+  const turnToward = (target, rate, dt) => {
+    heading += THREE.MathUtils.clamp(wrap(target - heading), -rate * dt, rate * dt);
+  };
+  // (the water there: { level, bottom } or null)
+  const waterAt = (x, z) => {
+    const level = ctx.getWaterLevel(x, z);
+    if (!Number.isFinite(level)) return null;
+    return { level, bottom: ctx.getBottom(x, z, level) };
+  };
+  const deepEnough = (x, z, min) => { const w = waterAt(x, z); return !!w && w.level - w.bottom >= min; };
+
+  const spawn = (center, facing) => {
+    if (state || !model) return false;
+    for (let k = 0; k < 14; k++) {
+      const a = facing + rand(-SHARK_SPAWN_SPREAD, SHARK_SPAWN_SPREAD);
+      const r = rand(...SHARK_SPAWN_R);
+      const x = center.x + Math.sin(a) * r, z = center.z + Math.cos(a) * r;
+      const w = waterAt(x, z);
+      if (!w || w.level - w.bottom < SHARK_MIN_DEPTH) continue;
+      pos.set(x, THREE.MathUtils.clamp(center.y + rand(-1, 1.5), w.bottom + 1, w.level - 1), z);
+      prowlDir = Math.random() < 0.5 ? 1 : -1;
+      // (swimming across their view, round them)
+      heading = Math.atan2(center.x - x, center.z - z) + prowlDir * Math.PI / 2;
+      pitch = 0;
+      speed = SHARK_PROWL_SPEED;
+      ctx.scene.add(holder);
+      setState('prowl', rand(...SHARK_PROWL_S));
+      ctx.onAppear?.();
+      return true;
+    }
+    return false;
+  };
+
+  const update = (dt, { under, center, facing, night = 0 }) => {
+    if (under && center && !state) {
+      underT += dt;
+      if (!model) load();
+      if (underT >= nextRollAt) {
+        nextRollAt = underT + SHARK_CHECK_S;
+        if (Math.random() < SHARK_CHANCE) spawn(center, facing);
+      }
+    }
+    if (!state) return;
+    // The dive's over (up at the surface, washed ashore…): it's gone, unless it's already off
+    if (!under || !center) {
+      if (state !== 'leave') setState('leave', SHARK_LEAVE_S);
+    }
+    t += dt;
+    const toX = center ? center.x - pos.x : 0, toZ = center ? center.z - pos.z : 0;
+    const flat = Math.hypot(toX, toZ);
+    const toward = Math.atan2(toX, toZ);
+    let wantPitch = 0;
+    if (state === 'prowl') {
+      // Round them at the distance it came up at, then the charge
+      const r0 = SHARK_SPAWN_R[0];
+      const inward = THREE.MathUtils.clamp((flat - r0) * 0.15, -0.6, 0.6);
+      turnToward(toward + prowlDir * (Math.PI / 2 - inward), SHARK_TURN, dt);
+      speed += (SHARK_PROWL_SPEED - speed) * Math.min(1, dt * 2);
+      if (center) wantPitch = THREE.MathUtils.clamp(Math.atan2(center.y - pos.y, Math.max(flat, 1)), -0.4, 0.4) * 0.5;
+      if (t >= stateS) setState('charge', SHARK_CHARGE_MAX_S);
+    } else if (state === 'charge') {
+      turnToward(toward, SHARK_CHARGE_TURN, dt);
+      speed += (SHARK_CHARGE_SPEED - speed) * Math.min(1, dt * 1.5);
+      wantPitch = THREE.MathUtils.clamp(Math.atan2(center.y - pos.y, Math.max(flat, 0.5)), -0.9, 0.9);
+      mouthPos(mouth);
+      if (mouth.distanceTo(center) <= SHARK_BITE_DIST) {
+        ctx.onBite?.(mouth, SHARK_DAMAGE);
+        // (off past them, the way it was going)
+        towDir = heading;
+        setState('leave', SHARK_LEAVE_S);
+      } else if (t >= stateS) setState('leave', SHARK_LEAVE_S);
+    } else if (state === 'tow') {
+      // Bolting: away and off to the side, weaving; turned back from shallows
+      towDir += rand(-1, 1) * SHARK_TOW_WANDER * dt * 3;
+      // (whipping round first — slowed by the hit — then off at speed)
+      const turning = Math.abs(wrap(towDir - heading)) > 0.5;
+      turnToward(towDir, turning ? SHARK_TOW_WHIP : SHARK_TURN * 1.5, dt);
+      speed += ((turning ? SHARK_TOW_WHIP_SPEED : SHARK_TOW_SPEED) - speed) * Math.min(1, dt * 3);
+      wantPitch = Math.sin(t * 0.9) * 0.15;
+      if (t >= stateS) setState('leave', SHARK_LEAVE_S);
+    } else if (state === 'leave') {
+      if (center && flat < 12) turnToward(toward + Math.PI, SHARK_TURN, dt);
+      speed += (SHARK_LEAVE_SPEED - speed) * Math.min(1, dt * 1.5);
+      if (t >= stateS || (center && flat > 28)) { remove(); return; }
+    }
+    // (shallows ahead: turned away, toward deeper water)
+    const ax = pos.x + Math.sin(heading) * 4, az = pos.z + Math.cos(heading) * 4;
+    if (!deepEnough(ax, az, 2.2)) {
+      heading += 2.2 * dt * (prowlDir || 1);
+      if (state === 'tow') towDir = heading;
+    }
+    pitch += (wantPitch - pitch) * Math.min(1, dt * 3);
+    const cp = Math.cos(pitch);
+    fwd.set(Math.sin(heading) * cp, Math.sin(pitch), Math.cos(heading) * cp);
+    pos.addScaledVector(fwd, speed * dt);
+    const w = waterAt(pos.x, pos.z);
+    if (w) pos.y = THREE.MathUtils.clamp(pos.y, w.bottom + 0.9, w.level - 0.9);
+    holder.rotation.y = heading;
+    holder.rotation.x = -pitch;
+    // (unlit: dimmed at night, like the water round it)
+    const k = 1 - SHARK_NIGHT_DIM * THREE.MathUtils.clamp(night, 0, 1);
+    for (const m of materials) m.color.copy(m.userData.sharkColor).multiplyScalar(k);
+    mixer?.update(dt);
+  };
+
+  function mouthPos(out) {
+    return out.copy(pos).addScaledVector(fwd.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), Math.cos(heading) * Math.cos(pitch)), SHARK_LEN * 0.45);
+  }
+
+  // Does the segment a → b pass through its body (a line nose to tail, SHARK_HIT_R round it)?
+  // Only while it's coming for them (prowling / charging)
+  const hitBy = (a, b) => {
+    if (state !== 'prowl' && state !== 'charge') return false;
+    _seg.subVectors(b, a);
+    const lenSq = _seg.lengthSq();
+    mouthPos(mouth);
+    for (let i = 0; i <= 6; i++) {
+      // (points along the body, nose → tail)
+      _p.copy(mouth).lerp(pos, i / 3);
+      _a.subVectors(_p, a);
+      const u = lenSq > 1e-8 ? THREE.MathUtils.clamp(_a.dot(_seg) / lenSq, 0, 1) : 0;
+      _a.addScaledVector(_seg, -u);
+      if (_a.lengthSq() <= SHARK_HIT_R * SHARK_HIT_R) return true;
+    }
+    return false;
+  };
+
+  return {
+    update,
+    hitBy,
+    /** Speared (hitBy was true): it bolts away from `from` (the player), dragging them along. */
+    hook(from) {
+      const away = Math.atan2(pos.x - from.x, pos.z - from.z);
+      towDir = away + (Math.random() < 0.5 ? 1 : -1) * rand(0.4, 1.1);
+      speed = Math.min(speed, 2);
+      setState('tow', rand(...SHARK_TOW_S));
+    },
+    /** The string's gone (the dive ended, it snapped): it swims off. */
+    release() { if (state === 'tow') setState('leave', SHARK_LEAVE_S); },
+    isTowing: () => state === 'tow',
+    isHere: () => !!state,
+    holder,
+    preload: load,
+    clear() { if (state) remove(); },
+    debug: () => ({ state, t, stateS, pos: pos.clone(), heading, speed, underT, nextRollAt, loaded: !!model }),
+    /** (dev) one now, out ahead of `center` */
+    spawnNow: (center, facing) => load().then(() => spawn(center, facing)),
+  };
+}

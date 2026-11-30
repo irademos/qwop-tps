@@ -33,11 +33,17 @@
 // the job clears it (clearQuestFish); one that shakes free / is cut off is gone (hasQuestFish → false:
 // the job puts another).
 //
+// The jaguar shark (diveShark.js): now and then one circles out in the murk and charges in — one
+// bite (ctx.onBite) and it's off. An arrow on its string hitting it first sticks: it bolts, and
+// the player's dragged along behind on the string (`towed` — kept within the string's length of
+// the arrow, turned to face it, both hands on the string) till it snaps (ctx.onSnap).
+//
 // The controls side: PlayerControls.ride { y, yaw, pitch, pivot, camPitch } + holdStill (like
 // the broom), `diveAnim` for the clip (src/controls/controls.js).
 
 import * as THREE from 'three';
 import { createGoldenFishMesh, createKoiFishMesh } from '../items/fishModels.js';
+import { createDiveShark } from './diveShark.js';
 
 // ── Movement ──
 const SWIM_SPEED = 2.4;         // m/s holding Dive
@@ -112,6 +118,8 @@ const HOOK_FREE_S = 14;         // s without reeling and it shakes free
 const HOOK_RADIUS = 0.4;        // × the fish's length: how near its middle the arrow has to pass
 const QUEST_FISH_R = 2.5;       // m a job's fish wanders from its spot
 const QUEST_FISH_SPEED = 0.55;  // m/s (slow: easy to spear)
+const TOW_ROPE_MIN = 3;         // m: the string from a speared shark is at least this long
+const TOW_TURN = 5;             // 1/s the player's turned to face the shark while dragged
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -345,6 +353,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  *   allowed() → may the player be under water now (Town, alive, not indoors…),
  *   putAway() → put whatever's in hand away, getNight() → 0…1,
  *   onChange() → the buttons / phone status, onDive(center) → a splash going under,
+ *   the shark: onSharkAppear(), onSharkBite(mouthPos, damage), onSharkHit(at), onSnap(at),
  * }
  */
 export function createTownDive(ctx) {
@@ -362,7 +371,14 @@ export function createTownDive(ctx) {
   let stickPitch = START_PITCH;
   let aimPitch = START_PITCH;   // the way they face (ride.pitch = how far the body's shown tipped)
   let canWas = false;
-  let shot = null;              // the arrow on its string (shoot) — { phase, pos, vel, mesh, fish, … }
+  let shot = null;              // the arrow on its string (shoot) — { phase, pos, vel, mesh, fish, rope, … }
+  const shark = createDiveShark({
+    scene: ctx.scene,
+    getWaterLevel: ctx.getWaterLevel,
+    getBottom: (x, z, level) => bottomAt(x, z, level),
+    onAppear: () => ctx.onSharkAppear?.(),
+    onBite: (at, damage) => ctx.onSharkBite?.(at, damage),
+  });
 
   const pivot = () => PIVOT * (ctx.heightScale?.() || 1);
   const bottomAt = (x, z, level) => {
@@ -436,7 +452,7 @@ export function createTownDive(ctx) {
   const setReelHands = (on) => {
     const pm = ctx.getPlayerModel();
     if (on) {
-      const f = shot?.fish;
+      const f = shot?.fish ?? (shot?.phase === 'towed' ? shark : null);
       if (!pm || !f) return false;
       const h = ctx.heightScale?.() || 1;
       // (toward the fish in the body's own frame, kept in front of the chest)
@@ -483,6 +499,7 @@ export function createTownDive(ctx) {
     if (!shot) return;
     disposeArrow(shot.mesh);
     if (shot.fish) { look.removeFish(shot.fish); setReel(false); }
+    if (shot.phase === 'towed') { shark.release(); gyroRebase(); }
     shot = null;
     line.visible = false;
     ctx.onChange?.();
@@ -509,8 +526,18 @@ export function createTownDive(ctx) {
       _prev.copy(s.pos);
       s.vel.multiplyScalar(Math.exp(-SHOT_DRAG * dt));
       s.pos.addScaledVector(s.vel, dt);
-      const f = look.takeFishOn(_prev, s.pos);
-      if (f) {
+      const hitShark = shark.hitBy(_prev, s.pos);
+      const f = hitShark ? null : look.takeFishOn(_prev, s.pos);
+      if (hitShark) {
+        // Into the shark: the arrow sticks in it and it bolts, dragging them along the string
+        s.phase = 'towed';
+        s.mesh.position.copy(s.pos);
+        shark.holder.attach(s.mesh);
+        s.rope = THREE.MathUtils.clamp(s.pos.distanceTo(center), TOW_ROPE_MIN, STRING_LEN);
+        shark.hook(center);
+        ctx.onSharkHit?.(s.pos);
+        ctx.onChange?.();
+      } else if (f) {
         // Speared: the arrow stays in it (moved with it from now on), the reel comes up
         s.phase = 'hooked';
         s.fish = f;
@@ -528,6 +555,14 @@ export function createTownDive(ctx) {
         else if (s.pos.distanceTo(_from) >= STRING_LEN || s.vel.length() < SHOT_SLOW) s.phase = 'back';
         s.mesh.position.copy(s.pos);
         if (s.phase === 'fly') s.mesh.lookAt(_look.copy(s.pos).add(s.vel));
+      }
+    } else if (s.phase === 'towed') {
+      // (the shark's done dragging them: the string snaps)
+      if (!shark.isTowing()) {
+        s.mesh.getWorldPosition(_to);
+        cutLine();
+        ctx.onSnap?.(_to);
+        return;
       }
     } else if (s.phase === 'stuck') {
       if (s.t >= SHOT_STUCK_S) s.phase = 'back';
@@ -567,7 +602,7 @@ export function createTownDive(ctx) {
       if (s.idle >= HOOK_FREE_S) { cutLine(); ctx.onFree?.(); return; }
     }
     if (!shot) return;
-    (s.fish ? s.mesh.getWorldPosition(_to) : _to.copy(s.pos));
+    (s.fish || s.phase === 'towed' ? s.mesh.getWorldPosition(_to) : _to.copy(s.pos));
     const a = lineGeo.attributes.position;
     a.setXYZ(0, _from.x, _from.y, _from.z);
     a.setXYZ(1, _to.x, _to.y, _to.z);
@@ -597,6 +632,29 @@ export function createTownDive(ctx) {
     ctx.onChange?.();
   };
 
+  // After being dragged (faced the shark's way, not the phone's): the phone's pose now is the
+  // new rest, so steering picks up from where they face
+  function gyroRebase() {
+    ctx.readGyro(true);
+    gyroOn = false;
+    gyroYaw = 0; gyroPitch = 0;
+    baseYaw = ride.yaw;
+    stickPitch = aimPitch;
+  }
+  // Dragged by the speared shark: kept within the string's length of the arrow, turned to face it
+  const _towAt = new THREE.Vector3();
+  const tow = (dt, c, pos) => {
+    shot.mesh.getWorldPosition(_towAt);
+    _away.subVectors(pos, _towAt);
+    const d = _away.length();
+    if (d > shot.rope) pos.addScaledVector(_away, -(d - shot.rope) / d);
+    const dx = _towAt.x - pos.x, dy = _towAt.y - pos.y, dz = _towAt.z - pos.z;
+    const k = 1 - Math.exp(-TOW_TURN * dt);
+    ride.yaw += wrap(Math.atan2(dx, dz) - ride.yaw) * k;
+    aimPitch += (THREE.MathUtils.clamp(Math.atan2(dy, Math.hypot(dx, dz)), -PITCH_MAX, PITCH_MAX) - aimPitch) * k;
+    c.yaw = ride.yaw;
+    lastYaw = c.yaw;
+  };
   // The way they face: the gyro (absolute tip, offset + steady turn), else the stick
   const steer = (dt, c) => {
     // (yaw turned by something else since — a touch drag on the camera)
@@ -643,9 +701,10 @@ export function createTownDive(ctx) {
       // from where they are, down to the bottom (not back up to the surface first)
       const drowning = !!c.swimLocked;
       if (drowning) { held = false; if (shot) cutLine(); }
-      const aiming = !drowning && !!ctx.bowOut?.();
+      const towed = !drowning && shot?.phase === 'towed';
+      const aiming = !drowning && !towed && !!ctx.bowOut?.();
       if (!aiming) ctx.putAway?.();
-      if (!drowning) steer(dt, c);
+      if (towed) { /* (faced by tow, below) */ } else if (!drowning) steer(dt, c);
       else { aimPitch += (0 - aimPitch) * (1 - Math.exp(-2 * dt)); c.yaw = ride.yaw; lastYaw = c.yaw; }
       // (the bow drawn or the line out: treading water where they are)
       const moving = held && !aiming && !shot;
@@ -656,6 +715,7 @@ export function createTownDive(ctx) {
       let nx = center.x + Math.sin(ride.yaw) * cp * speed * dt;
       let nz = center.z + Math.cos(ride.yaw) * cp * speed * dt;
       let ny = center.y + sp * speed * dt - vDown * dt - (drowning ? DROWN_SINK * dt : 0);
+      if (towed) { _prev.set(nx, ny, nz); tow(dt, c, _prev); nx = _prev.x; ny = _prev.y; nz = _prev.z; }
       const level = ctx.getWaterLevel(nx, nz);
       if (!Number.isFinite(level)) { end(); return; }
       // (the bottom slides them up along it; water too shallow to be under → up, out of the dive)
@@ -663,7 +723,7 @@ export function createTownDive(ctx) {
       const top = level - SURFACE_UNDER;
       if (ny < bottom + BOTTOM_CLEAR) ny = bottom + BOTTOM_CLEAR;
       if (ny > top) {
-        if (bottom + BOTTOM_CLEAR > top || (!drowning && t > SURFACE_EXIT_S && aimPitch > 0.05)) {
+        if (bottom + BOTTOM_CLEAR > top || (!drowning && !towed && t > SURFACE_EXIT_S && aimPitch > 0.05)) {
           center.set(nx, Math.min(ny, level), nz);
           end();
           return;
@@ -679,7 +739,7 @@ export function createTownDive(ctx) {
       c.playerY = ride.y;
       const swimming = speed > 0.35;
       // (a fish on the line, the bow put away: both hands on the string — setReelHands)
-      const reeling = !aiming && !drowning && shot?.phase === 'hooked' && setReelHands(true);
+      const reeling = !aiming && !drowning && (shot?.phase === 'hooked' || towed) && setReelHands(true);
       if (!reeling) setReelHands(false);
       // (the bow: treading, the arms on the IK holding it — or holding the string)
       c.diveAnim = swimming ? 'swim' : aiming || reeling ? 'treadAim' : 'tread';
@@ -705,7 +765,9 @@ export function createTownDive(ctx) {
       }
       head.set(center.x + Math.sin(ride.yaw) * Math.cos(aimPitch) * 0.45,
         center.y + Math.sin(aimPitch) * 0.45 + 0.1, center.z + Math.cos(ride.yaw) * Math.cos(aimPitch) * 0.45);
-      if (under) updateShot(Math.min(Math.max(dt || 0, 0), 0.1));
+      const sdt = Math.min(Math.max(dt || 0, 0), 0.1);
+      shark.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night: ctx.getNight?.() ?? 0 });
+      if (under) updateShot(sdt);
       look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night: ctx.getNight?.() ?? 0, swimSpeed: speed, heading: ride.yaw });
     },
     setHeld(on) {
@@ -726,8 +788,11 @@ export function createTownDive(ctx) {
     hasQuestFish: (id) => look.hasQuestFish(id),
     questFishPos: (id) => look.questFishPos(id),
     clearQuestFish: () => look.clearQuestFish(),
-    clear() { end(); held = false; look.clear(); },
+    clear() { end(); held = false; look.clear(); shark.clear(); },
+    /** Being dragged by a speared shark. */
+    isTowed: () => shot?.phase === 'towed',
     debug: () => ({ under, held, speed, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
-      cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt }),
+      cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
+      shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw) }),
   };
 }
