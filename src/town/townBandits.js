@@ -2,8 +2,9 @@
 // town (on a night the sheriff asks the player to defend it — townDefense.js — only as many as the
 // wave's bandits the player didn't stop come: `startRaidNight(max)`; held off, none) (break-ins — the player's house too, now and then: its chest —, robberies, the fields; a
 // raider who runs into the player fights an armed one and holds up an unarmed one — pay or run,
-// a fight —), the gang (the camp's bandits are the raiders: the ones beaten are gone, one more
-// turns up each morning, and a bigger gang carries more gear), and the sheriff's thanks the morning after the player beats some of them (he
+// a fight —), the gang (the camp's bandits are the raiders — and the night defense's wave: the
+// ones beaten are gone, one more turns up each morning, never fewer than GANG_MIN by nightfall nor
+// more than GANG_MAX, and a bigger gang carries more gear), and the sheriff's thanks the morning after the player beats some of them (he
 // comes over with a reward — townMissions.js 'nightThanks').
 
 import { BANDIT_ROLES, ROLES, SHOUT_BANDIT, SHOUT_CAMP_COUNT, SHOUT_CAMP_DRAW_ARMED, SHOUT_CAMP_DRAW_UNARMED, SHOUT_CAMP_LAST, SHOUT_CAMP_ROB, SHOUT_CAMP_SPARE, SHOUT_CAMP_WARN, SHOUT_MUG, characterForRole, fillLine, firstName, randomName } from './townPeople.js';
@@ -11,7 +12,7 @@ import { GOODS, GOOD_IDS } from './townEconomy.js';
 import {
   BANDIT_CAMP_R, BANDIT_GEAR_FROM, BANDIT_GEAR_SHARE, BURGLE_CHEST_MAX, BURGLE_CHEST_SHARE, BURGLE_GOODS, BURGLE_MAX, BURGLE_S, BURGLE_SHARE,
   CAMP_ATTACK_DIST, CAMP_DEFENDERS, CAMP_GRACE_S, CAMP_REMIND_S, CAMP_ROB, CAMP_WARN_DIST, CROP_REGROW_S,
-  DEFENSE_HOURS, GANG_GROW_HOUR, GANG_GROW_PER_DAY, GANG_MAX, HOLDUP_REACH_S, NIGHT_KILL_REWARD, NIGHT_RAID_ACTS, NIGHT_RAID_HOURS, NIGHT_RAID_STAY,
+  DEFENSE_HOURS, GANG_GROW_HOUR, GANG_GROW_PER_DAY, GANG_MAX, GANG_MIN, GANG_TOPUP_HOUR, HOLDUP_REACH_S, NIGHT_KILL_REWARD, NIGHT_RAID_ACTS, NIGHT_RAID_HOURS, NIGHT_RAID_STAY,
   NIGHT_ROB, NIGHT_ROB_EVERY_S, RAID_NOTICE_DIST, RAID_PLAYER_HOUSE_CHANCE, RAID_TAKE, SHERIFF_SEEK_S,
   TALK_RANGE, dist2, inHours, pickOf, rand,
 } from './townConfig.js';
@@ -217,24 +218,35 @@ export function installTownBandits(T, ctx) {
   // fewer for the night), and each morning GANG_GROW_PER_DAY more turn up (updateArrivals)
   const aliveGang = () => T.npcs.filter((n) => n.alive && n.def.outlaw);
   const gangCount = () => aliveGang().length + T.arrivals.filter((a) => ROLES[a.role]?.outlaw).length;
-  // The first time (or an old save without a gang size): the founding gang, at the camp now
+  // The first time (or an old save without a gang size): the founding gang (GANG_MIN of them —
+  // the chief and his cutthroats), at the camp now
   const ensureGang = () => {
-    if (!Number.isFinite(T.gangSize)) T.gangSize = Math.max(BANDIT_ROLES.length, gangCount());
+    if (!Number.isFinite(T.gangSize)) T.gangSize = Math.min(GANG_MAX, Math.max(GANG_MIN, BANDIT_ROLES.length, gangCount()));
     if (!Number.isFinite(T.gangDay)) T.gangDay = T.clock.day;
     const have = T.npcs.filter((n) => n.def.outlaw).length + T.arrivals.filter((a) => ROLES[a.role]?.outlaw).length;
     if (have > 0) return;
-    for (const role of BANDIT_ROLES.slice(0, T.gangSize)) {
+    for (let i = 0; i < T.gangSize; i++) {
+      const role = BANDIT_ROLES[i] ?? 'bandit';
       const n = T.makeNpc({ id: T.nextId++, name: randomName(role, T.usedNames()), role, url: characterForRole(role) });
       T.npcs.push(n);
     }
   };
+  // Each morning (GANG_GROW_HOUR) GANG_GROW_PER_DAY more, and never fewer than GANG_MIN; beaten
+  // below that by day, more turn up for the night (GANG_TOPUP_HOUR) — so the night defense's wave
+  // (townDefense.js — the gang itself) is GANG_MIN … GANG_MAX strong
   const growGang = () => {
     if (!Number.isFinite(T.gangSize)) ensureGang();
+    const before = T.gangSize;
     if (T.clock.day > T.gangDay && T.hour() >= GANG_GROW_HOUR) {
       const days = T.clock.day - T.gangDay;
       T.gangDay = T.clock.day;
-      const before = T.gangSize;
-      T.gangSize = Math.min(GANG_MAX, T.gangSize + days * GANG_GROW_PER_DAY);
+      T.gangSize = Math.min(GANG_MAX, Math.max(GANG_MIN, T.gangSize + days * GANG_GROW_PER_DAY));
+    }
+    if (T.gangTopDay !== T.clock.day && T.hour() >= GANG_TOPUP_HOUR) {
+      T.gangTopDay = T.clock.day;
+      T.gangSize = Math.max(T.gangSize, GANG_MIN);
+    }
+    if (T.gangSize !== before) {
       if (T.gangSize > before) T.feedLine(before ? 'Word is more cutthroats have joined the bandits out at the camp.' : 'Word is a new gang has set up at the old bandit camp.');
       T.save();
     }
@@ -604,6 +616,7 @@ export function installTownBandits(T, ctx) {
     // (an old save without them: ensureGang sets them from who's there)
     T.gangSize = Number.isFinite(state?.gangSize) ? Math.max(0, Math.min(GANG_MAX, state.gangSize)) : undefined;
     T.gangDay = Number.isFinite(state?.gangDay) ? state.gangDay : undefined;
+    T.gangTopDay = Number.isFinite(state?.gangTopDay) ? state.gangTopDay : undefined;
     T.raidPlan = null;
     const k = own?.nightKills;
     T.nightKills = { n: Math.max(0, Math.floor(k?.n || 0)), coins: Math.max(0, Math.floor(k?.coins || 0)) };

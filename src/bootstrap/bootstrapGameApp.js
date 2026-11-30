@@ -9970,8 +9970,10 @@ async function initCore(runtimeContext) {
     // (the next of the wave's line-up — taken off it once it's really spawned)
     const kind = champion ? 'champion' : (e.kinds?.[e.kinds.length - 1] ?? 'sword');
     const pool = champion ? ENDLESS_CHAMPION_CHARACTERS : ENDLESS_CHARACTERS;
+    // (Town's night defense — look 'bandit': the camp's gang, frogs and their chief the tree)
     const charKey = kind === 'wand' ? _pickWandCharacter()
       : kind === 'archer' ? PS_ARCHER_CHARACTER
+      : e.look === 'bandit' ? (champion ? 'tree' : 'frog')
       : pool[Math.floor(Math.random() * pool.length)];
     const url = MATCH_CHARACTERS[charKey].url;
     if (!isCharacterModelSettled(url)) { preloadCharacterModel(url); return false; }
@@ -9991,7 +9993,7 @@ async function initCore(runtimeContext) {
     if (champion) {
       const gear = stageBossGear(1 + e.wave / ENDLESS_CHAMPION_EVERY);
       const boss = createBossFighter({
-        ..._bossFighterCtx(enemy), name: `Champion of wave ${e.wave}`, gear,
+        ..._bossFighterCtx(enemy), name: e.championName || `Champion of wave ${e.wave}`, gear,
         scale: STAGE_BOSS_SCALE, swordScale: 1.12, bodyHitRadius: 0.75, bodyHitCenterY: 0.95,
       });
       if (gear.wand) enemy.onCast = (cast) => _castEnemySpell(enemy, cast);
@@ -10255,11 +10257,13 @@ async function initCore(runtimeContext) {
   // A wave starts (any fight out on the walk — the night defense, a job's ambush): { x, z } the
   // spot, level (the Endless wave it plays), count (its size instead of the level's), champion
   // (false: none), pathLen (m of the walk), banner { title, sub } (null: none), isOn() (false: it's
-  // dropped — default Town running), onEnd({ won, killed, total }) → its size (0: couldn't start).
+  // dropped — default Town running), look ('bandit': the camp's frogs, the chief's tree for the
+  // champion), championName, onKill({ champion }) (each one beaten — the night defense kills that
+  // bandit in town), onEnd({ won, killed, total }) → its size (0: couldn't start).
   // Its enemies are `_fightFoe` (what allies — src/town/townAllies.js — fight, and their spells /
   // arrows hit); plain swordsmen may go for an ally instead of the player (allyTargetFor).
   const _townWaveStart = ({ x, z, level = 1, count = null, champion = null, pathLen = TOWN_WAVE_PATH_LEN,
-    banner = undefined, isOn = null, onEnd = null }) => {
+    banner = undefined, isOn = null, onEnd = null, onKill = null, look = null, championName = null }) => {
     if (_townWave || !playerModel || _endless) return 0;
     let def = _endlessWave(Math.max(1, level));
     if (Number.isFinite(count) || champion != null) {
@@ -10269,10 +10273,11 @@ async function initCore(runtimeContext) {
     const kinds = _endlessLineup(def);
     _townWave = {
       wave: Math.max(1, level), def, diff: def.diff, kinds, toSpawn: kinds.length, total: kinds.length,
-      enemies: [], nextSpawnAt: performance.now() + 1800, onEnd, wasNight: _psCurrentIsNight,
+      enemies: [], nextSpawnAt: performance.now() + 1800, onEnd, onKill, look, championName, wasNight: _psCurrentIsNight,
       isOn: isOn ?? (() => !!town?.isActive()),
     };
-    [...ENDLESS_CHAMPION_CHARACTERS].forEach((k) => preloadCharacterModel(MATCH_CHARACTERS[k].url));
+    (look === 'bandit' ? ['frog', 'tree'] : ENDLESS_CHAMPION_CHARACTERS)
+      .forEach((k) => preloadCharacterModel(MATCH_CHARACTERS[k].url));
     const pts = _townWavePath(x, z, pathLen);
     if (pts) {
       const path = createPolyline(pts);
@@ -10333,6 +10338,7 @@ async function initCore(runtimeContext) {
       e._waveCounted = true;
       _psStageKills += 1;
       _psUpdateKillHud(true);
+      W.onKill?.({ champion: !!e._waveChampion });
       const pos = e.group.position.clone();
       spawnCoinPickup(pos);
       if (Math.random() < 0.4) spawnCoinPickup(pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.5, 0, (Math.random() - 0.5) * 1.5)));
@@ -10344,6 +10350,7 @@ async function initCore(runtimeContext) {
         enemy._town = true;       // (no Showdown kill stats)
         enemy._coinDropped = true; // (counted / coins dropped above)
         enemy._fightFoe = true;    // (what allies fight — townAllies.js)
+        enemy._waveChampion = W.toSpawn === 1 && W.def.champion;
         // (a plain swordsman may go for an ally beside the player instead)
         if (!(enemy instanceof BombThrowerEnemy) && !enemy.wand && !enemy.ranged && !(_psBoss?.enemy === enemy)) {
           enemy.questTarget = () => town?.allyTargetFor?.(enemy) ?? null;
@@ -11740,9 +11747,9 @@ async function initCore(runtimeContext) {
       return enemy;
     },
     setFighterPassive: (enemy, on) => _townSetFighterPassive(enemy, on),
-    // The night defense (townDefense.js): an Endless wave out on the Showdown walk — its size at a
-    // level, a start spot on the walk near (x, z) (ok: the town's nav grid), start / stop, how it's going
-    defenseWaveSize: (level) => _endlessWave(Math.max(1, level)).count,
+    // The night defense (townDefense.js): an Endless wave out on the Showdown walk (the camp's gang —
+    // its size and look from the town) — a start spot on the walk near (x, z) (ok: the town's nav
+    // grid), start / stop, how it's going
     // A wave out on the walk (the night defense, a job's fight — the `wave` beat): a start spot on
     // the walk near (x, z), start (see _townWaveStart) / stop, how it's going
     waveSpot: (x, z, ok) => _townWaveStartSpot(x, z, ok),
