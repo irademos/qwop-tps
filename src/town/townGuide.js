@@ -126,7 +126,13 @@ export function installTownGuide(T, ctx) {
         return log ? { icon: '📍', x: log.x, z: log.z, h: 1.1 } : { icon: '📍', x: t.x, z: t.z, h: 3 };
       }
       case 'market': return { icon: '📍', ...T.stalls.spot('shop', 'counter'), h: 1.6 };
-      case 'stall': { const st = stallOf(L); return st ? { icon: '📍', ...st.keeper, h: 1.6 } : null; }
+      case 'stall': {
+        const st = stallOf(L);
+        if (!st) return null;
+        // (a spot in the shop, the player outside it: its door — the room's far off the island)
+        const door = st.room && T.inRoom !== st.room ? p.rooms[st.room]?.door : null;
+        return { icon: '📍', ...(door ?? st.keeper), h: 1.6 };
+      }
       case 'point': return L.point ? { icon: '📍', x: L.point.x, z: L.point.z, h: 1.5 } : null;
       default: return null;
     }
@@ -168,6 +174,16 @@ export function installTownGuide(T, ctx) {
     n.path = null;
     T.faceToward(n, x, z, dt);
   };
+  // How far apart two spots are on foot: the rooms sit far off the island, so a spot in a room
+  // the other isn't in counts as its door outside
+  const roomDist = (a, b) => {
+    const ra = T.rooms.roomAt(a.x, a.z);
+    const rb = T.rooms.roomAt(b.x, b.z);
+    if (ra === rb) return dist2(a.x, a.z, b.x, b.z);
+    const A = (ra && P().rooms[ra]?.door) || a;
+    const B = (rb && P().rooms[rb]?.door) || b;
+    return dist2(A.x, A.z, B.x, B.z) + 2;
+  };
   const leadFrame = (n, L, dt, { tips = null, fill = (s) => s } = {}) => {
     const t = (L.frame ??= {});
     const p = T.playerPos();
@@ -175,7 +191,7 @@ export function installTownGuide(T, ctx) {
     const sameRoom = !!pRoom && pRoom === T.rooms.roomAt(n.x, n.z);
     // (the player indoors: met at the door outside)
     const meet = pRoom && !sameRoom ? P().rooms[pRoom].door : p;
-    const dMeet = dist2(n.x, n.z, meet.x, meet.z);
+    const dMeet = roomDist(n, meet);
     const say = (lines) => { if (n.body && !n.bubble) T.say(n, fill(pickOf(lines))); };
     const spot = leadSpot(L, n);
     if (!spot) { stand(n, p.x, p.z, dt); return true; }
@@ -185,8 +201,8 @@ export function installTownGuide(T, ctx) {
       L.crumbs.push({ x: n.x, z: n.z });
       if (L.crumbs.length > 80) L.crumbs.shift();
     }
-    const dSpot = dist2(n.x, n.z, spot.x, spot.z);
-    const pSpot = dist2(meet.x, meet.z, spot.x, spot.z);
+    const dSpot = roomDist(n, spot);
+    const pSpot = roomDist(meet, spot);
     if (dMeet > LEAD_LOST) walkTo(n, t, meet.x, meet.z, RUN_SPEED, dt);
     else if (dSpot > 1 && dMeet > LEAD_WAIT && dSpot < pSpot) {
       stand(n, p.x, p.z, dt);
@@ -208,7 +224,14 @@ export function installTownGuide(T, ctx) {
   // ── The player walked along ──
   const busy = () => T.jobTalk.isOpen() || T.storage.isOpen() || T.fishing || T.cooking
     || T.sequence || T.jail || T.stalls.focused() || T.lockpick.isOpen() || ctx.isPlayerDead() || T.law.stars > 0;
-  // Where to walk the player now: { x, z, stop, behind? } (null: nowhere / there)
+  // Into a room from outside: just past its door's spot, toward the house — walking there goes
+  // in (walkInDoor; `room`: the one door the walk may take the player through)
+  const doorGoal = (key) => {
+    const r = P().rooms[key];
+    if (!r) return null;
+    return { x: r.door.x - Math.sin(r.exitYaw) * 0.6, z: r.door.z - Math.cos(r.exitYaw) * 0.6, stop: 0.05, room: key };
+  };
+  // Where to walk the player now: { x, z, stop, behind?, room? } (null: nowhere / there)
   const walkTarget = (L, g) => {
     if (!L.at) return null;
     const p = P();
@@ -217,18 +240,18 @@ export function installTownGuide(T, ctx) {
     let goal = null;
     if (L.at === 'market') {
       if (inRoom === 'shop') goal = { ...T.stalls.spot('shop', 'counter'), stop: 2.2 };
-      else if (!inRoom && p.rooms.shop) {
-        // (just past the door's spot, toward the house: walking there goes in — walkInDoor)
-        const r = p.rooms.shop;
-        goal = { x: r.door.x - Math.sin(r.exitYaw) * 0.6, z: r.door.z - Math.cos(r.exitYaw) * 0.6, stop: 0.05 };
-      }
-    } else if (inRoom) return null;
-    else if (L.at === 'stall') {
+      else if (!inRoom) goal = doorGoal('shop');
+    } else if (L.at === 'stall') {
       if (T.stand) return null;
       const st = stallOf(L);
       if (!st) return null;
-      goal = { x: st.keeper.x, z: st.keeper.z, stop: 0.3 };
-    } else if (L.at === 'dock' && dock()) {
+      // (a spot inside the shop: in through its door first — its keeper place is in the room,
+      // far off the island)
+      if (st.room && !inRoom) goal = doorGoal(st.room);
+      else if ((st.room ?? null) !== (inRoom ?? null)) return null;
+      else goal = { x: st.keeper.x, z: st.keeper.z, stop: 0.3, room: st.room ?? null };
+    } else if (inRoom) return null;
+    else if (L.at === 'dock' && dock()) {
       const D = dock();
       goal = onDock(D, pos) ? { ...D.end, stop: 0.25 } : { x: D.base.x + D.dir.x * 0.4, z: D.base.z + D.dir.z * 0.4, stop: 0.35 };
     } else if ((L.at === 'fishSpot' || L.at === 'dock') && p.fishSpot) goal = { x: p.fishSpot.x, z: p.fishSpot.z, stop: 1.5 };
@@ -250,7 +273,8 @@ export function installTownGuide(T, ctx) {
     }
     if (!goal) return null;
     // Behind the guide while they're still on the way (and the player's further from the goal)
-    if (((g?.questing && g.qmode?.kind === 'lead') || g?.task?.type === 'defend') && !inRoom && L.leadAt && dist2(g.x, g.z, L.leadAt.x, L.leadAt.z) > 1.5
+    // (not into a room the guide's gone into — it's far off the island: to the goal's own way in)
+    if (((g?.questing && g.qmode?.kind === 'lead') || g?.task?.type === 'defend') && !inRoom && !T.rooms.roomAt(g.x, g.z) && L.leadAt && dist2(g.x, g.z, L.leadAt.x, L.leadAt.z) > 1.5
       && dist2(pos.x, pos.z, goal.x, goal.z) > dist2(g.x, g.z, goal.x, goal.z)) {
       let k = -1;
       let best = Infinity;
@@ -285,6 +309,8 @@ export function installTownGuide(T, ctx) {
     const ease = Math.min(1, (gap - FOLLOW_STOP) / (FOLLOW_RESUME - FOLLOW_STOP + 1.5), (d - tgt.stop) / 1.2 + 0.3);
     const want = AUTO_WALK_SPEED * Math.max(0.35, ease);
     L.speed += (want - L.speed) * Math.min(1, dt * 4);
+    // (walked along: no door but the goal's own takes the player in — walkInDoor)
+    T.autoWalkDoor = { at: T.simT, room: tgt.room ?? null };
     ctx.autoWalk((tgt.x - p.x) / d, (tgt.z - p.z) / d, Math.min(L.speed * dt, d - tgt.stop + 0.02), dt);
   };
   // 🚶 Follow <name> / Walk me there (walking themselves stopped it)

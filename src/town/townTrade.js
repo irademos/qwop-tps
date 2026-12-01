@@ -16,6 +16,9 @@ import {
   heightScale, pickOf,
 } from './townConfig.js';
 
+// s after a guide's auto-walk step (T.autoWalkDoor — townGuide.js) that only its own door goes in
+const AUTO_WALK_DOOR_S = 0.3;
+
 // T: the town's shared state + functions (createTownMode in townMode.js); ctx: the game
 export function installTownTrade(T, ctx) {
   // ── The player's goods, gathering and trade ──
@@ -254,6 +257,9 @@ export function installTownTrade(T, ctx) {
     if (step < 0.005 || step > 1) return; // (standing still, or a teleport)
     const key = doorAt(p);
     if (!key || !canEnterRoom()) return;
+    // (walked along by a guide: only in through the door the walk's heading for — townGuide.js)
+    const auto = T.autoWalkDoor;
+    if (auto && T.simT - auto.at < AUTO_WALK_DOOR_S && auto.room !== key) return;
     // (in = toward the house: against the way out)
     const yaw = T.layout.places.rooms[key].exitYaw;
     if ((mx * -Math.sin(yaw) + mz * -Math.cos(yaw)) / step > 0.4) enterRoom(key);
