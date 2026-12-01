@@ -12,7 +12,7 @@
 // Transport: the PeerJS Multiplayer in room `town-<roomId>`; everyone is connected to everyone
 // (sendTo). Its host (the oldest peer in the room) runs the townsfolk — townMode.js has the
 // world protocol (messages with `w: 1`, handed to ctx.onWorldMessage). This module also does the
-// players themselves: each sends `pl` (name, character, wanted stars, weapon, sword pose, bubble) a few
+// players themselves: each sends `pl` (name, character, wanted stars, weapon, sword pose, bubble, body clip) a few
 // times a second; their sword / wand / gun / shield are drawn on their models. Bullets: the
 // shooter's game detects the hit (`pvp` with k 'gun'); bombs and spells go to everyone (`bomb` /
 // `magic`) and each game checks them against its own player (who tells the attacker — `hurt`) and are hit targets for the local sword (PvP:
@@ -20,6 +20,7 @@
 // a wanted player down.
 
 import * as THREE from 'three';
+import { applyRemoteClip } from '../models/playerModel.js';
 import { ref, get, set, update, remove, runTransaction } from 'firebase/database';
 import { db } from '../core/firebase-init.js';
 
@@ -138,7 +139,7 @@ export const saveTownRoomState = (roomId, state) => set(ref(db, `townRoomState/$
 // ctx: getMultiplayer(), startMultiplayer(roomId), stopMultiplayer(), profileKey(), memberKey(), getPlayerName(),
 //   scene, getRemoteModel(id), setRemoteCharacter(id, url), createSwordMesh(url), createWandMesh(), createRodMesh(),
 //   getLocalWeapon() → 'sword' | 'gun' (the bow) | 'shield' | 'wand' | 'rod' | null, getWeaponGear() (matchCtx's),
-//   isBubbleActive(),
+//   isBubbleActive(), getLocalClip() (playerModel.js localClipState),
 //   getLocalPosition(), launchRemoteBomb(origin, target, fromId), spawnRemoteMagic({ …, caster }),
 //   getLocalSwordState(), getLocalCharacterUrl(), getStars(), getStatus() → { coins, hp, maxHp } (for
 //   the town book), applyPvpHit(dmg, dir, fromId),
@@ -211,7 +212,7 @@ export function createTownNet(ctx) {
     if (!p) {
       p = {
         id: pid, name: 'Player', url: null, stars: 0, coins: null, hp: null, maxHp: null, lastAt: Date.now(), blocking: false, sword: null,
-        bubble: false, bubbleMesh: null,
+        bubble: false, bubbleMesh: null, clip: 0,
         swordTarget: { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), has: false },
         hand: new THREE.Vector3(),
       };
@@ -278,6 +279,8 @@ export function createTownNet(ctx) {
         p.blocking = !!data.b;
         p.weapon = ['sword', 'gun', 'shield', 'wand', 'rod'].includes(data.w) ? data.w : null;
         p.bubble = !!data.bu;
+        // (their body clip — roll, throw, swim, climb, broom / cart, hit, down: applyRemoteClip checks it)
+        p.clip = Array.isArray(data.a) ? data.a.slice(0, 4) : 0;
         return;
       }
       case 'pvp': {
@@ -334,13 +337,14 @@ export function createTownNet(ctx) {
       broadcast({
         op: 'pl', n: ctx.getPlayerName(), c: ctx.getLocalCharacterUrl(), st: ctx.getStars(),
         s: st.sword ?? null, h: st.hand ?? null, b: st.blocking ? 1 : 0, w: ctx.getLocalWeapon(),
-        bu: ctx.isBubbleActive?.() ? 1 : 0,
+        bu: ctx.isBubbleActive?.() ? 1 : 0, a: ctx.getLocalClip?.() ?? 0,
         co: me.coins, hp: me.hp, mh: me.maxHp,
       });
     }
     for (const p of players.values()) {
       const model = ctx.getRemoteModel(p.id);
       if (!model) continue;
+      applyRemoteClip(model, p.clip);
       // Gun / shield: on their weapon hand, both hands on its grip (as they hold it)
       if (p.gearModel !== model && (p.weapon === 'gun' || p.weapon === 'shield')) attachGear(p, model);
       const held = p.gearModel === model ? p.weapon : null;

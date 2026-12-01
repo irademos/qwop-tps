@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { spawnBloodBurst, updateBloodEffects, setBloodEnabled } from "../combat/bloodEffect.js";
 import { updateExplosionEffects, setExplosionListener } from "../combat/explosionEffect.js";
 import { PlayerCharacter } from "../characters/PlayerCharacter.js";
-import { updateRemotePlayerRig, setPlayerCharacterUrl, startBlockedStagger, isBlockedStaggered, playHitReaction } from "../models/playerModel.js";
+import { updateRemotePlayerRig, localClipState, setPlayerCharacterUrl, startBlockedStagger, isBlockedStaggered, playHitReaction } from "../models/playerModel.js";
 import { glbCharacterConfig, characterHold, preloadCharacterModel, isCharacterModelSettled } from "../models/glbCharacterModel.js";
 import { preloadAnimation } from '../models/fluffyCharacter.ts';
 import { createWaterSplash } from '../items/waterSplash.js';
@@ -11319,6 +11319,7 @@ async function initCore(runtimeContext) {
     getLocalWeapon: () => matchCtx.getLocalWeapon(),
     getWeaponGear: () => matchCtx.getWeaponGear(),
     isBubbleActive: () => isPlayerBubbleActive(),
+    getLocalClip: () => localClipState(playerModel),
     getLocalSwordState: duelCtx.getLocalSwordState,
     getLocalPosition: () => playerModel.position,
     // Another player's bomb: its blast can only hurt us here (BOMB_DAMAGE as in battles)

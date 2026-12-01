@@ -177,7 +177,11 @@ export function updateRemotePlayerRig(playerGroup, deltaSeconds) {
   const pos = playerGroup.position;
   if (!rig.lastRemotePos) rig.lastRemotePos = pos.clone();
   const speed = dt > 0 ? Math.hypot(pos.x - rig.lastRemotePos.x, pos.z - rig.lastRemotePos.z) / dt : 0;
+  const climbSpeed = dt > 0 ? Math.hypot(pos.x - rig.lastRemotePos.x, pos.y - rig.lastRemotePos.y, pos.z - rig.lastRemotePos.z) / dt : 0;
   rig.lastRemotePos.copy(pos);
+  // (a shared Town's climbing player: the clip runs while they move, held while they hang still)
+  const glb = rig.glbCharacter;
+  if (glb?._action?.pose === glbCharacterConfig.climbClip) glb.easePoseSpeed(climbSpeed > 0.15 ? 1 : 0, dt);
   // Duel opponent: both hands grip the sword where the other player's game says it is.
   // Empty-handed (Town: `remoteArmed` false — no sword in their hand) the clip moves the arms.
   const armed = playerGroup.userData.remoteArmed !== false;
@@ -192,6 +196,54 @@ export function updateRemotePlayerRig(playerGroup, deltaSeconds) {
   }
   if (armed && rig.floatingHands) applyStaggerHand(playerGroup, rig, dt);
   updateGLBCharacter(rig, dt, speed > 0.4);
+}
+
+// ── A shared Town: the body clip other players see ──────────────────────────
+// What goes over the wire is the clip's glbCharacterConfig key (by its index here), never a
+// URL: a peer can only make us play one of these
+const NET_CLIP_KEYS = ['throwClip', 'rollClip', 'sitClip', 'crouchClip', 'climbClip', 'swimClip', 'treadClip', 'smallHitClip', 'blockedClip'];
+const NET_CLIP_KINDS = ['a', 'r', 'p', 'd'];
+
+/**
+ * The local player's body clip for the others ([kind, clip index, n, ik] — GLBCharacter.netClip:
+ * kind 'a' action, 'r' reaction, 'p' pose, 'd' down / dead; n: new for each start), or 0 while
+ * the body walks / idles (or plays a clip that isn't sent).
+ */
+export function localClipState(playerGroup) {
+  const net = playerGroup?.userData?.qwopRig?.glbCharacter?.netClip;
+  if (!net) return 0;
+  const i = net.k === 'd' ? -1 : NET_CLIP_KEYS.findIndex((k) => glbCharacterConfig[k] === net.url);
+  if (net.k !== 'd' && i < 0) return 0;
+  return [net.k, i, net.n, net.ik ? 1 : 0];
+}
+
+/**
+ * Another player's body clip (their localClipState, `a` in Town's `pl`) on their model: a clip
+ * starts once per `n` (checked every frame — a model swapped for another character picks it up
+ * again); 0 ends a pose / gets them up from one it started. One-shots end on their own.
+ */
+export function applyRemoteClip(playerGroup, a) {
+  const g = playerGroup?.userData?.qwopRig?.glbCharacter;
+  if (!g) return;
+  const valid = Array.isArray(a) && NET_CLIP_KINDS.includes(a[0]) && Number.isFinite(a[2])
+    && (a[0] === 'd' || NET_CLIP_KEYS[a[1]]);
+  if (!valid) {
+    if (g._netApplied == null) return;
+    g._netApplied = null;
+    if (g.isDead) g.revive();
+    else g.endPose();
+    return;
+  }
+  if (g._netApplied === a[2]) return;
+  g._netApplied = a[2];
+  const [k, i, , ik] = a;
+  if (k === 'd') { g.playDeath(); return; }
+  const url = glbCharacterConfig[NET_CLIP_KEYS[i]];
+  // (a hit / blocked stagger this game already started on them — our blow, their block — plays on)
+  if (k === 'r') { if (!g.reactionActive) g.playReaction(url); return; }
+  if (g.isDead) g.revive();
+  if (k === 'p') g.playPose(url, { armIK: !!ik });
+  else g.playAction(url, ik ? { keepIK: { right: true } } : undefined);
 }
 
 // ── Reactions ───────────────────────────────────────────────────────────────
