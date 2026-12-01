@@ -164,13 +164,45 @@
       position: fixed;
       inset: 0;
       padding: 56px 16px;
-      grid-template-rows: 1fr auto 1fr;
+      grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
       justify-items: center;
       row-gap: 14px;
     }
     body.controller-mode #controller { display: grid; }
-    #action-grid {
+    /* Town / Story: every option on the game's screen — a talk's answers, the interact buttons —
+       listed above the button row (the first is also the bar's) */
+    #top-area {
       align-self: end;
+      max-height: 100%;
+      width: min(100%, 380px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+    #options {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+      min-height: 0;
+    }
+    #options.shown { display: flex; }
+    .opt-btn {
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 12px;
+      font-size: 0.95rem;
+      line-height: 1.2;
+      border-radius: 14px;
+    }
+    .opt-btn.primary {
+      background: var(--accent-gradient);
+      color: var(--accent-ink);
+      border-color: rgba(254, 243, 199, 0.9);
+    }
+    .opt-btn.tutorial-highlight { animation: tutorial-ring 1s ease-in-out infinite; }
+    #action-grid {
       width: min(100%, 380px);
       display: flex;
       justify-content: center;
@@ -252,6 +284,7 @@
     body.reel-mode #reel { display: block; }
     body.reel-mode #block-btn,
     body.reel-mode #joystick { display: none; }
+    body.reel-mode #look-stick { display: none; }
     #reel-handle {
       position: absolute;
       inset: 0;
@@ -321,7 +354,29 @@
       font-size: 0.95rem;
       line-height: 1.2;
     }
-    #joystick {
+    /* Town / Story: a second joystick, right of Jump, turns the camera */
+    #look-stick { display: none; }
+    body.cam-mode #look-stick { display: block; }
+    body.cam-mode #joy-row { gap: 12px; }
+    body.cam-mode #btn-jump { width: 68px; }
+    body.cam-mode #joystick, body.cam-mode #look-stick {
+      width: clamp(96px, 28vw, 132px);
+      height: clamp(96px, 28vw, 132px);
+    }
+    #look-stick .stick-label {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 1.4rem;
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    /* (a button the game's screen doesn't offer right now — under water, in the canoe…) */
+    .ctl-btn.hidden-now { display: none !important; }
+    #btn-jump.hidden-now { display: block !important; visibility: hidden; }
+    #joystick, #look-stick {
       position: relative;
       width: clamp(110px, 32vw, 132px);
       height: clamp(110px, 32vw, 132px);
@@ -331,7 +386,7 @@
       border: 1px solid rgba(255,255,255,0.22);
       touch-action: none;
     }
-    #joystick-knob {
+    #joystick-knob, #look-knob {
       position: absolute;
       left: 50%;
       top: 50%;
@@ -408,17 +463,6 @@
     body.block-only #action-grid,
     body.block-only .block-side,
     body.block-only #joy-row { visibility: hidden; }
-    #swipe-hint {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-      text-align: center;
-      font-size: 0.75rem;
-      color: var(--text-muted);
-      pointer-events: none;
-    }
-    body.block-only #swipe-hint { display: none; }
     body.block-only #block-row { grid-template-columns: 0 1fr 0; gap: 0; }
     body.block-only #block-btn { height: 190px; }
     #block-btn.blocking {
@@ -446,6 +490,8 @@
 
   <button class="ctl-btn" id="btn-recalib" data-action="recalibrate">⟲ Recalibrate</button>
   <div id="controller">
+    <div id="top-area">
+    <div id="options"></div>
     <div id="action-grid">
       <button class="ctl-btn row-btn" id="btn-sword" data-action="sword">🗡️
 Sword</button>
@@ -468,6 +514,7 @@ Dive</button>
       <button class="ctl-btn row-btn" id="btn-bubble" data-action="bubble">🫧
 0</button>
     </div>
+    </div>
     <div id="block-row">
       <div class="block-side" id="block-side-left"></div>
       <button id="block-btn">BLOCK</button>
@@ -477,8 +524,8 @@ Dive</button>
       <div id="joystick"><div id="joystick-knob"></div></div>
       <div id="reel"><div id="reel-handle"></div><div id="reel-text"></div></div>
       <button class="ctl-btn" id="btn-jump" data-action="jump">⬆️<br>Jump</button>
+      <div id="look-stick"><div class="stick-label">👁️</div><div id="look-knob"></div></div>
     </div>
-    <div id="swipe-hint">Swipe the screen to roll</div>
   </div>
 
   <script src="/assets/ui/icons/pixelIcons.js"></script>
@@ -596,38 +643,42 @@ Dive</button>
     const FISH_BUZZ = { bite: [70, 40, 70, 40, 140], run: [40], pull: [90], left: [40, 30, 40], right: [40, 30, 40], out: [40, 30, 40], reel: [90], landed: [150, 60, 150], snap: [320], lost: [200] };
     let fishCue = null;
 
-    // ── Joystick (angle in radians, 0 = right, π/2 = up; force 0–1) ────────
-    const joystickEl = document.getElementById('joystick');
-    const joystickKnob = document.getElementById('joystick-knob');
-    let joy = { angle: 0, force: 0 };
-    let joyPointerId = null;
-    const updateJoystick = (e) => {
-      const rect = joystickEl.getBoundingClientRect();
-      const radius = rect.width / 2;
-      let dx = e.clientX - (rect.left + radius);
-      let dy = e.clientY - (rect.top + radius);
-      const dist = Math.hypot(dx, dy);
-      if (dist > radius) { dx *= radius / dist; dy *= radius / dist; }
-      joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-      joy = { angle: Math.atan2(-dy, dx), force: Math.min(1, dist / radius) };
+    // ── Joysticks: movement (angle in radians, 0 = right, π/2 = up; force 0–1) and, in Town /
+    // Story, the camera's (x right, y up, each −1…1) ──
+    const makeStick = (el, knob) => {
+      const stick = { x: 0, y: 0, pointerId: null };
+      const update = (e) => {
+        const rect = el.getBoundingClientRect();
+        const radius = rect.width / 2;
+        let dx = e.clientX - (rect.left + radius);
+        let dy = e.clientY - (rect.top + radius);
+        const dist = Math.hypot(dx, dy);
+        if (dist > radius) { dx *= radius / dist; dy *= radius / dist; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        stick.x = dx / radius;
+        stick.y = -dy / radius;
+      };
+      const release = (e) => {
+        if (e && e.pointerId !== stick.pointerId) return;
+        stick.pointerId = null;
+        stick.x = 0;
+        stick.y = 0;
+        knob.style.transform = '';
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        stick.pointerId = e.pointerId;
+        try { el.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        update(e);
+      });
+      el.addEventListener('pointermove', (e) => { if (e.pointerId === stick.pointerId) update(e); });
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      stick.release = () => release(null);
+      return stick;
     };
-    const releaseJoystick = (e) => {
-      if (e.pointerId !== joyPointerId) return;
-      joyPointerId = null;
-      joy = { angle: 0, force: 0 };
-      joystickKnob.style.transform = '';
-    };
-    joystickEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      joyPointerId = e.pointerId;
-      try { joystickEl.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-      updateJoystick(e);
-    });
-    joystickEl.addEventListener('pointermove', (e) => {
-      if (e.pointerId === joyPointerId) updateJoystick(e);
-    });
-    joystickEl.addEventListener('pointerup', releaseJoystick);
-    joystickEl.addEventListener('pointercancel', releaseJoystick);
+    const moveStick = makeStick(document.getElementById('joystick'), document.getElementById('joystick-knob'));
+    const lookStick = makeStick(document.getElementById('look-stick'), document.getElementById('look-knob'));
 
     // ── Action buttons: one 'action' message per press ────────────────────
     let recalibTimer = null;
@@ -663,29 +714,37 @@ Dive</button>
     });
     document.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // ── Swipe to roll: a quick flick anywhere off the buttons / joystick ───
-    const SWIPE_MIN_PX = 50;
-    const SWIPE_MAX_MS = 350;
-    const swipes = new Map(); // pointerId → { x, y, t }
-    document.addEventListener('pointerdown', (e) => {
-      if (!document.body.classList.contains('controller-mode') || document.body.classList.contains('block-only')) return;
-      if (e.target.closest?.('button, #joystick, #reel')) return;
-      swipes.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() });
-    });
-    const endSwipe = (e) => {
-      const sw = swipes.get(e.pointerId);
-      swipes.delete(e.pointerId);
-      if (!sw || e.type !== 'pointerup') return;
-      const dx = e.clientX - sw.x;
-      const dy = e.clientY - sw.y;
-      if (performance.now() - sw.t > SWIPE_MAX_MS || Math.hypot(dx, dy) < SWIPE_MIN_PX) return;
-      if (conn && conn.open) {
-        try { conn.send({ type: 'roll', dx, dy, ts: Date.now() }); } catch (_) { /* ignore */ }
-        if (navigator.vibrate) navigator.vibrate(20);
-      }
-    };
-    document.addEventListener('pointerup', endSwipe);
-    document.addEventListener('pointercancel', endSwipe);
+    // ── Town / Story: the options list (one 'option:<i>' per press) ───────
+    const optionsEl = document.getElementById('options');
+    let optionsKey = '';
+    let camMode = false;
+    function renderOptions(list, highlightFirst, barInteracts) {
+      const labels = Array.isArray(list) ? list : [];
+      // (one option is the bar's alone when the bar's the interact button — the list shows up
+      // with two or more then; with a weapon in hand, the bar stays Block and the list has them all)
+      const shown = labels.length >= (barInteracts ? 2 : 1) ? labels : [];
+      const key = `${highlightFirst ? 1 : 0}#${shown.join('\u0001')}`;
+      if (key === optionsKey) return;
+      optionsKey = key;
+      optionsEl.replaceChildren(...shown.map((label, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `ctl-btn opt-btn${i === 0 ? ' primary' : ''}${i === 0 && highlightFirst ? ' tutorial-highlight' : ''}`;
+        b.textContent = label;
+        b.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          b.classList.add('pressed');
+          if (navigator.vibrate) navigator.vibrate(15);
+          sendAction(`option:${i}`);
+        });
+        const unpress = () => b.classList.remove('pressed');
+        b.addEventListener('pointerup', unpress);
+        b.addEventListener('pointercancel', unpress);
+        b.addEventListener('pointerleave', unpress);
+        return b;
+      }));
+      optionsEl.classList.toggle('shown', shown.length > 0);
+    }
 
     // ── Status from the game (counts, owned weapons, what's equipped) ─────
     const btnBomb = document.getElementById('btn-bomb');
@@ -703,11 +762,18 @@ Dive</button>
     const ACTION_ROW_MAX = 5;
     const actionRow = document.getElementById('action-grid');
     const blockSides = [document.getElementById('block-side-left'), document.getElementById('block-side-right')];
+    const btnJump = document.getElementById('btn-jump');
     const rowButtons = [btnDive, btnSword, btnGun, btnShield, btnWand, btnRod, btnBroom, btnBoost, btnBomb, btnBubble];
+    // (st.show — Town / Story / the sea start: false = the game's screen doesn't offer it right now)
+    const SHOW_KEYS = new Map([[btnSword, 'sword'], [btnGun, 'gun'], [btnShield, 'shield'], [btnWand, 'wand'], [btnRod, 'rod'], [btnBroom, 'broom'], [btnBomb, 'bomb'], [btnBubble, 'bubble'], [btnJump, 'jump']]);
+    function applyShown(show) {
+      SHOW_KEYS.forEach((key, b) => b.classList.toggle('hidden-now', !!show && show[key] === false));
+    }
     function layoutRowButtons() {
       let n = 0;
       rowButtons.forEach((b) => {
-        const shown = b === btnWand || b === btnRod || b === btnBroom || b === btnBoost || b === btnDive ? b.classList.contains('owned') : b === btnSword ? b.classList.contains('shown') : true;
+        const shown = b.classList.contains('hidden-now') ? false
+          : b === btnWand || b === btnRod || b === btnBroom || b === btnBoost || b === btnDive ? b.classList.contains('owned') : b === btnSword ? b.classList.contains('shown') : true;
         const parent = !shown || n < ACTION_ROW_MAX ? actionRow : blockSides[n - ACTION_ROW_MAX] ?? actionRow;
         if (shown) n += 1;
         parent.appendChild(b); // (re-appended in order, so the order holds)
@@ -737,7 +803,8 @@ Dive</button>
       // Town's fishing rod (once bought): swaps with the sword / empty hands like the wand
       btnRod.classList.toggle('owned', !!st.hasRod);
       btnRod.classList.toggle('equipped', st.equipped === 'fishing_rod');
-      btnRod.textContent = st.equipped === 'fishing_rod' ? back : '🎣\nRod';
+      // (in the canoe the rod goes back to the oar)
+      btnRod.textContent = st.equipped === 'fishing_rod' ? (st.inCanoe ? '🛶\nOar' : back) : '🎣\nRod';
       // Town's flying broom (once bought): get on / land
       btnBroom.classList.toggle('owned', !!st.hasBroom);
       btnBroom.classList.toggle('equipped', !!st.onBroom);
@@ -767,7 +834,12 @@ Dive</button>
       // (Town, something grabbed — the hose: it drops it)
       btnSword.textContent = st.oarBack ? '🛶\nOar' : st.holding ? '✋\nDrop' : unarmed ? '🗡️\nSword' : '✋\nHands';
       btnSword.disabled = unarmed && st.hasSword === false && !st.holding;
+      applyShown(st.show || null);
       layoutRowButtons();
+      // Town / Story: the camera joystick, and every option on the game's screen
+      const nextCam = !!st.camStick && !st.blockOnly;
+      if (nextCam !== camMode) { camMode = nextCam; if (!camMode) lookStick.release(); }
+      document.body.classList.toggle('cam-mode', camMode);
       // The bar: Interact (village / talk / calibration popup), Fire (gun), Sword (shield),
       // Shield (wand, when a shield is owned), else Block
       interactLabel = st.interactMode ? (st.interact || null) : null;
@@ -798,6 +870,8 @@ Dive</button>
       });
       blockBtn.classList.toggle('tutorial-highlight', st.highlight === 'block' || st.highlight === 'fire'
         || (st.highlight === 'interact' && barMode === 'interact'));
+      // (after the bar: a lone option shows in the list only when the bar isn't already it)
+      renderOptions(st.options, st.highlight === 'interact' && barMode !== 'interact', barMode === 'interact');
     }
 
     if (!hostPeerId) {
@@ -863,8 +937,11 @@ Dive</button>
               beta: lastGyro.beta,
               gamma: lastGyro.gamma,
               blocking: isBlocking,
-              joyAngle: joy.angle,
-              joyForce: joy.force,
+              joyAngle: Math.atan2(moveStick.y, moveStick.x),
+              joyForce: Math.min(1, Math.hypot(moveStick.x, moveStick.y)),
+              // (the camera stick: only while it's shown — Town / Story)
+              lookX: camMode ? lookStick.x : 0,
+              lookY: camMode ? lookStick.y : 0,
               reel: reelTotal,
               ts: Date.now()
             });

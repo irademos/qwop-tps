@@ -1330,6 +1330,18 @@ export function createStoryMode(ctx) {
       if (talker.isOpen()) talkAdvance();
       else if (acts[0]) { acts[0].run(); actAt = 0; }
     },
+    // The phone controller's list: the talk's answers while it's open, else every act
+    interactOptions: () => (!active ? [] : talker.isOpen() ? talkBox.choiceLabels() : acts.map((a) => a.label)),
+    interactAt: (i) => {
+      if (!active) return false;
+      if (talker.isOpen()) return talkBox.pressAt(i);
+      const a = acts[i];
+      if (!a) return false;
+      a.run();
+      actAt = 0;
+      return true;
+    },
+    isTalkOpen: () => active && talker.isOpen(),
     // The phone's 🎣: rod ↔ hands (in the canoe ↔ the oar)
     toggleRod: () => {
       if (!active || !S.hasRod) return;

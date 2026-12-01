@@ -20,6 +20,9 @@ const PLAYER_HALF_HEIGHT = 0.6;
 // Normal camera: DEFAULT_CAMERA_DISTANCE behind (and DEFAULT_CAMERA_RAISE above) a point
 // DEFAULT_CAMERA_LOOK_HEIGHT above the player's feet, looking at it.
 const DEFAULT_CAMERA_DISTANCE = 1.0;
+// The phone controller's camera joystick (Town / Story — phone-sword.html): turn rates at full tilt
+const REMOTE_LOOK_YAW_RATE = 2.6;    // rad/s
+const REMOTE_LOOK_PITCH_RATE = 1.4;  // rad/s
 const DEFAULT_CAMERA_RAISE = 0.0;
 const DEFAULT_CAMERA_LOOK_HEIGHT = 1.5;
 // Camera settings (Settings → Display → Camera, saved per device in CAMERA_CONFIG_KEY):
@@ -148,6 +151,8 @@ export class PlayerControls {
   }) {
     this.yaw = 0;
     this.pitch = 0;
+    // The phone's camera joystick ({ x right, y up }, −1…1 — bootstrapGameApp.js _applyRemoteLook)
+    this.remoteLook = { x: 0, y: 0 };
     this.renderer = renderer;
     this.domElement = this.renderer.domElement;
     this.scene = scene;
@@ -1044,8 +1049,8 @@ export class PlayerControls {
     return 'Attack';
   }
 
-  refreshActionButtons() {
-    if (!this.punchButton) return;
+  // The weapon wheel's items (the weapon button's options) — also what the phone controller shows
+  _weaponWheelIds() {
     const appState = appContext.uiState.appState ?? window.appState;
     const hasWand = !!appState?.isWandAllowed?.();
     const hasRod = !!appState?.isRodAllowed?.();
@@ -1067,6 +1072,27 @@ export class PlayerControls {
         ...(hasRod ? ['fishing_rod'] : []),
         ...(unarmedAllowed ? [HANDS_ID] : []),
       ];
+    return { ids, untilOar, unarmedAllowed };
+  }
+
+  // What the phone controller shows (phone-sword.html — the same as the on-screen buttons): the
+  // weapon wheel's items, the bow, the shield, and whether the player's under water (there only
+  // Dive, the air bubble and a bow — townDive.js; styles.css body.player-diving)
+  phoneGearShown() {
+    const appState = appContext.uiState.appState ?? window.appState;
+    const diving = !!appState?.isDiving?.();
+    return {
+      weapons: diving ? [] : this._weaponWheelIds().ids,
+      bow: this._bowShown(),
+      shield: this._shieldShown(),
+      diving,
+    };
+  }
+
+  refreshActionButtons() {
+    if (!this.punchButton) return;
+    const appState = appContext.uiState.appState ?? window.appState;
+    const { ids, untilOar, unarmedAllowed } = this._weaponWheelIds();
     // What's in hand (the sword when nothing's detected, unless nothing in hand is allowed);
     // while the bow is out for a draw, the item that comes back after
     const bowDraw = appState?.getBowDrawPrev?.();
@@ -2074,6 +2100,21 @@ export class PlayerControls {
 
     const maxPitch = Math.PI / 3;   // ~60° upward
     const minPitch = -Math.PI / 8;  // ~30° downward
+    // The phone's camera joystick: like the arrow keys, at a rate (eased in — small tilts turn slowly)
+    const lookX = this.remoteLook.x;
+    const lookY = this.remoteLook.y;
+    if ((lookX || lookY) && this.enabled) {
+      const dt = Math.min(0.1, delta);
+      const yawStep = -lookX * Math.abs(lookX) * REMOTE_LOOK_YAW_RATE * dt;
+      const pitchStep = lookY * Math.abs(lookY) * REMOTE_LOOK_PITCH_RATE * dt;
+      if (this.gyroActive) {
+        this.gyroCalibYaw = (this.gyroCalibYaw + yawStep + 2 * Math.PI) % (2 * Math.PI);
+        this.gyroCalibPitch = Math.max(minPitch, Math.min(maxPitch, this.gyroCalibPitch + pitchStep));
+      } else {
+        this.yaw += yawStep;
+        this.pitch = Math.max(minPitch, Math.min(maxPitch, this.pitch + pitchStep));
+      }
+    }
     if (this.keys.has('ArrowUp')) {
       if (this.gyroActive) {
         this.gyroCalibPitch = Math.min(maxPitch, this.gyroCalibPitch + 0.02);
