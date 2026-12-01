@@ -21,7 +21,8 @@ export const MAX_ACTIVE_JOBS = 3;   // taken (active + done) at once
 // back done, the first day's goals — shown as a subtitle at the bottom of the screen (their
 // name, coloured by their mood toward the player, and the line) with the player's replies under it ──
 // open({ who, sub, text, reward, choices: [{ label, primary, act, onClick }] }) / close() /
-// isOpen() / pressFirst() (E / Enter / the phone's interact). mood(): 'bad' | 'low' | 'mid' |
+// isOpen() / pressFirst() (E / Enter / the phone's interact) / choiceLabels() / pressAt(i) (the
+// phone's list of answers). mood(): 'bad' | 'low' | 'mid' |
 // 'good' for the name's colour. speak(text, { who, reply, interrupt }): read a line out (their
 // line as it opens — cutting off what was being said, unless it answers the player's reply —
 // and the player's reply as it's picked; a choice with `act` — Give 5, Take the reward, Pay… — is
@@ -84,6 +85,14 @@ export function createJobTalk(parent, { onEnd, mood, speak } = {}) {
     pressFirst: () => {
       if (!model) return false;
       choose(model.choices[0]);
+      return true;
+    },
+    // (the phone controller lists every answer — phone-sword.html: their labels, and picking one)
+    choiceLabels: () => (model ? model.choices.map((c) => c.label) : []),
+    pressAt: (i) => {
+      const c = model?.choices[i];
+      if (!c) return false;
+      choose(c);
       return true;
     },
   };

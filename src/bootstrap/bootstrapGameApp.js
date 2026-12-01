@@ -7627,6 +7627,14 @@ async function initCore(runtimeContext) {
       _remoteJoyActive = false;
     }
   };
+  // The phone's camera joystick (Town / Story): x right, y up, each −1…1 — turned each frame by
+  // PlayerControls.update (remoteLook)
+  const _applyRemoteLook = (x, y) => {
+    if (!playerControls) return;
+    const on = !_classicMode && !!(town?.isActive() || story?.isActive() || seaStart?.isActive());
+    playerControls.remoteLook.x = on && Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
+    playerControls.remoteLook.y = on && Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
+  };
   // Wand equipped: holding the Block bar / phone Block button holds up the shield instead,
   // and letting go goes back to the wand (PlayerControls.refreshActionButtons, phone page)
   let _wandShieldHold = false;
@@ -7876,6 +7884,14 @@ async function initCore(runtimeContext) {
       else if (story?.isActive()) story.interact();
       return;
     }
+    if (action.startsWith('option:')) {
+      // The phone's list of options (Town / Story): a talk's answer, or one of the interact buttons
+      const i = Number(action.slice(7));
+      if (_gamePaused || !Number.isInteger(i) || i < 0) return;
+      if (town?.isActive()) town.interactAt(i);
+      else if (story?.isActive()) story.interactAt(i);
+      return;
+    }
     if (!playerControls?.enabled || _classicMode || _gamePaused) return; // Classic: Block only
     const appStateRef = window.appState;
     if (action === 'jump') {
@@ -7944,15 +7960,25 @@ async function initCore(runtimeContext) {
     if (village?.isOpen()) return village.interactLabel();
     // Town: only with empty hands (✋ Hands), the fishing rod or the canoe's oar — holding a weapon,
     // the bar stays Block / Fire… (and with the line out it's the reel — _phoneControllerStatus)
-    if (town?.isActive()) return _heldWeaponId() && !isRodEquipped() && !isOarEquipped() ? undefined : town.interactLabel(); // (undefined when there's nothing to do: Block stays Block)
+    // (a talk open: its first answer, whatever's in hand)
+    if (town?.isActive()) return _heldWeaponId() && !isRodEquipped() && !isOarEquipped() && !town.isTalkOpen() ? undefined : town.interactLabel(); // (undefined when there's nothing to do: Block stays Block)
     // The sea start: 🛶 Oar / 🛶 Get out
     if (seaStart?.isActive()) return seaStart.interactLabel();
     // Story mode: its act (Talk to the Crow, Get in the canoe…) / the talk's Next
     if (story?.isActive()) return story.interactLabel();
     return undefined;
   };
+  // Town / Story (and the sea start) can be played from the phone alone: every option on screen
+  // (a talk's answers, the interact buttons) listed on it, and a second joystick that turns the camera
+  const _phoneOptions = () => {
+    if (_gamePaused) return [];
+    const opts = town?.isActive() ? town.interactOptions() : story?.isActive() ? story.interactOptions() : [];
+    return opts.slice(0, 6).map((label) => String(label ?? ''));
+  };
   const _phoneControllerStatus = () => {
     const status = _phoneControllerGearStatus();
+    const lookMode = !_classicMode && !!(town?.isActive() || story?.isActive() || seaStart?.isActive());
+    if (lookMode) { status.camStick = true; status.options = _phoneOptions(); }
     // Town fishing, the line out: the bar is a reel (cranked round on the phone's screen)
     const fishing = town?.isActive() ? town.fishingHud() : seaStart?.isActive() ? seaStart.fishingHud()
       : story?.isActive() ? story.fishingHud() : null;
@@ -7976,7 +8002,9 @@ async function initCore(runtimeContext) {
       return {
         bombs: 0, bubbles: 0, bubbleActive: false, hasGun: false, hasShield: false, hasWand: false,
         ammo: 0, hasSword: !!story.hasSword(), hasRod: isRodAllowed(), canUnequip: !!story.hasSword() && !story.inCanoe(),
-        equipped: _heldWeaponId() ?? 'none', highlight: null
+        equipped: _heldWeaponId() ?? 'none', highlight: null, inCanoe: !!story.inCanoe(),
+        // (only what Story has — the screen's buttons the same: no bow, shield, wand, bombs or bubbles)
+        show: { gun: false, shield: false, wand: false, bomb: false, bubble: false },
       };
     }
     if (_mpSwordOnly()) {
@@ -8019,7 +8047,27 @@ async function initCore(runtimeContext) {
       wandShieldHeld: _wandShieldHold,
       // Tutorial: phone button to ring ('bomb' | 'bubble' | 'gun' | 'shield' | 'fire' | 'block')
       highlight: showdownTutorial?.isActive() ? _tutorialPhoneHighlight
-        : town?.isActive() || story?.isActive?.() ? _townIntroHl?.phone ?? null : null
+        : town?.isActive() || story?.isActive?.() ? _townIntroHl?.phone ?? null : null,
+      inCanoe: isOarAllowed(),
+      // Town / the sea start: only what the screen's buttons offer right now (under water: Dive,
+      // the air bubble and a bow; in the canoe: the oar and the rod…) — controls.js phoneGearShown
+      ...(_townLoadout || seaStart?.isActive() ? { show: _phoneGearShow() } : {}),
+    };
+  };
+  const _phoneGearShow = () => {
+    const g = playerControls?.phoneGearShown?.();
+    if (!g) return null;
+    const under = g.diving;
+    return {
+      gun: g.bow,
+      shield: g.shield,
+      wand: g.weapons.includes(MAGIC_WAND_ITEM_ID),
+      rod: g.weapons.includes(FISHING_ROD_ITEM_ID),
+      // (the 🗡/✋ toggle: not under water, nor in the canoe unless it picks the oar back up)
+      sword: !under && (!isOarAllowed() || (!!town?.canoeArmedUntilOar?.() && !isOarEquipped())),
+      broom: !under,
+      bomb: !under,
+      jump: !under,
     };
   };
   let _tutorialPhoneHighlight = null;
@@ -8117,6 +8165,8 @@ async function initCore(runtimeContext) {
         window.phoneSwordGyro.gamma = data.gamma;
         window.phoneSwordGyro.blocking = !!data.blocking;
         if ('joyForce' in data) _applyRemoteJoystick(Number(data.joyAngle), Number(data.joyForce));
+        // (Town / Story: the phone's second joystick turns the camera — PlayerControls.remoteLook)
+        _applyRemoteLook(Number(data.lookX), Number(data.lookY));
         // The phone's fishing reel: radians cranked so far (a running total, so a lost packet
         // loses nothing) — the turns since the last packet go to Town's fishing
         const reelTotal = Number(data.reel);
@@ -8127,12 +8177,6 @@ async function initCore(runtimeContext) {
       } else if (data.type === 'action' && typeof data.action === 'string') {
         _handlePhoneAction(data.action);
         lastStatusJson = ''; // counts/equipped likely changed — resend soon
-      } else if (data.type === 'roll') {
-        // A swipe on the phone's screen (dx right, dy down)
-        const dx = Number(data.dx);
-        const dy = Number(data.dy);
-        if (Number.isFinite(dx) && Number.isFinite(dy)) tryPlayerRoll(dx, dy);
-        lastStatusJson = '';
       }
     });
     let closed = false;
@@ -8145,6 +8189,7 @@ async function initCore(runtimeContext) {
       window.phoneSwordGyro.connected = false;
       window.phoneSwordGyro.blocking = false;
       _applyRemoteJoystick(0, 0);
+      _applyRemoteLook(0, 0);
       setWandShieldHold(false);
     };
     conn.on('close', onGone);

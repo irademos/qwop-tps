@@ -274,6 +274,22 @@ export function installTownActs(T, ctx) {
     T.actsAt = 0;
     return true;
   };
+  // The phone controller's list (phone-sword.html): the talk's answers while one's open, else the
+  // interact buttons — every one of them, in order (the first is also the phone's interact bar)
+  const interactOptions = () => {
+    if (!T.active) return [];
+    if (T.jobTalk.isOpen()) return T.jobTalk.choiceLabels();
+    return T.acts.map((a) => a.label);
+  };
+  const interactAt = (i) => {
+    if (!T.active) return false;
+    if (T.jobTalk.isOpen()) { T.jobTalk.pressAt(i); T.actsAt = 0; return true; }
+    const a = T.acts[i];
+    if (!a) return false;
+    a.onClick();
+    T.actsAt = 0;
+    return true;
+  };
   const onKey = (e) => {
     if (!T.active || e.repeat) return;
     if (e.target?.closest?.('input, textarea, select')) return;
@@ -289,6 +305,6 @@ export function installTownActs(T, ctx) {
   };
 
   Object.assign(T, {
-    clearAllTalk, clearTalk, endTalk, interact, marketTalk, onKey, refreshActs, talkTo,
+    clearAllTalk, clearTalk, endTalk, interact, interactAt, interactOptions, marketTalk, onKey, refreshActs, talkTo,
   });
 }
