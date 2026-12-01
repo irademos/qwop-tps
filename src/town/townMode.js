@@ -1158,6 +1158,9 @@ export function createTownMode(ctx) {
     getMagicTargets: T.getMagicTargets,
     onPlayerDown,
     interact: T.interact,
+    // The town book (📖 — townBook.js): the phone controller's 📖 button
+    toggleBook: (open) => { if (T.active && T.ready) T.toggleBook?.(open); },
+    isBookOpen: () => !!(T.active && T.ready && T.isBookOpen?.()),
     // Shared town (townNet.js / bootstrapGameApp.js)
     handleNet: T.handleNet,
     getStars: () => (T.active ? law.stars : 0),

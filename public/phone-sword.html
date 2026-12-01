@@ -159,6 +159,65 @@
     }
     body.controller-mode #btn-recalib { display: block; }
     #btn-recalib.done { border-color: var(--accent); }
+    /* ⚙️ Settings (any time) and 📖 the town book (Town) — top left, stacked */
+    #menu-btns {
+      display: none;
+      position: fixed;
+      top: calc(6px + env(safe-area-inset-top, 0px));
+      left: calc(10px + env(safe-area-inset-left, 0px));
+      flex-direction: column;
+      gap: 6px;
+      z-index: 2;
+    }
+    body.controller-mode #menu-btns { display: flex; }
+    #menu-btns .menu-btn {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      font-size: 1.3rem;
+      border-radius: 12px;
+    }
+    /* A menu on the game's screen (Settings, the town book, a chest…): the phone is a d-pad —
+       arrows move the game's highlight, Select clicks it, Exit closes the menu; nothing else shows */
+    #nav-pad {
+      display: none;
+      position: fixed;
+      inset: 0;
+      padding: 64px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 28px;
+    }
+    body.controller-mode.nav-mode #nav-pad { display: flex; }
+    body.nav-mode #controller,
+    body.nav-mode #menu-btns,
+    body.nav-mode #btn-recalib { display: none !important; }
+    #dpad {
+      display: grid;
+      grid-template-columns: repeat(3, clamp(76px, 24vw, 104px));
+      grid-template-rows: repeat(3, clamp(76px, 24vw, 104px));
+      gap: 8px;
+    }
+    #dpad .ctl-btn { width: 100%; height: 100%; font-size: 1.9rem; border-radius: 20px; }
+    #nav-up { grid-area: 1 / 2; }
+    #nav-left { grid-area: 2 / 1; }
+    #nav-select { grid-area: 2 / 2; }
+    #nav-right { grid-area: 2 / 3; }
+    #nav-down { grid-area: 3 / 2; }
+    #dpad #nav-select {
+      background: var(--accent-gradient);
+      color: var(--accent-ink);
+      border-color: rgba(254, 243, 199, 0.9);
+      font-size: 1rem;
+      font-weight: 800;
+    }
+    #nav-exit {
+      width: min(100%, 260px);
+      height: 64px;
+      background: rgba(220, 38, 38, 0.4);
+      border-color: rgba(252, 165, 165, 0.6);
+    }
     #controller {
       display: none;
       position: fixed;
@@ -489,6 +548,20 @@
   <div id="error-msg"></div>
 
   <button class="ctl-btn" id="btn-recalib" data-action="recalibrate">⟲ Recalibrate</button>
+  <div id="menu-btns">
+    <button class="ctl-btn menu-btn" id="btn-settings" data-action="settings" aria-label="Settings">⚙️</button>
+    <button class="ctl-btn menu-btn hidden-now" id="btn-book" data-action="book" aria-label="Town book">📖</button>
+  </div>
+  <div id="nav-pad">
+    <div id="dpad">
+      <button class="ctl-btn" id="nav-up" data-nav="navUp" aria-label="Up">▲</button>
+      <button class="ctl-btn" id="nav-left" data-nav="navLeft" aria-label="Left">◀</button>
+      <button class="ctl-btn" id="nav-select" data-action="navSelect">Select</button>
+      <button class="ctl-btn" id="nav-right" data-nav="navRight" aria-label="Right">▶</button>
+      <button class="ctl-btn" id="nav-down" data-nav="navDown" aria-label="Down">▼</button>
+    </div>
+    <button class="ctl-btn" id="nav-exit" data-action="navExit">✕ Exit</button>
+  </div>
   <div id="controller">
     <div id="top-area">
     <div id="options"></div>
@@ -714,6 +787,50 @@ Dive</button>
     });
     document.addEventListener('contextmenu', (e) => e.preventDefault());
 
+    // ── Menu d-pad (nav mode): an arrow sends once, then repeats while held ──
+    const NAV_REPEAT_DELAY_MS = 380;
+    const NAV_REPEAT_MS = 130;
+    document.querySelectorAll('#dpad [data-nav]').forEach((btn) => {
+      let delay = null;
+      let repeat = null;
+      const stop = () => {
+        clearTimeout(delay);
+        clearInterval(repeat);
+        delay = repeat = null;
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        stop();
+        try { btn.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+        btn.classList.add('pressed');
+        if (navigator.vibrate) navigator.vibrate(10);
+        sendAction(btn.dataset.nav);
+        delay = setTimeout(() => { repeat = setInterval(() => sendAction(btn.dataset.nav), NAV_REPEAT_MS); }, NAV_REPEAT_DELAY_MS);
+      });
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointercancel', stop);
+      btn.addEventListener('lostpointercapture', stop);
+    });
+    // Into / out of nav mode: let go of everything held (the bar, the sticks, the reel)
+    let navMode = null;      // the open menu's name, or null
+    let statusBeforeNav = '';
+    function setNavMode(name) {
+      if (name === navMode) return;
+      if (name && !navMode) {
+        if (pressMode) releaseBar();
+        moveStick.release();
+        lookStick.release();
+        reelPointer = null;
+        statusBeforeNav = statusEl.textContent;
+      }
+      // (back out of it: the pill's text from before — unless something's been said since)
+      if (name) statusEl.textContent = name;
+      else if (statusEl.textContent === navMode) statusEl.textContent = statusBeforeNav;
+      navMode = name;
+      document.body.classList.toggle('nav-mode', !!name);
+    }
+
     // ── Town / Story: the options list (one 'option:<i>' per press) ───────
     const optionsEl = document.getElementById('options');
     let optionsKey = '';
@@ -779,7 +896,15 @@ Dive</button>
         parent.appendChild(b); // (re-appended in order, so the order holds)
       });
     }
+    const btnSettings = document.getElementById('btn-settings');
+    const btnBook = document.getElementById('btn-book');
     function applyStatus(st) {
+      // A menu open on the game's screen: just the d-pad
+      setNavMode(st.nav || null);
+      if (navMode) return;
+      // ⚙️ Settings / 📖 the town book (an older game sends neither: ⚙️ stays, 📖 doesn't)
+      btnSettings.classList.toggle('hidden-now', !!st.menuBtns && !st.menuBtns.settings);
+      btnBook.classList.toggle('hidden-now', !st.menuBtns?.book);
       document.body.classList.toggle('block-only', !!st.blockOnly);
       btnBomb.textContent = `💣\n${st.bombs ?? 0}`;
       btnBomb.disabled = !(st.bombs > 0) && !st.bombAiming;
@@ -1011,6 +1136,7 @@ Dive</button>
         document.body.classList.remove('controller-mode');
         connectedIcon.style.display = 'none';
         releaseBar();
+        setNavMode(null);
         if (retry && attempt < FIND_GAME_RETRIES) {
           setStatus(`Looking for the game… (${attempt + 1}/${FIND_GAME_RETRIES})`);
           connectTimer = setTimeout(() => connectToGame(iceServers, attempt + 1), FIND_GAME_RETRY_MS);
@@ -1069,6 +1195,7 @@ Dive</button>
           connectedIcon.style.display = 'none';
           document.body.classList.remove('controller-mode');
           releaseBar();
+          setNavMode(null);
           showConnectButton();
         });
 

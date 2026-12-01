@@ -92,6 +92,7 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 │   │   ├── controls.js         # PlayerControls — keyboard/touch/joystick/gyro input, movement physics, camera, action buttons (block/fire, weapons, bubble, bomb)
 │   │   ├── merchantPanel.js    # Shop UI — buy, coins, owned counts
 │   │   ├── gyroHint.js         # "Move your phone" hint — an arm moving a phone (hint_arm.glb + hint_phone.glb) drawn into a HUD rect when a gyro item / ride is out and the phone's been still; stops after the player's moved it 3 times
+│   │   ├── uiNav.js            # the phone controller's d-pad over an open menu (Settings, leaderboard, Town book / chest / cook panel): highlight, Select, Exit
 │   │   └── settingsPanel.js    # Settings UI (profile + stats, multiplayer, display + camera, sword gyro, about + clear cache, account, dev) + leaderboard
 │   │
 │   ├── features/               # Lazy-load facade modules (enable Vite code splitting)

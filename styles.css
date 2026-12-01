@@ -232,6 +232,13 @@ textarea {
   outline-offset: 2px;
 }
 
+/* The phone controller's d-pad over a menu: the thing it's on (src/controls/uiNav.js) */
+.ui-nav-focus {
+  outline: 3px solid var(--accent) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--accent-soft), 0 0 18px var(--accent-ring) !important;
+}
+
 .ui-btn:disabled,
 .arcade-button:disabled,
 .settings-button:disabled,
