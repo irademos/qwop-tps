@@ -67,7 +67,7 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 │   │   └── shieldThreats.js    # What makes shield bearers raise their shields: bows drawn near them (setBowDrawn, the local player's draw — _updateBowDraw) and wand blasts cast their way (noteSpellCast from magicBlast spawn) — read by createBossFighter
 │   │
 │   ├── multiplayer/
-│   │   ├── peerConnection.js   # Multiplayer class — PeerJS WebRTC, Firebase signaling, rooms (lobby / duel-<id> / mm-<mode>-<rule> / party-<id> / match-<id>, joinRoom, destroy); messages: presence, projectile, duel, match
+│   │   ├── peerConnection.js   # Multiplayer class — PeerJS WebRTC, Firebase signaling, rooms (lobby / duel-<id> / mm-<mode>-<rule> / party-<id> / match-<id> / town-<id>, joinRoom, destroy), host = oldest live peer (server time + heartbeat), signalling reconnect, connection retry / dedupe, TURN via /api/turn-credentials; messages: presence, projectile, duel, match, town
 │   │   ├── duelMode.js         # Multiplayer mode: lobby screen (+ Team Battle / Free For All cards, each with Survival / Most Kills), challenges, duel lifecycle (countdown/winner) — game access via a ctx from bootstrapGameApp.js
 │   │   ├── matchConfig.js      # `MATCH_CHARACTERS` (the roster — also Showdown / Endless / Town) + `ARENA_LOCATION`: kept out of matchMode.js so the rest of the game doesn't load it (re-exported there)
 │   │   ├── matchMode.js        # Team Battle / Free For All × Survival / Most Kills: party setup (rule picker) + invites, matchmaking queue, bots (host-simulated EnemyPlayers + boss fighter logic, using what they pick up), battle lifecycle, kill credit + respawns, bullet/bomb/magic hits, pickups sync, scoreboard HUD / kill feed / results — game access via matchCtx

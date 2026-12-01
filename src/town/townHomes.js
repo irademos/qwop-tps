@@ -31,7 +31,8 @@
 //   - Breaking into another player's home to steal: their chest would have to live in the room
 //     state (the host's) instead of on their device; for now it's locked tight.
 //   - Townsfolk's belongings in their homes (savings, goods) to steal after a break-in.
-//   - Freeing the house of a member whose place in the room lapsed (townNet.js prunes them).
+//   - Freeing the house of a member whose place in the room lapsed (townNet.js prunes them) —
+//     for now only an unbought one, and only when a newcomer finds no house (reserveHome).
 //   - Gear (weapons, bombs…) kept in the chest too, and a bigger bag to buy.
 
 import { FOUNDING_ROLES, firstName, livesOut } from './townPeople.js';
@@ -163,6 +164,11 @@ export function installTownHomes(T, ctx) {
       }
     }
     if (i < 0) i = freeHome();
+    // (none left: a house kept — not bought — for someone whose place in the room has gone)
+    if (i < 0 && T.mp()) {
+      const gone = Object.entries(T.houses).find(([, h]) => !h.b && h.k !== k && T.net?.isMember?.(h.k) === false);
+      if (gone) { i = Number(gone[0]); delete T.houses[i]; }
+    }
     if (i < 0) return -1;
     T.houses[i] = { k, n: name || '', b: false };
     return i;
