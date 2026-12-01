@@ -14,7 +14,8 @@
 //
 // Under the surface the camera sees blue: fog + a blue background (scene.fog is set once, far
 // off, when this is made, so turning it on doesn't recompile every material), a CSS tint
-// (`.underwater-tint`), a fish or two swimming by now and then (koi_fish.glb — fishModels.js)
+// (`.underwater-tint`), a fish or two swimming by now and then (koi_fish.glb — fishModels.js; rarely
+// a golden one — DIVE_GOLD_CHANCE, golden_fish.glb)
 // and bubbles rising from the player.
 //
 // The bow under water: with a bow and an arrow, holding the Bow button while under stops the
@@ -104,6 +105,10 @@ const FISH_LIFE_S = [12, 22];
 const FISH_GONE_DIST = 16;
 const FISH_SPEED = [0.7, 1.4];  // m/s
 const FISH_LEN = [0.5, 0.9];   // m
+// A wild golden fish now and then among them (this share of the fish turning up — not while a
+// job's fish is out): speared and landed, a Golden Fish in the bag (townFishing.js landDiveFish)
+const DIVE_GOLD_CHANCE = 0.03;
+const DIVE_GOLD_LEN = 0.95;    // m
 const BUBBLE_MAX = 40;
 const BUBBLE_EVERY_S = 0.12;    // swimming (treading: 3× slower)
 const BUBBLE_RISE = 0.9;        // m/s
@@ -182,16 +187,17 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       const level = getWaterLevel(x, z);
       const bottom = getBottom(x, z);
       if (!Number.isFinite(level) || !Number.isFinite(bottom) || level - bottom < 1.2) continue;
-      const len = rand(FISH_LEN[0], FISH_LEN[1]);
+      const gold = Math.random() < DIVE_GOLD_CHANCE && !fish.some((f) => f.quest || f.wildGold);
+      const len = gold ? DIVE_GOLD_LEN : rand(FISH_LEN[0], FISH_LEN[1]);
       const lo = bottom + 0.4, hi = level - 0.4;
       const y = THREE.MathUtils.clamp(center.y + rand(-1.5, 1.5), lo, hi);
-      addFish(x, y, z, len, center);
+      addFish(x, y, z, len, center, null, gold);
       return;
     }
   };
-  const addFish = (x, y, z, len, center, quest = null) => {
+  const addFish = (x, y, z, len, center, quest = null, wildGold = false) => {
     const holder = new THREE.Group();
-    const mesh = quest?.golden ? createGoldenFishMesh(len) : createKoiFishMesh(len);
+    const mesh = quest?.golden || wildGold ? createGoldenFishMesh(len) : createKoiFishMesh(len);
     holder.add(mesh);
     holder.position.set(x, y, z);
     scene.add(holder);
@@ -204,6 +210,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       turn: 0, turnT: 0, ph: Math.random() * 6, life: rand(FISH_LIFE_S[0], FISH_LIFE_S[1]),
       // (a job's: stays round its spot — `home`)
       quest: quest ? { id: quest.id, golden: !!quest.golden, home: new THREE.Vector3(x, y, z) } : null,
+      wildGold,
     });
     if (quest) fish[fish.length - 1].speed = QUEST_FISH_SPEED;
     return fish[fish.length - 1];
@@ -610,7 +617,7 @@ export function createTownDive(ctx) {
       f.holder.rotation.y = Math.atan2(_away.x, _away.z) - Math.PI / 2 + Math.sin(f.ph) * 0.45;
       if (nd <= HOOK_LAND_DIST) {
         const len = f.len;
-        const info = f.quest ? { id: f.quest.id, golden: f.quest.golden } : {};
+        const info = f.quest ? { id: f.quest.id, golden: f.quest.golden } : f.wildGold ? { wildGold: true } : {};
         cutLine();
         ctx.onCatch?.(len, info);
         return;

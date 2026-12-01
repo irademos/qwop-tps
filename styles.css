@@ -3809,6 +3809,33 @@ body.classic-mode .sword-combo-hint, body.story-cut .sword-combo-hint { display:
   color: var(--text);
 }
 .tutorial-text { margin-top: 6px; color: var(--text-muted); }
+/* On a phone the panel starts collapsed: the title + a brief line; More shows the whole text */
+.tutorial-brief { display: none; margin-top: 4px; color: var(--text); font-weight: 700; }
+.tutorial-more.ui-btn {
+  margin-top: 6px;
+  min-height: 28px;
+  padding: 3px 12px;
+  border-radius: var(--radius-pill);
+  border-color: var(--border);
+  font-size: 12px;
+  font-weight: 700;
+}
+.tutorial-more.hidden,
+.tutorial-progress.hidden { display: none; }
+.tutorial-panel.is-compact {
+  padding: 10px 14px 10px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.tutorial-panel.is-compact .tutorial-title { font-size: 17px; margin-top: 2px; }
+.tutorial-panel.is-compact .tutorial-actions { margin-top: 4px; }
+.tutorial-panel.is-collapsed .tutorial-text { display: none; }
+.tutorial-panel.is-collapsed .tutorial-brief { display: block; }
+/* Town's first-day fishing lesson (src/town/townFishLesson.js): under the town's top bar */
+.tutorial-root--town .tutorial-panel {
+  top: calc(58px + env(safe-area-inset-top, 0px));
+  width: min(460px, calc(100vw - 32px));
+}
 .tutorial-hint {
   margin-top: 8px;
   font-weight: 700;
