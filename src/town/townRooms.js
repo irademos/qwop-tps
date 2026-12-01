@@ -92,10 +92,6 @@ const SLEEP_YAW = Math.PI / 2;
 const WALL_MARGIN = 0.28;            // m the player keeps off the walls / counters / the bed
 const CAMERA_CEILING_GAP = 0.45;     // m the follow camera keeps under the ceiling
 const HEIGHT_MARGIN = 2;             // m round a room that's floor too (no ledge to fall off)
-const DOORWAY_DAY = 0xfff1d6;
-const DOORWAY_NIGHT = 0x1a2340;
-const WINDOW_DAY = 0xbfe2f7;
-const WINDOW_NIGHT = 0x141c33;
 // The doorway's light and the windows' sky: just behind the opening and a good bit bigger than
 // it (seen at a slant, nothing of the real world past its edges)
 const BACKDROP_PAD = 0.6;            // m past the opening's edges (hidden behind the wall)
@@ -103,7 +99,7 @@ const WINDOW_BACK = 0.04;            // m behind a window pane
 
 // Seeing through the doors (townPortals.js): outside, each house's door pane shows its room
 // (a small cube capture of the room, taken while the player's near); inside, the doorway and the
-// windows show the street (the outdoors captured at the door when the player walks in)
+// windows show a generic sky + grass (one cheap shader for every room — no capture of the street)
 const PORTAL_PANE = { w: 0.9, h: 1.8 };   // m — the pane in a house's door unless its model says (HOUSE_DOORS `pane`); its room's doorway is fitted to its height
 const PORTAL_DIST = 35;              // m from the player: a door within this shows its room (the nearest
                                      // PORTAL_MAX_CUBES of them — a nearer one takes the furthest's capture)
@@ -111,10 +107,6 @@ const PORTAL_MAX_CUBES = 8;          // room captures kept at once
 const PORTAL_CUBE_SIZE = 128;        // px a face — a room
 const PORTAL_REFRESH_S = 30;         // s before a room seen through its door is captured again
 const PORTAL_PROBE_Y = 1.6;          // m over the floor / the ground: where the captures are taken from
-const OUTSIDE_CUBE_SIZE = 256;       // px a face — the street seen from inside
-const OUTSIDE_REFRESH_S = 40;        // s before it's captured again while the player's inside…
-const OUTSIDE_NIGHT_STEP = 0.12;     // …or once the night's this much darker / lighter
-const OUTSIDE_RADIUS = 30;           // m: the street's sphere round the door spot
 
 const _v = new THREE.Vector3();
 
@@ -234,18 +226,38 @@ const originOf = (index) => ({
  */
 export function createTownRooms(ctx) {
   const { camera, renderer, scene } = ctx;
-  // index → { key, type, origin, root, light, doorway, windows: [mesh] }
+  // index → { key, type, origin, root, doorway, windows: [mesh] }
   const rooms = [];
   let night = false;
+  // Every room's doorway / windows: one generic outdoors (townPortals.js), its uNight = the town's night level
+  const outsideMat = createOutsideMaterial(0);
   let insideKey = null;
   let unregisterHeight = null;
+  // The lamp inside + a soft fill (faces turned from the lamp aren't black at night): one pair for
+  // every room, in the scene the whole time Town's on and only turned up (and moved to the room)
+  // while the player's in one — lights coming and going would recompile every material in the
+  // scene (the hitch on first walking into a house)
+  const lightRig = new THREE.Group();
+  const rigLamp = new THREE.PointLight(0xffe2b0, 0, 18, 0.6);
+  const rigFill = new THREE.HemisphereLight(0xffe8c8, 0x5a4030, 0);
+  lightRig.add(rigLamp, rigFill);
+  const ROOM_LAMP = 4;
+  const ROOM_FILL = 0.7;
+  const lightRoom = (room) => {
+    if (!room) { rigLamp.intensity = 0; rigFill.intensity = 0; return; }
+    const { type, origin } = room;
+    rigLamp.position.set(origin.x, origin.y + type.height * 0.62, origin.z + 0.4);
+    lightRig.updateMatrixWorld(true);
+    rigLamp.intensity = ROOM_LAMP;
+    rigFill.intensity = ROOM_FILL;
+  };
 
   // A room for that key (the shop and the jail are there from the start; townLayout adds the homes)
   const add = (key, typeName) => {
     const index = roomIndex(key);
     if (index < 0) throw new Error(`[Town] bad room key ${key}`);
     rooms[index] ??= {
-      key, type: ROOM_TYPES[typeName], typeName, origin: originOf(index), root: null, light: null, doorway: null, windows: [],
+      key, type: ROOM_TYPES[typeName], typeName, origin: originOf(index), root: null, doorway: null, windows: [],
       loaded: false, outMat: null, portal: null, panes: [], cube: null, capturedAt: -Infinity, capturedNight: null,
     };
     return rooms[index];
@@ -372,19 +384,10 @@ export function createTownRooms(ctx) {
     group.add(root);
     room.root = root;
 
-    // A warm lamp inside + a soft fill (faces turned from the lamp aren't black at night) — on
-    // only while the player's in there (setInside: the fill lights the whole scene)
-    const light = new THREE.Group();
-    const lamp = new THREE.PointLight(0xffe2b0, 4, 18, 0.6);
-    lamp.position.set(0, type.height * 0.62, 0.4);
-    light.add(lamp, new THREE.HemisphereLight(0xffe8c8, 0x5a4030, 0.7));
-    light.visible = insideKey === key;
-    root.add(light);
-    room.light = light;
-    // The doorway: daylight (or the night) outside
-    // (and once the street's been captured, the street — townPortals.js)
-    room.outMat = createOutsideMaterial(night ? DOORWAY_NIGHT : DOORWAY_DAY);
-    room.windowMat = createOutsideMaterial(night ? WINDOW_NIGHT : WINDOW_DAY);
+    // (its light: the shared lightRig, while the player's in it — setInside)
+    // The doorway: the outdoors (sky + grass — the shared outsideMat, dimmed at night)
+    room.outMat = outsideMat;
+    room.windowMat = outsideMat;
     syncPortal(room);
     const doorway = new THREE.Mesh(new THREE.PlaneGeometry(type.door.halfW * 2 + BACKDROP_PAD * 2, type.door.h + BACKDROP_PAD * 2), room.outMat);
     doorway.position.set(type.door.x, type.door.h / 2, type.halfD + type.door.back);
@@ -499,15 +502,6 @@ export function createTownRooms(ctx) {
     _fr.compose(_v.set(origin.x + type.door.x, origin.y, origin.z + type.halfD), _q.identity(), new THREE.Vector3(s, s, s));
     const toRoom = _fr.clone().multiply(_fh.clone().invert());
     room.toRoom = toRoom;
-    const toOut = toRoom.clone().invert();
-    const probe = new THREE.Vector3(P.door.x, P.ground + PORTAL_PROBE_Y, P.door.z);
-    for (const m of [room.outMat, room.windowMat]) {
-      if (!m) continue;
-      m.uniforms.uToOut.value.copy(toOut);
-      m.uniforms.uProbe.value.copy(probe);
-      m.uniforms.uGround.value = P.ground;
-      m.uniforms.uRadius.value = OUTSIDE_RADIUS;
-    }
     const im = room.interiorMat;
     if (im) {
       im.uniforms.uToRoom.value.copy(toRoom);
@@ -531,22 +525,22 @@ export function createTownRooms(ctx) {
   // meanwhile), lit as if the player were in it
   const captureRoom = (room) => {
     room.cube ??= createCubeCapture(PORTAL_CUBE_SIZE);
-    const { root, light, origin } = room;
+    const { root, origin } = room;
     const lights = scene.children.filter((o) => o.isLight);
     const tagged = [];
     const tag = (o) => { if (!o.layers.isEnabled(PORTAL_LAYER)) { o.layers.enable(PORTAL_LAYER); tagged.push(o); } };
     root.traverse(tag);
+    lightRig.traverse(tag);
     for (const l of lights) tag(l);
     const wasRoot = root.visible;
-    const wasLight = light.visible;
     root.visible = true;
-    light.visible = true;
+    lightRoom(room);
     room.cube.position.set(origin.x, origin.y + PORTAL_PROBE_Y, origin.z);
     try {
       renderCubeFaces(renderer, scene, room.cube, 0, 6, { layer: PORTAL_LAYER });
     } finally {
       root.visible = wasRoot;
-      light.visible = wasLight;
+      lightRoom(insideKey ? get(insideKey) : null);
       for (const o of tagged) o.layers.disable(PORTAL_LAYER);
     }
     useCapture(room.interiorMat, room.cube);
@@ -555,28 +549,8 @@ export function createTownRooms(ctx) {
     showInterior(room, true);
   };
 
-  // The street seen from inside: for the room the player's in, a face a frame, into the cube
-  // that isn't being looked at (two, swapped once one's done — never drawn into while sampled)
-  let outside = null;   // { room, face, at, level, ready }
-  const outsideCubes = [];
-  let outsideShown = 0;
-  const startOutside = (key) => {
-    if (outside?.room) {
-      outside.room.outMat.uniforms.uReady.value = 0;
-      outside.room.windowMat.uniforms.uReady.value = 0;
-      useCapture(outside.room.outMat, null);
-      useCapture(outside.room.windowMat, null);
-    }
-    outside = null;
-    const room = key ? get(key) : null;
-    if (!room?.portal || !room.outMat || !renderer) return;
-    if (!outsideCubes.length) outsideCubes.push(createCubeCapture(OUTSIDE_CUBE_SIZE), createCubeCapture(OUTSIDE_CUBE_SIZE));
-    outside = { room, face: 0, at: 0, level: null, ready: false };
-  };
-
-  // Each frame (townMode.js): the captures that are due — outside, at most one room a frame
-  // (the nearest due); inside, the street a face at a time
-  let nightLevel = 0;
+  // Each frame (townMode.js): the night level into the outdoors seen from inside; outside, the
+  // room captures that are due — at most one a frame (the nearest due)
   // A door the player can't walk through now (locked for the night, for sale, another's, the shop
   // shut — townHomes.js doorAccess, `isOpen`) shows no pane: just the house's own door
   const setPaneShown = (room, on) => {
@@ -587,30 +561,9 @@ export function createTownRooms(ctx) {
   };
   const updatePortals = (level = 0, isOpen = null) => {
     if (!renderer || !unregisterHeight) return;
-    nightLevel = level;
+    outsideMat.uniforms.uNight.value = THREE.MathUtils.clamp(level, 0, 1);
+    if (insideKey) return;
     const now = performance.now() / 1000;
-    if (insideKey) {
-      const o = outside;
-      if (!o) return;
-      const stale = o.ready && (now - o.at > OUTSIDE_REFRESH_S || Math.abs(nightLevel - o.level) > OUTSIDE_NIGHT_STEP);
-      if (stale) o.face = 0;
-      if (o.face >= 6) return;
-      if (o.face === 0) { o.at = now; o.level = nightLevel; }
-      const P = o.room.portal;
-      const back = outsideCubes[1 - outsideShown];
-      back.position.set(P.door.x, P.ground + PORTAL_PROBE_Y, P.door.z);
-      renderCubeFaces(renderer, scene, back, o.face, o.face + 1);
-      o.face += 1;
-      if (o.face === 6) {
-        outsideShown = 1 - outsideShown;
-        o.ready = true;
-        for (const m of [o.room.outMat, o.room.windowMat]) {
-          useCapture(m, back);
-          m.uniforms.uReady.value = 1;
-        }
-      }
-      return;
-    }
     const p = ctx.getPlayerPosition();
     let due = null;
     let dueD = Infinity;
@@ -637,10 +590,7 @@ export function createTownRooms(ctx) {
     captureRoom(due);
   };
   const releasePortals = () => {
-    startOutside(null);
     for (const r of rooms) if (r) dropCube(r);
-    for (const c of outsideCubes) c.dispose();
-    outsideCubes.length = 0;
   };
 
   // The follow camera inside a room: kept within its walls and under the ceiling (squeezed
@@ -664,29 +614,26 @@ export function createTownRooms(ctx) {
 
   // The player's in that room (or none): it's drawn and lit, the others aren't
   const setInside = (key) => {
-    if (key !== insideKey) startOutside(key);
     insideKey = key;
     for (const r of rooms) {
       if (!r?.root) continue;
       r.root.visible = r.key === key;
-      r.light.visible = r.key === key;
     }
+    lightRoom(key ? get(key) : null);
   };
   const setNight = (on) => {
     night = !!on;
-    for (const r of rooms) {
-      if (!r) continue;
-      r.outMat?.uniforms.uFallback.value.setHex(night ? DOORWAY_NIGHT : DOORWAY_DAY);
-      r.windowMat?.uniforms.uFallback.value.setHex(night ? WINDOW_NIGHT : WINDOW_DAY);
-    }
   };
   const setActive = (on) => {
-    if (on) unregisterHeight ??= registerTerrainHeightOverride(floorHeight);
-    else {
+    if (on) {
+      unregisterHeight ??= registerTerrainHeightOverride(floorHeight);
+      scene?.add(lightRig);
+    } else {
       unregisterHeight?.();
       unregisterHeight = null;
       setInside(null);
       releasePortals();
+      lightRig.removeFromParent();
     }
   };
 
@@ -697,7 +644,7 @@ export function createTownRooms(ctx) {
     constrainPlayer, leftThroughDoor, clampCamera,
     setInside, setNight, setActive,
     setDoor, updatePortals,
-    portalDebug: () => ({ outsideCubes, outsideShown, outside, rooms }),
+    portalDebug: () => ({ outsideMat, rooms }),
     inside: () => insideKey,
   };
 }
