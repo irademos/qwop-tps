@@ -118,8 +118,8 @@ export function installTownAllies(T, ctx) {
     const s = Math.min(d, speed * dt);
     const nx = n.x + (dx / d) * s;
     const nz = n.z + (dz / d) * s;
-    // (not off the bank into the water — townFolk.js wet)
-    if (T.wet?.(nx, nz) && !T.wet(n.x, n.z)) { n.moving = false; return; }
+    // (not off the bank into the water when heading out into it — townFolk.js wet / wetGoal)
+    if (T.wetGoal?.(x, z) && T.wet(nx, nz) && !T.wet(n.x, n.z)) { n.moving = false; return; }
     n.x = nx;
     n.z = nz;
     n.yaw = Math.atan2(dx, dz);

@@ -162,12 +162,16 @@ export function installTownFolk(T, ctx) {
     const nav = T.layout.nav;
     return nav.isWater(nav.indexAt(x, z)) && !T.rooms.roomAt(x, z);
   };
-  // Walk along the path; true once there. Townsfolk keep out of the water: a step that would
-  // take them from dry ground into it ends the walk there, on the bank (a goal in the water —
-  // the player wading / swimming, the last straight metres onto a spot — is as close as they go)
+  // A walk's goal out in the water itself (exact — a dock / bridge over it is dry; the nav grid's
+  // coarse cells see a dock's gaps and edges as water)
+  const wetGoal = (x, z) => !!ctx.isOverWater?.(x, z) && !T.rooms.roomAt(x, z);
+  // Walk along the path; true once there. Townsfolk keep out of the water: when the walk ends in
+  // it (the player wading / swimming), a step from dry ground into the water ends the walk there,
+  // on the bank — that's as close as they go. A walk to dry ground (off a dock, along it) goes on.
   const stepPath = (n, dt, speed) => {
     const p = n.path;
     if (!p || n.pathI >= p.length) { n.moving = false; return true; }
+    if (p.wetEnd === undefined) { const e = p[p.length - 1]; p.wetEnd = wetGoal(e.x, e.z); }
     let left = speed * dt;
     while (left > 0 && n.pathI < p.length) {
       const wp = p[n.pathI];
@@ -179,7 +183,7 @@ export function installTownFolk(T, ctx) {
       const s = Math.min(d, left);
       const nx = n.x + (dx / d) * s;
       const nz = n.z + (dz / d) * s;
-      if (wet(nx, nz) && !wet(n.x, n.z)) { n.pathI = p.length; break; }
+      if (p.wetEnd && wet(nx, nz) && !wet(n.x, n.z)) { n.pathI = p.length; break; }
       n.x = nx;
       n.z = nz;
       left -= s;
@@ -460,6 +464,6 @@ export function installTownFolk(T, ctx) {
   Object.assign(T, {
     assignWork, clearBubble, decide, distToPlayer, faceToward, groundY, isHost, isWorking,
     makeNpc, mine, mp, myId, npcMoney, planPath, playerPos, randomNear, releaseBody, say, sees,
-    setTask, startTask, stepPath, syncBody, take, updateLod, walkable, wet,
+    setTask, startTask, stepPath, syncBody, take, updateLod, walkable, wet, wetGoal,
   });
 }
