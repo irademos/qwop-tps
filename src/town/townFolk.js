@@ -157,7 +157,14 @@ export function installTownFolk(T, ctx) {
     if (task.to) planPath(n, task.to.x, task.to.z);
     else n.path = null;
   };
-  // Walk along the path; true once there
+  // Over the water (the nav grid's water cells; a room's floor never is — rooms sit under the map)
+  const wet = (x, z) => {
+    const nav = T.layout.nav;
+    return nav.isWater(nav.indexAt(x, z)) && !T.rooms.roomAt(x, z);
+  };
+  // Walk along the path; true once there. Townsfolk keep out of the water: a step that would
+  // take them from dry ground into it ends the walk there, on the bank (a goal in the water —
+  // the player wading / swimming, the last straight metres onto a spot — is as close as they go)
   const stepPath = (n, dt, speed) => {
     const p = n.path;
     if (!p || n.pathI >= p.length) { n.moving = false; return true; }
@@ -170,8 +177,11 @@ export function installTownFolk(T, ctx) {
       const d = Math.hypot(dx, dz);
       if (d < 0.05) { n.pathI += 1; continue; }
       const s = Math.min(d, left);
-      n.x += (dx / d) * s;
-      n.z += (dz / d) * s;
+      const nx = n.x + (dx / d) * s;
+      const nz = n.z + (dz / d) * s;
+      if (wet(nx, nz) && !wet(n.x, n.z)) { n.pathI = p.length; break; }
+      n.x = nx;
+      n.z = nz;
       left -= s;
       n.yaw = angleLerp(n.yaw, Math.atan2(dx, dz), 1 - Math.exp(-10 * dt));
       if (s >= d) n.pathI += 1;
@@ -450,6 +460,6 @@ export function installTownFolk(T, ctx) {
   Object.assign(T, {
     assignWork, clearBubble, decide, distToPlayer, faceToward, groundY, isHost, isWorking,
     makeNpc, mine, mp, myId, npcMoney, planPath, playerPos, randomNear, releaseBody, say, sees,
-    setTask, startTask, stepPath, syncBody, take, updateLod, walkable,
+    setTask, startTask, stepPath, syncBody, take, updateLod, walkable, wet,
   });
 }

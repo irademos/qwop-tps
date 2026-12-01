@@ -209,12 +209,11 @@ export function installTownCart(T, ctx) {
     stored: null,
     count: storeCount(),
     max: CART_MAX,
-    bulk: true,
     goods: GOOD_IDS.filter((g) => !shownWhenHeld(g) || T.goods[g] > 0 || T.cartStore[g] > 0).map((g) => ({
       id: g, emoji: GOODS[g].emoji, label: GOODS[g].label, have: T.goods[g], stored: T.cartStore[g],
     })),
   });
-  // n > 0: from the bag into the cart; n < 0: out of it into the bag (what fits — ±Infinity: all)
+  // n > 0: from the bag into the cart; n < 0: out of it into the bag (what fits)
   const moveToCart = (id, n) => {
     if (!nearCart()) { T.storage.close(); return; }
     if (!GOODS[id]) return;

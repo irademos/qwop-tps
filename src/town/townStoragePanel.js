@@ -8,8 +8,10 @@
 //   title, wallet, walletMax, bag, bagMax, stored (coins in the store — null: it takes no coins),
 //   goods: [{ id, emoji, label, have, stored }],
 //   subtitle? ('Your chest'), where? ('in the chest'), count? / max? (what's in it / fits — shown
-//   when there's a max), bulk? (Store all / Take all buttons too)
+//   when there's a max, with a bar)
 // }
+// Each row: the good, how many are carried (🎒) and stored (📦), Store / Take (one at a time;
+// greyed out when there's none to move or no room for it).
 // handlers: onMove(id ('coins' | a good), n (> 0 into the chest, < 0 out of it)), onClose()
 
 const el = (tag, className, text) => {
@@ -34,12 +36,20 @@ export function createStoragePanel(parent, handlers) {
     b.addEventListener('click', () => { if (open && !b.disabled) onClick(); });
     return b;
   };
-  const row = (emoji, label, info, buttons) => {
-    const r = el('div', 'town-market-row');
-    const name = el('div', 'town-market-name');
-    name.append(el('span', 'town-market-emoji', emoji), el('span', null, label));
+  const pill = (emoji, n, title) => {
+    const p = el('span', `town-storage-count${n > 0 ? '' : ' is-zero'}`);
+    p.title = title;
+    p.append(el('span', 'town-storage-count-icon', emoji), el('span', null, String(n)));
+    return p;
+  };
+  const row = (emoji, label, have, stored, where, buttons) => {
+    const r = el('div', `town-storage-row${have > 0 || stored > 0 ? '' : ' is-empty'}`);
     const left = el('div', 'town-market-left');
-    left.append(name, el('div', 'town-market-info', info));
+    const name = el('div', 'town-market-name');
+    name.append(el('span', 'town-market-emoji', emoji), el('span', 'town-storage-label', label));
+    const counts = el('div', 'town-storage-counts');
+    counts.append(pill('🎒', have, 'Carrying'), pill('📦', stored, where));
+    left.append(name, counts);
     const right = el('div', 'town-storage-btns');
     right.append(...buttons);
     r.append(left, right);
@@ -58,28 +68,35 @@ export function createStoragePanel(parent, handlers) {
     const walletRoom = model.walletMax - model.wallet;
     const bagRoom = model.bagMax - model.bag;
     const where = model.where ?? 'in the chest';
+    const Where = where.charAt(0).toUpperCase() + where.slice(1);
     const room = model.max != null ? model.max - (model.count ?? 0) : Infinity;
 
     const list = el('div', 'town-market-list');
     if (model.stored != null) {
-      list.append(row('🪙', 'Coins', `${where}: ${model.stored}`, [
+      list.append(row('🪙', 'Coins', model.wallet, model.stored, Where, [
         button(`Store ${COIN_STEP}`, true, model.wallet > 0, () => handlers.onMove('coins', COIN_STEP)),
         button(`Take ${COIN_STEP}`, false, model.stored > 0 && walletRoom > 0, () => handlers.onMove('coins', -COIN_STEP)),
       ]));
     }
     for (const g of model.goods) {
-      const buttons = [
+      list.append(row(g.emoji, g.label, g.have, g.stored, Where, [
         button('Store', true, g.have > 0 && room > 0, () => handlers.onMove(g.id, 1)),
         button('Take', false, g.stored > 0 && bagRoom > 0, () => handlers.onMove(g.id, -1)),
-      ];
-      if (model.bulk) {
-        buttons.splice(1, 0, button('Store all', true, g.have > 1 && room > 1, () => handlers.onMove(g.id, Infinity)));
-        buttons.push(button('Take all', false, g.stored > 1 && bagRoom > 1, () => handlers.onMove(g.id, -Infinity)));
-      }
-      list.append(row(g.emoji, g.label, `carrying ${g.have} · ${where}: ${g.stored}`, buttons));
+      ]));
     }
-    const sub = `${model.subtitle ?? 'Your chest'}${model.max != null ? ` · ${model.count ?? 0} / ${model.max}` : ''}`;
-    panel.replaceChildren(head, purse, el('div', 'town-market-subtitle', sub), list);
+    const sub = el('div', 'town-market-subtitle town-storage-sub');
+    sub.append(el('span', null, model.subtitle ?? 'Your chest'));
+    if (model.max != null) {
+      const used = model.count ?? 0;
+      const cap = el('div', `town-storage-cap${used >= model.max ? ' is-full' : ''}`);
+      const bar = el('div', 'town-storage-bar');
+      const fill = el('div', 'town-storage-fill');
+      fill.style.width = `${Math.min(100, (used / Math.max(1, model.max)) * 100)}%`;
+      bar.append(fill);
+      cap.append(bar, el('span', null, `${used} / ${model.max}`));
+      sub.append(cap);
+    }
+    panel.replaceChildren(head, purse, sub, list);
   };
 
   return {

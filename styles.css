@@ -5401,8 +5401,42 @@ body.settings-open .town-book-overlay { display: none !important; }
 .town-market-emoji { font-size: 18px; }
 .town-market-info { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .town-market-btn { min-height: 36px; padding: 0 12px; font-size: 13px; font-weight: 800; white-space: nowrap; }
-/* The chest at home (townStoragePanel.js): store / take side by side */
-.town-storage-btns { display: flex; gap: 6px; }
+/* A store — the chest at home, the cart (townStoragePanel.js): each good a card, how many are
+   carried / stored as pills, store / take side by side; the cart's room as a bar */
+.town-storage-sub { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.town-storage-cap { display: flex; align-items: center; gap: 8px; letter-spacing: 0; text-transform: none; font-size: 12px; color: var(--text-muted); }
+.town-storage-cap.is-full { color: var(--danger); }
+.town-storage-bar { width: 84px; height: 6px; border-radius: 999px; background: var(--surface-hover); overflow: hidden; }
+.town-storage-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.2s var(--ease); }
+.town-storage-cap.is-full .town-storage-fill { background: var(--danger); }
+.town-storage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-raised);
+  border: 1px solid var(--surface-hover);
+}
+.town-storage-row.is-empty { opacity: 0.55; }
+.town-storage-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.town-storage-counts { display: flex; gap: 6px; margin-top: 4px; }
+.town-storage-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-input);
+}
+.town-storage-count.is-zero { color: var(--text-dim); }
+.town-storage-count-icon { font-size: 12px; }
+.town-storage-btns { display: flex; gap: 6px; flex: none; }
+.town-storage-btns .town-market-btn { min-width: 64px; }
 /* (the panel covers the bottom of the screen: the touch controls step aside meanwhile) */
 body.town-market-open #joystick-container,
 body.town-market-open #jump-button,
