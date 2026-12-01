@@ -8,6 +8,9 @@
 //         done with it — Eat (food), Plant (seeds, on open ground), Drop one / Drop all.
 //   Jobs: the jobs taken (the quest tracker's entries).
 //   People: the town's summary and everyone in town sorted by coins (T.roster(), townMode.js).
+//   You:  the player's character — the Endless character chooser (ctx.characterChooser(): its
+//         characters, locked the same, unlocked by clearing Endless waves), their name, and for a
+//         guest Sign Up / Log In (their town comes along — townMode.js stashGuest).
 // Someone in a room (under the map — townRooms.js) is drawn at their house's door, faded.
 // Nothing here pauses the town. DOM + canvas only; installed onto T like the other town modules.
 import { NAV_BOUNDS, el } from './townConfig.js';
@@ -17,6 +20,7 @@ const PAGES = [
   { id: 'bag', label: 'Bag' },
   { id: 'jobs', label: 'Jobs' },
   { id: 'people', label: 'People' },
+  { id: 'you', label: 'You' },
 ];
 const FILTERS = [
   { id: 'all', label: 'Everyone', keep: () => true },
@@ -120,8 +124,52 @@ export function installTownBook(T, ctx) {
   const jobs = el('div', 'town-book-jobs');
   jobsPage.append(jobs);
 
-  const pageEls = { map: mapPage, bag: bagPage, jobs: jobsPage, people: peoplePage };
-  book.append(head, mapPage, bagPage, jobsPage, peoplePage);
+  // You page: the character chooser (drawn by the game's renderer — characterChooser.js), the
+  // name, and signing in for a guest
+  const youPage = el('div', 'town-book-page');
+  const chooserWrap = el('div', 'endless-chooser town-book-chooser');
+  const stage = el('div', 'endless-stage');
+  const prev = el('button', 'endless-nav endless-prev', '‹');
+  const next = el('button', 'endless-nav endless-next', '›');
+  prev.type = next.type = 'button';
+  prev.setAttribute('aria-label', 'Previous character');
+  next.setAttribute('aria-label', 'Next character');
+  const charInfo = el('div', 'endless-char');
+  const charName = el('div', 'endless-char-name');
+  const charLock = el('div', 'endless-char-lock');
+  const dots = el('div', 'endless-dots');
+  charInfo.append(charName, charLock, dots);
+  chooserWrap.append(stage, prev, next, charInfo);
+  const playAs = el('button', 'ui-btn town-book-play-as');
+  playAs.type = 'button';
+  const nameField = el('div', 'settings-field');
+  const nameLabel = el('label', 'settings-label', 'Name');
+  nameLabel.htmlFor = 'town-book-name';
+  const nameRow = el('div', 'settings-name-row');
+  const nameInput = el('input', 'settings-input');
+  nameInput.id = 'town-book-name';
+  nameInput.type = 'text';
+  nameInput.autocomplete = 'nickname';
+  nameInput.maxLength = 24;
+  const nameSave = el('button', 'ui-btn-secondary', 'Save');
+  nameSave.type = 'button';
+  const nameStatus = el('div', 'settings-name-status hidden');
+  nameRow.append(nameInput, nameSave);
+  nameField.append(nameLabel, nameRow, nameStatus);
+  const account = el('div', 'town-book-account hidden');
+  const accountText = el('div', 'settings-muted', 'Playing as a guest: your town isn\'t saved when you leave. Sign up to keep it.');
+  const accountBtns = el('div', 'town-book-account-btns');
+  for (const [text, cls, mode] of [['Sign Up', 'ui-btn', 'signup'], ['Log In', 'ui-btn-secondary', 'login']]) {
+    const b = el('button', cls, text);
+    b.type = 'button';
+    b.addEventListener('click', () => ctx.signIn?.(mode));
+    accountBtns.append(b);
+  }
+  account.append(accountText, accountBtns);
+  youPage.append(el('h3', 'settings-section-title', 'Character'), chooserWrap, playAs, nameField, account);
+
+  const pageEls = { map: mapPage, bag: bagPage, jobs: jobsPage, people: peoplePage, you: youPage };
+  book.append(head, mapPage, bagPage, jobsPage, peoplePage, youPage);
   overlay.append(book);
   T.hud.append(btn, overlay);
   // (a tap on the dark around the book closes it)
@@ -135,9 +183,10 @@ export function installTownBook(T, ctx) {
     page = id;
     for (const p of PAGES) tabBtns[p.id].classList.toggle('is-active', p.id === id);
     for (const [pid, pe] of Object.entries(pageEls)) pe.classList.toggle('hidden', pid !== id);
+    if (id === 'you') openYou();
     restart();
   };
-  const RENDER = { bag: () => renderBag(), jobs: () => renderJobs(), people: () => renderPeople() };
+  const RENDER = { bag: () => renderBag(), jobs: () => renderJobs(), people: () => renderPeople(), you: () => renderYou() };
   const tick = () => { if (page === 'map') drawMap(); else RENDER[page]?.(); };
   const restart = () => {
     clearInterval(timer);
@@ -580,6 +629,93 @@ export function installTownBook(T, ctx) {
       return row;
     }) : [el('li', 'settings-muted', 'Nobody here.')]));
   };
+
+  // ── The You page: character, name, signing in ──
+  let chooser = null;
+  const openYou = () => {
+    chooser = ctx.characterChooser?.() ?? null;
+    chooserWrap.classList.toggle('hidden', !chooser);
+    playAs.classList.toggle('hidden', !chooser);
+    if (chooser) {
+      if (dots.childElementCount !== chooser.roster.length) {
+        dots.replaceChildren(...chooser.roster.map(() => el('span', 'endless-dot')));
+      }
+      chooser.mount(stage);
+      chooser.onChange(() => renderChar());
+      chooser.select(chooser.current(), { instant: true });
+    }
+    nameInput.value = ctx.getPlayerName?.() ?? '';
+    setNameStatus('');
+    renderYou();
+  };
+  const renderChar = () => {
+    if (!chooser) return;
+    const k = chooser.selected();
+    const i = chooser.roster.findIndex((r) => r.key === k);
+    const unlocked = chooser.isUnlocked(k);
+    charName.textContent = unlocked ? chooser.label(k) : '???';
+    charLock.textContent = unlocked ? '' : `🔒 Clear wave ${chooser.unlockWave(k)} in Endless to unlock`;
+    charLock.classList.toggle('hidden', unlocked);
+    prev.disabled = i <= 0;
+    next.disabled = i >= chooser.roster.length - 1;
+    [...dots.children].forEach((d, j) => {
+      d.classList.toggle('is-active', j === i);
+      d.classList.toggle('is-locked', !chooser.isUnlocked(chooser.roster[j].key));
+    });
+    const current = k === chooser.current();
+    playAs.textContent = !unlocked ? '🔒 Locked' : current ? `Playing as ${chooser.label(k)}` : `Play as ${chooser.label(k)}`;
+    playAs.disabled = !unlocked || current;
+  };
+  const renderYou = () => {
+    renderChar();
+    account.classList.toggle('hidden', !ctx.isGuest?.());
+    if (document.activeElement !== nameInput) {
+      const name = ctx.getPlayerName?.() ?? '';
+      if (!nameInput.value.trim()) nameInput.value = name;
+    }
+    const proposed = nameInput.value.trim();
+    nameSave.disabled = !proposed || proposed === (ctx.getPlayerName?.() ?? '');
+  };
+  const setNameStatus = (text, error = false) => {
+    nameStatus.textContent = text || '';
+    nameStatus.classList.toggle('hidden', !text);
+    nameStatus.classList.toggle('is-error', !!error);
+  };
+  prev.addEventListener('click', () => chooser?.next(-1));
+  next.addEventListener('click', () => chooser?.next(1));
+  playAs.addEventListener('click', () => {
+    if (!chooser) return;
+    const k = chooser.selected();
+    if (chooser.choose(k)) { ctx.playSfx?.('equip'); renderChar(); }
+  });
+  // (typing a name: the game's keys — WASD, space, M — left alone)
+  for (const type of ['keydown', 'keyup']) {
+    nameInput.addEventListener(type, (e) => {
+      e.stopPropagation();
+      if (type === 'keydown' && e.key === 'Enter') saveName();
+      if (type === 'keydown' && e.key === 'Escape') nameInput.blur();
+    });
+  }
+  nameInput.addEventListener('input', () => { setNameStatus(''); renderYou(); });
+  const NAME_ERRORS = {
+    taken: 'That name is taken — choose another one.',
+    invalid: 'Enter a name first.',
+    'missing-pin': 'Couldn\'t check the name is yours — log in again.',
+    error: 'The name wasn\'t saved. Try again.',
+  };
+  const saveName = async () => {
+    const want = nameInput.value.trim();
+    if (!want || want === ctx.getPlayerName?.() || !ctx.savePlayerName) return;
+    nameSave.disabled = true;
+    setNameStatus('Saving…');
+    let result = null;
+    try { result = await ctx.savePlayerName(want); } catch (_) { result = { status: 'error' }; }
+    const err = NAME_ERRORS[result?.status];
+    setNameStatus(err ?? 'Saved.', !!err);
+    if (!err) nameInput.value = ctx.getPlayerName?.() ?? want;
+    renderYou();
+  };
+  nameSave.addEventListener('click', saveName);
 
   const resetBook = () => {
     toggle(false);

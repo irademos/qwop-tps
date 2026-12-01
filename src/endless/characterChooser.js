@@ -8,7 +8,11 @@
 // characters. The characters never move (GLBCharacter measures its speed from its world
 // position — moving them would play the walk): the camera pans along the row instead.
 //
-// createCharacterChooser({ renderer, roster: [{ key, label, url }], isUnlocked(key) })
+// `copy` (the town book's You page — a panel over the game's canvas, which would hide the
+// characters drawn under it): the stage's rect is cleared to COPY_BG, drawn, and copied into a 2D
+// canvas inside the stage straight away (same task as the draw, so no preserveDrawingBuffer).
+//
+// createCharacterChooser({ renderer, roster: [{ key, label, url }], isUnlocked(key), copy })
 //   → { mount(stageEl), select(key, { instant }), selected(), next(dir), refresh(), onChange(cb),
 //       update(dt), render(), dragging() }
 import * as THREE from 'three';
@@ -26,6 +30,7 @@ const TURN_TO_CAM = 0.32;      // rad each step off the middle turns toward the 
 const LOAD_AROUND = 2;         // characters this far either side of the pick are loaded
 const DRAG_PX_PER_SLOT = 140;  // a drag this far moves one character over
 const SILHOUETTE = new THREE.MeshBasicMaterial({ color: 0x10141c });
+const COPY_BG = 0x161a24;
 
 function radialTexture(stops) {
   const size = 128;
@@ -41,7 +46,7 @@ function radialTexture(stops) {
   return tex;
 }
 
-export function createCharacterChooser({ renderer, roster, isUnlocked }) {
+export function createCharacterChooser({ renderer, roster, isUnlocked, copy = false }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 50);
   scene.add(camera);
@@ -88,6 +93,8 @@ export function createCharacterChooser({ renderer, roster, isUnlocked }) {
   let stage = null;
   let drag = null;          // { id, x0, pos0, moved }
   let changeCb = null;
+  let copyCanvas = null;    // (copy: the stage's own canvas)
+  const _clear = new THREE.Color();
 
   const applyLock = (s) => {
     if (!s.inst) return;
@@ -166,6 +173,14 @@ export function createCharacterChooser({ renderer, roster, isUnlocked }) {
     stage = el;
     drag = null;
     if (!el) return;
+    if (copy && !el.querySelector('canvas.chooser-copy')) {
+      copyCanvas = document.createElement('canvas');
+      copyCanvas.className = 'chooser-copy';
+      Object.assign(copyCanvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', borderRadius: 'inherit', pointerEvents: 'none' });
+      el.append(copyCanvas);
+    } else if (copy) {
+      copyCanvas = el.querySelector('canvas.chooser-copy');
+    }
     el.style.touchAction = 'none';
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('pointermove', onMove);
@@ -220,9 +235,26 @@ export function createCharacterChooser({ renderer, roster, isUnlocked }) {
     renderer.setScissor(x, y, r.width, r.height);
     renderer.setScissorTest(true);
     renderer.autoClear = false;
-    renderer.clearDepth();
+    if (copy) {
+      renderer.getClearColor(_clear);
+      const alpha = renderer.getClearAlpha();
+      renderer.setClearColor(COPY_BG, 1);
+      renderer.clear(true, true, false);
+      renderer.setClearColor(_clear, alpha);
+    } else {
+      renderer.clearDepth();
+    }
     renderer.render(scene, camera);
     renderer.autoClear = autoClear;
+    if (copy && copyCanvas) {
+      // (drawing-buffer pixels: the CSS rect × the canvas' pixel ratio, y from the top)
+      const src = renderer.domElement;
+      const k = src.width / Math.max(1, c.width);
+      const w = Math.max(1, Math.round(r.width * k));
+      const h = Math.max(1, Math.round(r.height * k));
+      if (copyCanvas.width !== w || copyCanvas.height !== h) { copyCanvas.width = w; copyCanvas.height = h; }
+      copyCanvas.getContext('2d').drawImage(src, Math.round((r.left - c.left) * k), Math.round((r.top - c.top) * k), w, h, 0, 0, w, h);
+    }
     renderer.setScissorTest(scissorTest);
     renderer.setScissor(_sc);
     renderer.setViewport(_vp);

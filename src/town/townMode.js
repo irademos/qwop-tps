@@ -130,6 +130,7 @@ import { installTownTrees } from './townTrees.js';
 import { installTownRuins } from './townRuins.js';
 import { installTownRebuild } from './townRebuild.js';
 import { installTownBook } from './townBook.js';
+import { installTownAccount } from './townAccount.js';
 import { installTownDefense } from './townDefense.js';
 import { installTownAllies } from './townAllies.js';
 import { installTownDiver } from './townDiver.js';
@@ -137,6 +138,10 @@ import { installTownDiver } from './townDiver.js';
 // Guests (and the session before a profile loads) keep the town in memory
 let _memoryState = null;
 let _memoryOwn = null;
+// A guest signing in / up from Town (its "save your progress" prompt, the book's You page, Settings →
+// Profile): their town is put here (stashGuest) for the page load the sign-in needs, and the account
+// takes it on if it has no town of its own yet (guestCarry)
+const GUEST_CARRY_KEY = 'sq:guestTownCarry';
 // Signed-in players' saves also go to Firebase (townSaves/<key> — localStorage is per site, so
 // each deployment URL would start from nothing): read on entering (the town waits on it, up to
 // CLOUD_LOAD_MS), written at most every CLOUD_SAVE_MS
@@ -466,7 +471,26 @@ export function createTownMode(ctx) {
   const ownSnapshot = (s) => ({
     v: 1, at: s.at, goods: s.goods, items: s.items, store: s.store, lockpicks: s.lockpicks, seeds: s.seeds, cart: s.cart,
   });
-  const loadOwn = () => newest(readLocal(ownKey()), T.cloud?.own, _memoryOwn);
+  // A guest's town brought along by signing in: { solo, own } — only for an account with no town yet
+  // (none on this device, none in the cloud — read, not just failed)
+  let carryRead = false;
+  let carry = null;
+  const guestCarry = () => {
+    if (!ctx.profileKey() || !T.cloudOk) return null;
+    if (!carryRead) {
+      carryRead = true;
+      try { carry = JSON.parse(sessionStorage.getItem(GUEST_CARRY_KEY) || 'null'); } catch (_) { carry = null; }
+    }
+    if (!carry) return null;
+    if (readLocal(saveKey()) || readLocal(ownKey()) || T.cloud?.solo || T.cloud?.own) { dropCarry(); return null; }
+    return carry;
+  };
+  const dropCarry = () => {
+    carry = null;
+    carryRead = true;
+    try { sessionStorage.removeItem(GUEST_CARRY_KEY); } catch (_) { /* storage blocked */ }
+  };
+  const loadOwn = () => newest(readLocal(ownKey()), T.cloud?.own, _memoryOwn) ?? guestCarry()?.own ?? null;
   const saveOwn = (s) => {
     const own = ownSnapshot(s);
     _memoryOwn = own;
@@ -597,9 +621,19 @@ export function createTownMode(ctx) {
     writeLocal(saveKey(), state);
     queueCloud('solo', state);
     saveOwn(state);
+    if (saveKey()) dropCarry(); // (a guest's town brought along: it's the account's now)
+  };
+  // (a guest about to sign in: their town kept for the page load — see GUEST_CARRY_KEY)
+  const stashGuest = () => {
+    if (ctx.profileKey()) return;
+    if (T.active && T.ready) save();
+    if (!_memoryState && !_memoryOwn) return;
+    try {
+      sessionStorage.setItem(GUEST_CARRY_KEY, JSON.stringify({ solo: _memoryState, own: _memoryOwn }));
+    } catch (e) { console.warn('[Town] the guest\'s town could not be kept for signing in:', e); }
   };
   const isTown = (s) => (s?.v === 1 && Array.isArray(s.people) ? s : null);
-  const load = () => (saveKey() ? newest(isTown(readLocal(saveKey())), isTown(T.cloud?.solo)) : null) ?? _memoryState;
+  const load = () => (saveKey() ? newest(isTown(readLocal(saveKey())), isTown(T.cloud?.solo)) ?? isTown(guestCarry()?.solo) : null) ?? _memoryState;
 
   // ── Arrivals (newcomers take the place of the dead) ──
   // (the town's residents' models — characterForRole picks the least used)
@@ -905,6 +939,7 @@ export function createTownMode(ctx) {
     renderBadge();
     toggleLog(false);
     T.resetBook();
+    T.resetAccount();
     T.resetLights();
     ctx.setPropObstacles?.(null);
     ctx.setSunHour?.(null);
@@ -961,6 +996,7 @@ export function createTownMode(ctx) {
     T.updateCanoe(dt);
     T.updateQuests(dt);
     T.updateDefense(dt);
+    T.updateAccount(dt); // (a guest asked to sign up and keep their town — townAccount.js)
     T.updatePirates(dt);
     T.updateOctopus(dt);
     T.updateDrive(dt);
@@ -1064,6 +1100,7 @@ export function createTownMode(ctx) {
   installTownCart(T, ctx);
   installTownDrive(T, ctx);
   installTownBook(T, ctx);
+  installTownAccount(T, ctx);
   installTownAllies(T, ctx);
   installTownDiver(T, ctx);
   installTownDefense(T, ctx);
@@ -1140,6 +1177,7 @@ export function createTownMode(ctx) {
     enter,
     exit,
     update,
+    stashGuest,
     trySwordHit,
     // Fishing, the line out: the phone's Block bar is a reel ({ reel, cue, text, tension }) — or null
     fishingHud: () => (T.active && T.ready ? T.fishingHud() : null),
