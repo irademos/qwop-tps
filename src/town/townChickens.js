@@ -28,7 +28,7 @@ import { stylizeObject } from '../environment/artStyle.js';
 import { createChickenMeatMesh, createEggMesh, loadChickenMeat } from '../items/chickenGoods.js';
 import { TOWN_BOUNDS } from './townConfig.js';
 
-export const CHICKEN_MODEL_URL = '/assets/props/chicken.glb?v=1';
+export const CHICKEN_MODEL_URL = '/assets/props/chicken.glb?v=2';
 const CHICKEN_COUNT = 7;
 const MODEL_YAW = Math.PI;         // the GLB faces −Z: turned round to face +Z (the way it walks)
 const CHICKEN_HEIGHT = 0.36;       // m (the player's ≈ 0.8)
@@ -62,8 +62,10 @@ const BODY_Y = 0.18;               // m: its middle over the ground
 const DRAW_DIST = 70;              // m: further off they're hidden and not animated
 const FADE_S = 0.25;               // s crossfading clips
 const CLIPS = { idle: 'idle', peck: 'pecking', walk: 'walking', sitDown: 'sitting-down', sitIdle: 'sitting-idle', standUp: 'standing-up' };
-// Clips that loop: their root bone's travel over the clip (the walk's ~1.9 units forward) is taken
-// out, so the hen doesn't snap back each loop — the game moves it; the bob / sway stay
+// Clips that loop: their root bone's travel over the clip is taken out, so the hen doesn't snap back
+// each loop — the game moves it; the bob / sway stay. (The GLB's walking clip is already baked as a
+// seamless loop: its opening hold cut, its end crossfaded into its start, and the forward travel taken
+// out of spine_00 and of the thighs / tail, its siblings under _rootJoint — so this is a no-op for it.)
 const LOOPED_CLIPS = ['idle', 'pecking', 'walking', 'sitting-idle'];
 const ROOT_BONE = 'spine_00';
 const stripRootMotion = (clip) => {
