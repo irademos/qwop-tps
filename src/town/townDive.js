@@ -33,8 +33,8 @@
 // the job clears it (clearQuestFish); one that shakes free / is cut off is gone (hasQuestFish → false:
 // the job puts another).
 //
-// The jaguar shark (diveShark.js): now and then one circles out in the murk and charges in — one
-// bite (ctx.onBite) and it's off. An arrow on its string hitting it first sticks: it bolts, and
+// The jaguar shark (diveShark.js): now and then one crosses their view out in the murk and charges
+// in — three charges (a bite each that lands — ctx.onBite) and it's off. An arrow on its string hitting it first sticks: it bolts, and
 // the player's dragged along behind on the string (`towed` — kept within the string's length of
 // the arrow, turned to face it, both hands on the string) till it snaps (ctx.onSnap).
 // At night the octopus (diveOctopus.js) comes instead now and then: it swims in to just off them
