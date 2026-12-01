@@ -12,7 +12,7 @@
 // Transport: the PeerJS Multiplayer in room `town-<roomId>`; everyone is connected to everyone
 // (sendTo). Its host (the oldest peer in the room) runs the townsfolk — townMode.js has the
 // world protocol (messages with `w: 1`, handed to ctx.onWorldMessage). This module also does the
-// players themselves: each sends `pl` (name, character, wanted stars, weapon, sword pose) a few
+// players themselves: each sends `pl` (name, character, wanted stars, weapon, sword pose, bubble) a few
 // times a second; their sword / wand / gun / shield are drawn on their models. Bullets: the
 // shooter's game detects the hit (`pvp` with k 'gun'); bombs and spells go to everyone (`bomb` /
 // `magic`) and each game checks them against its own player (who tells the attacker — `hurt`) and are hit targets for the local sword (PvP:
@@ -137,7 +137,8 @@ export const saveTownRoomState = (roomId, state) => set(ref(db, `townRoomState/$
 
 // ctx: getMultiplayer(), startMultiplayer(roomId), stopMultiplayer(), profileKey(), memberKey(), getPlayerName(),
 //   scene, getRemoteModel(id), setRemoteCharacter(id, url), createSwordMesh(url), createWandMesh(), createRodMesh(),
-//   getLocalWeapon() → 'sword' | 'gun' | 'shield' | 'wand' | null, getWeaponGear() (matchCtx's),
+//   getLocalWeapon() → 'sword' | 'gun' (the bow) | 'shield' | 'wand' | 'rod' | null, getWeaponGear() (matchCtx's),
+//   isBubbleActive(),
 //   getLocalPosition(), launchRemoteBomb(origin, target, fromId), spawnRemoteMagic({ …, caster }),
 //   getLocalSwordState(), getLocalCharacterUrl(), getStars(), getStatus() → { coins, hp, maxHp } (for
 //   the town book), applyPvpHit(dmg, dir, fromId),
@@ -210,6 +211,7 @@ export function createTownNet(ctx) {
     if (!p) {
       p = {
         id: pid, name: 'Player', url: null, stars: 0, coins: null, hp: null, maxHp: null, lastAt: Date.now(), blocking: false, sword: null,
+        bubble: false, bubbleMesh: null,
         swordTarget: { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), has: false },
         hand: new THREE.Vector3(),
       };
@@ -225,7 +227,9 @@ export function createTownNet(ctx) {
           send(pid, { op: 'pvp', dmg, dir: [round3(dir.x), round3(dir.z)] });
           ctx.onAttackPlayer?.({ id: pid, name: p.name, stars: p.stars });
         },
-        onBlocked: () => send(pid, { op: 'pvpb' }),
+        // (a bubble stops the blow without their sword: no blocked stagger for us there)
+        onBlocked: () => { if (!p.bubble) send(pid, { op: 'pvpb' }); },
+        blocksSwing: undefined,
       };
       players.set(pid, p);
     }
@@ -235,13 +239,19 @@ export function createTownNet(ctx) {
     const p = players.get(pid);
     if (!p) return;
     for (const m of [p.sword, p.wand, p.rod, p.gunMesh, p.shieldMesh]) m?.parent?.remove(m);
+    if (p.bubbleMesh) {
+      p.bubbleMesh.parent?.remove(p.bubbleMesh);
+      p.bubbleMesh.geometry.dispose();
+      p.bubbleMesh.material.dispose();
+    }
     players.delete(pid);
   };
 
   const handleMessage = (from, data) => {
     if (!on || !data || typeof data.op !== 'string') return;
     heardAt.set(from, Date.now());
-    if (data.w) { ctx.onWorldMessage(from, data); return; }
+    // (the world's messages carry `w: 1` — a `pl`'s `w` is the weapon it holds, e.g. 'sword')
+    if (data.w === 1) { ctx.onWorldMessage(from, data); return; }
     switch (data.op) {
       case 'pl': {
         const p = playerFor(from);
@@ -267,6 +277,7 @@ export function createTownNet(ctx) {
         if (isVec(data.h, 3)) p.hand.fromArray(data.h);
         p.blocking = !!data.b;
         p.weapon = ['sword', 'gun', 'shield', 'wand', 'rod'].includes(data.w) ? data.w : null;
+        p.bubble = !!data.bu;
         return;
       }
       case 'pvp': {
@@ -323,6 +334,7 @@ export function createTownNet(ctx) {
       broadcast({
         op: 'pl', n: ctx.getPlayerName(), c: ctx.getLocalCharacterUrl(), st: ctx.getStars(),
         s: st.sword ?? null, h: st.hand ?? null, b: st.blocking ? 1 : 0, w: ctx.getLocalWeapon(),
+        bu: ctx.isBubbleActive?.() ? 1 : 0,
         co: me.coins, hp: me.hp, mh: me.maxHp,
       });
     }
@@ -365,7 +377,25 @@ export function createTownNet(ctx) {
         model.localToWorld(blade.position);
         blade.quaternion.copy(model.quaternion).multiply(p.swordTarget.quat);
       }
+      updateBubble(p, model);
     }
+  };
+  // Their bubble (as a battle draws a fighter's — matchMode's updateBubble)
+  const updateBubble = (p, model) => {
+    if (p.bubble && !p.bubbleMesh) {
+      p.bubbleMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.95, 24, 16),
+        new THREE.MeshPhongMaterial({
+          color: 0x7fd8ff, emissive: 0x1a5f8a, specular: 0xffffff, shininess: 90,
+          transparent: true, opacity: 0.26, depthWrite: false, side: THREE.DoubleSide,
+        }),
+      );
+      p.bubbleMesh.renderOrder = 10;
+      ctx.scene.add(p.bubbleMesh);
+    }
+    if (!p.bubbleMesh) return;
+    p.bubbleMesh.visible = p.bubble && model.visible;
+    if (p.bubbleMesh.visible) p.bubbleMesh.position.copy(model.position).setY(model.position.y + 0.85);
   };
   // The gun and shield models on another player's model (the battles' way — ctx.getWeaponGear)
   const attachGear = (p, model) => {
@@ -398,7 +428,7 @@ export function createTownNet(ctx) {
     const out = [];
     for (const p of players.values()) {
       const model = ctx.getRemoteModel(p.id);
-      if (!model?.visible) continue;
+      if (!model?.visible || p.bubble) continue; // (a bubble: the arrow does nothing to them)
       let t = shotTargets.get(p.id);
       if (!t) {
         t = {
@@ -419,6 +449,7 @@ export function createTownNet(ctx) {
     return out;
   };
 
+  const bubbleBlocks = () => true;
   // Everyone the local sword can hit (the duel opponent's shape — see _getPvpTargets)
   const getPvpTargets = () => {
     const out = [];
@@ -437,6 +468,8 @@ export function createTownNet(ctx) {
         c.bladeDir.set(0, 0, 1).applyQuaternion(blade.quaternion);
       }
       c.blocking = p.blocking;
+      // (a bubble stops any blow — their game ignores the hit too)
+      c.blocksSwing = p.bubble ? bubbleBlocks : undefined;
       out.push(c);
     }
     return out;
