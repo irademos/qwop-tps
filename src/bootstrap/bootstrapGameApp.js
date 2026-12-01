@@ -54,6 +54,7 @@ import {
 import { appContext } from '../core/appContext.js';
 import { exposeDebugGlobals } from '../core/exposeDebugGlobals.js';
 import { keepScreenAwake } from '../core/wakeLock.js';
+import { createUiNav } from '../controls/uiNav.js';
 import { EnemyPlayer, swingCrossesBlade, PLAYER_BLOCK_MIN_ANGLE_DEG } from '../characters/EnemyPlayer.js';
 import { BombThrowerEnemy, BOMB_DEFLECT_SPEED, BOMB_GRAVITY, BOMB_SPEED, computeBombLobVelocity } from '../characters/BombThrowerEnemy.js';
 import { createPlayerBombs, playerBombSpeed } from '../combat/playerBomb.js';
@@ -7865,7 +7866,24 @@ async function initCore(runtimeContext) {
     _bowDraw.prev = null;
   };
 
+  // The phone's d-pad over a menu on the game's screen (uiNav.js): Settings, the leaderboard,
+  // Town's book, chest and cook panel — the phone shows arrows / Select / Exit while one's open
+  const _uiNav = createUiNav([
+    { id: 'leaderboard', label: 'Leaderboard', root: () => document.querySelector('#leaderboard-overlay[aria-hidden="false"]') },
+    { id: 'settings', label: 'Settings', root: () => document.querySelector('#settings-overlay[aria-hidden="false"]') },
+    { id: 'book', label: 'Town Book', root: () => (town?.isBookOpen() ? document.querySelector('.town-book-overlay:not(.hidden)') : null) },
+    { id: 'townPanel', label: 'Menu', root: () => (town?.isActive() || story?.isActive() ? document.querySelector('.town-market:not(.hidden)') : null) },
+  ]);
+  const PHONE_NAV_ACTIONS = { navUp: 'up', navDown: 'down', navLeft: 'left', navRight: 'right', navSelect: 'select', navExit: 'exit' };
   const _handlePhoneAction = (action) => {
+    // The phone's ⚙️ / 📖 buttons and its d-pad over an open menu (before the pause check: the
+    // settings pause the game)
+    if (PHONE_NAV_ACTIONS[action]) { _uiNav.press(PHONE_NAV_ACTIONS[action]); return; }
+    if (action === 'settings') {
+      if (document.body.classList.contains('settings-ready') && !_uiNav.current()) openSettings();
+      return;
+    }
+    if (action === 'book') { if (!_uiNav.current()) town?.toggleBook(true); return; }
     if (action === 'bowUp') { releaseBowDraw(); return; } // (always let go)
     if (action === 'bombUp') { releaseBombAim(_gamePaused); return; } // (always let go)
     if (action === 'wandShieldUp') { setWandShieldHold(false); return; } // (always let go)
@@ -7976,7 +7994,12 @@ async function initCore(runtimeContext) {
     return opts.slice(0, 6).map((label) => String(label ?? ''));
   };
   const _phoneControllerStatus = () => {
+    // A menu on the game's screen: the phone's a d-pad (nav — its name) with Select / Exit
+    const menu = _uiNav.current();
+    if (menu) return { nav: menu.label };
     const status = _phoneControllerGearStatus();
+    // (the phone's ⚙️ Settings, and 📖 the town book in Town)
+    status.menuBtns = { settings: document.body.classList.contains('settings-ready'), book: !!town?.isActive() && !_classicMode };
     const lookMode = !_classicMode && !!(town?.isActive() || story?.isActive() || seaStart?.isActive());
     if (lookMode) { status.camStick = true; status.options = _phoneOptions(); }
     // Town fishing, the line out: the bar is a reel (cranked round on the phone's screen)
@@ -8177,6 +8200,8 @@ async function initCore(runtimeContext) {
       } else if (data.type === 'action' && typeof data.action === 'string') {
         _handlePhoneAction(data.action);
         lastStatusJson = ''; // counts/equipped likely changed — resend soon
+        // (a menu opened / closed: the phone swaps to / from its d-pad at once)
+        if (data.action === 'settings' || data.action === 'book' || data.action === 'navExit' || data.action === 'navSelect') sendStatus();
       }
     });
     let closed = false;
