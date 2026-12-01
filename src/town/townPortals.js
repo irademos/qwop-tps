@@ -6,9 +6,8 @@
 //    meshes put on PORTAL_LAYER for the capture), looked up by where the view ray through the pane,
 //    carried into the room by the door-to-door transform, hits the room's walls / floor / ceiling
 //    (box-projected — the walls are right, the counters and the bed a little off);
-//  - inside, the doorway and the windows show the street: the outdoors captured at the door spot
-//    outside when the player walks in (a face a frame, so no hitch), looked up where the view ray,
-//    carried out through the door, hits the ground or a sphere round the spot.
+//  - inside, the doorway and the windows show a generic outdoors (sky + grass, drawn by the shader
+//    — no capture of the street, so walking in costs nothing).
 // No live view: people walking past aren't seen. Cost: a texture lookup per pixel of a pane, plus
 // a capture now and then (a room's draws only that room).
 //
@@ -87,28 +86,28 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-// Inside looking out: uToOut = world (in the room) → world outside (through the two doors)
+// Inside looking out: no capture of the street (rendering the whole town six times on walking in
+// was a hitch) — a generic outdoors drawn by the shader: sky above the horizon, grass below it,
+// from the view ray's direction; uNight (0 day … 1 night) dims both
 const OUTSIDE_FRAG = /* glsl */`
-uniform mat4 uToOut;
-uniform vec3 uProbe;
-uniform float uGround;
-uniform float uRadius;
-uniform float uReady;
-uniform vec3 uFallback;
+uniform float uNight;
 varying vec3 vWorld;
-${LOOKUP}
+float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
 void main() {
-  vec3 col = uFallback;
-  if (uReady > 0.5) {
-    vec3 p = (uToOut * vec4(vWorld, 1.0)).xyz;
-    vec3 c = (uToOut * vec4(cameraPosition, 1.0)).xyz;
-    vec3 d = normalize(p - c);
-    // (the far side of a sphere round the spot, or the ground before it)
-    vec3 o = p - uProbe;
-    float b = dot(o, d);
-    float t = -b + sqrt(max(b * b - dot(o, o) + uRadius * uRadius, 0.0));
-    if (d.y < -1e-3) t = min(t, max((uGround - p.y) / d.y, 0.0));
-    col = cubeLookup(p + d * t - uProbe);
+  vec3 d = normalize(vWorld - cameraPosition);
+  vec3 col;
+  if (d.y > 0.0) {
+    vec3 zenith = mix(vec3(0.32, 0.58, 0.92), vec3(0.03, 0.05, 0.12), uNight);
+    vec3 horizon = mix(vec3(0.80, 0.90, 0.97), vec3(0.10, 0.13, 0.24), uNight);
+    col = mix(horizon, zenith, pow(min(d.y * 1.6, 1.0), 0.6));
+  } else {
+    // (grass on a ground 1.6 m below the eye, a little patchy, hazing into the horizon)
+    vec2 g = d.xz * (1.6 / max(-d.y, 1e-3));
+    float n = hash(floor(g * 1.5)) * 0.5 + hash(floor(g * 6.0)) * 0.5;
+    vec3 grass = mix(vec3(0.26, 0.50, 0.20), vec3(0.34, 0.60, 0.24), n);
+    grass = mix(grass, vec3(0.03, 0.07, 0.05), uNight);
+    vec3 haze = mix(vec3(0.62, 0.76, 0.66), vec3(0.08, 0.11, 0.18), uNight);
+    col = mix(haze, grass, smoothstep(0.0, 0.18, -d.y));
   }
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
@@ -129,18 +128,10 @@ export const createInteriorMaterial = () => new THREE.ShaderMaterial({
   },
 });
 
-export const createOutsideMaterial = (fallback) => new THREE.ShaderMaterial({
+export const createOutsideMaterial = (night = 0) => new THREE.ShaderMaterial({
   vertexShader: VERT,
   fragmentShader: OUTSIDE_FRAG,
-  uniforms: {
-    ...lookupUniforms(),
-    uToOut: { value: new THREE.Matrix4() },
-    uProbe: { value: new THREE.Vector3() },
-    uGround: { value: 0 },
-    uRadius: { value: 30 },
-    uReady: { value: 0 },
-    uFallback: { value: new THREE.Color(fallback) },
-  },
+  uniforms: { uNight: { value: night } },
   side: THREE.DoubleSide,
 });
 
