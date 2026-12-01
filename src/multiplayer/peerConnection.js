@@ -6,7 +6,8 @@ import {
   update,
   remove,
   onValue,
-  onDisconnect
+  onDisconnect,
+  serverTimestamp
 } from 'firebase/database';
 
 const VALID_MESSAGE_TYPES = new Set([
@@ -20,6 +21,53 @@ export const LOBBY_ROOM_ID = 'lobby';
 const MAX_PENDING_PAYLOADS = 75;
 const NETWORK_TOPOLOGY_MODE = (import.meta.env.VITE_NETWORK_TOPOLOGY_MODE || 'star').toLowerCase();
 const PEER_LOG_THROTTLE_MS = 30000;
+// Presence heartbeat: each peer stamps `peers/<id>.seen` (server time) every HEARTBEAT_MS; a peer
+// not heard from for PEER_STALE_MS (a frozen / backgrounded tab whose Firebase socket hasn't
+// dropped yet) is skipped as host and not dialled. (Entries without `seen` — older builds — count as live.)
+const HEARTBEAT_MS = 8000;
+const PEER_STALE_MS = 30000;
+// Connections: one that hasn't opened by then is dropped (and retried); a retry waits RETRY_MS
+const CONNECT_TIMEOUT_MS = 12000;
+const RETRY_MS = 5000;
+const MAINTAIN_MS = 3000;          // re-dial dropped connections / re-check stale peers
+// Signalling (PeerJS server) lost: reconnect; not back by then → leave the room until it is
+const SIGNAL_STEP_ASIDE_MS = 10000;
+const SIGNAL_RETRY_MS = [1000, 2000, 4000, 8000, 15000];
+
+// ICE servers: STUN + TURN (from our /api/turn-credentials; in dev, Metered directly when a key is set)
+async function fetchIceServers() {
+  const stun = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const getJson = async (url) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) throw new Error(`TURN credential fetch failed with status ${res.status}`);
+      const list = await res.json();
+      if (!Array.isArray(list)) throw new Error('TURN credential response was not an array');
+      return list;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+  const turnOf = (list) => list.filter((s) => typeof s?.urls === 'string' && s.urls.startsWith('turn')).slice(0, 2);
+  let turn = [];
+  try {
+    turn = turnOf(await getJson('/api/turn-credentials'));
+  } catch (err) {
+    debugNetLog('TURN via /api/turn-credentials failed:', err);
+  }
+  const devKey = import.meta.env.VITE_METERED_API_KEY;
+  if (!turn.length && devKey) {
+    try {
+      turn = turnOf(await getJson(`https://multiplayer-game.metered.live/api/v1/turn/credentials?apiKey=${devKey}`));
+    } catch (err) {
+      console.warn('Failed to fetch TURN credentials. Falling back to STUN only.', err);
+    }
+  }
+  if (!turn.length) console.warn('[Net] no TURN servers — peers behind strict NATs (mobile data) may not connect');
+  return [...stun, ...turn];
+}
 
 const isVerboseNetDebugEnabled = () => {
   if (typeof window === 'undefined') return false;
@@ -38,7 +86,7 @@ export class Multiplayer {
   // (e.g. a private duel room).
   constructor(playerName, onPeerData, { roomId = LOBBY_ROOM_ID } = {}) {
     this.connections = {};
-    this.pendingConnections = new Set();
+    this.pendingConnections = new Map(); // peerId → the outgoing connection not open yet
     this.pendingPayloads = new Map();
     this.pendingConnectionRetries = new Map();
     this.failedConnectionAt = new Map();
@@ -69,105 +117,278 @@ export class Multiplayer {
     this.onPeersChange = null;
     this.handleBeforeUnload = () => this.removeServerEntries();
     this.networkTopologyMode = NETWORK_TOPOLOGY_MODE === 'mesh' ? 'mesh' : 'star';
-    
+    this.serverTimeOffset = 0;
+    this.unsubscribeOffsetListener = onValue(ref(db, '.info/serverTimeOffset'), (snap) => {
+      this.serverTimeOffset = Number(snap.val()) || 0;
+    });
+    this.heartbeatTimer = null;
+    this.maintainTimer = null;
+    this.signalTimer = null;
+    this.stepAsideTimer = null;
+    this.signalLostAt = 0;
+    this.signalTries = 0;
+    this.steppedAside = false;   // our room / peers entries removed while signalling is down
+    this.iceServers = null;
+
     this.initPeer(); // Start async setup
   }
 
+  serverNow() {
+    return Date.now() + this.serverTimeOffset;
+  }
+
+  // A peer entry that's still heartbeating (or from a build without the heartbeat)
+  isPeerLive(entry) {
+    if (!entry) return false;
+    if (typeof entry.seen !== 'number') return true;
+    return this.serverNow() - entry.seen <= PEER_STALE_MS;
+  }
+
   async initPeer() {
-    let iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
-    const fetchTimeoutMs = 5000;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs);
-
-    try {
-      // Fetch TURN credentials
-      const response = await fetch(
-        `https://multiplayer-game.metered.live/api/v1/turn/credentials?apiKey=${import.meta.env.VITE_METERED_API_KEY}`,
-        { signal: controller.signal }
-      );
-      if (!response.ok) {
-        throw new Error(`TURN credential fetch failed with status ${response.status}`);
+    if (!this.iceServers) {
+      try {
+        this.iceServers = await fetchIceServers();
+      } catch (err) {
+        this.recordError(err);
+        this.iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
       }
-      const dynamic = await response.json();
-      if (!Array.isArray(dynamic)) {
-        throw new Error('TURN credential response was not an array');
-      }
-
-      // Select only the first two TURN entries (after filtering out STUNs, just in case)
-      const turnServers = dynamic.filter(server => server.urls.startsWith("turn")).slice(0, 2);
-      if (turnServers.length > 0) {
-        iceServers = [...iceServers, ...turnServers];
-      }
-    } catch (err) {
-      console.warn('Failed to fetch TURN credentials. Falling back to STUN only.', err);
-      this.recordError(err);
-    } finally {
-      clearTimeout(timeoutId);
     }
-  
     const Peer = await loadPeerJs();
     if (this.destroyed) return;
+    this.createPeer(Peer);
+  }
 
-    this.peer = new Peer({
-      config: { iceServers }
-    });
+  createPeer(Peer) {
+    const peer = new Peer({ config: { iceServers: this.iceServers } });
+    this.peer = peer;
 
-    this.peer.on('open', async id => {
-      if (this.destroyed) return;
+    peer.on('open', id => {
+      if (this.destroyed || this.peer !== peer) return;
+      const firstOpen = this.id !== id || !this.registeredRoomId;
       this.id = id;
-      const assignedRoom = this.roomId || LOBBY_ROOM_ID;
-      debugNetLog('Entered room: ', assignedRoom);
-
-      const roomRef = ref(db, `rooms/${assignedRoom}/${id}`);
-      await remove(roomRef);
-      await set(roomRef, true);
-      this.registeredRoomId = assignedRoom;
-
-      const peerRef = ref(db, `peers/${id}`);
-      await remove(peerRef);
-      await set(peerRef, {
-        name: this.playerName,
-        roomId: assignedRoom,
-        timestamp: Date.now()
-      });
-
-      // Setup server-side disconnection cleanup
-      onDisconnect(roomRef).remove();
-      onDisconnect(peerRef).remove();
-
-      if (this.destroyed) {
-        this.removeServerEntries();
-        return;
+      this.signalLostAt = 0;
+      this.signalTries = 0;
+      clearTimeout(this.signalTimer);
+      clearTimeout(this.stepAsideTimer);
+      this.signalTimer = null;
+      this.stepAsideTimer = null;
+      if (firstOpen || this.steppedAside) {
+        void this.register(firstOpen);
+      } else {
+        // (signalling back before we stepped aside: same id, same place in the room)
+        this.attachPeersListener();
+        this.attachRoomListener(this.registeredRoomId);
       }
-      // Still use beforeunload for graceful exit (optional)
-      window.addEventListener('beforeunload', this.handleBeforeUnload);
-
-      this.attachPeersListener();
-      this.attachRoomListener(assignedRoom);
-      // joinRoom() called while we were registering
-      if (this.roomId !== assignedRoom) void this.joinRoom(this.roomId);
-
-      if (typeof this.onReady === 'function') {
-        try {
-          this.onReady({ roomId: assignedRoom, peerId: id });
-        } catch (err) {
-          console.warn('onReady callback failed:', err);
-        }
-      }
-
     });
 
     // Voice calls are disabled; only data connections are handled.
-    this.peer.on('connection', conn => {
+    peer.on('connection', conn => {
+      if (this.peer !== peer) return;
       this.setupConnection(conn);
     });
 
-    this.peer.on('disconnected', () => {
-      this.resetRealtimeListeners();
+    // Lost the PeerJS server: nobody new can reach us until it's back — reconnect, and leave
+    // the room meanwhile (else we'd stay a host nobody can join)
+    peer.on('disconnected', () => {
+      if (this.destroyed || this.peer !== peer) return;
+      this.onSignalLost();
     });
-    this.peer.on('close', () => {
-      this.resetRealtimeListeners();
+    peer.on('close', () => {
+      if (this.destroyed || this.peer !== peer) return;
+      this.onSignalLost();
     });
+
+    peer.on('error', err => {
+      if (this.destroyed || this.peer !== peer) return;
+      const type = err?.type;
+      if (type === 'peer-unavailable') {
+        // (the peer we dialled isn't on the PeerJS server: its attempt is over — retried later)
+        const m = /peer\s+(\S+)/i.exec(err?.message || '');
+        const pid = m?.[1];
+        if (pid) this.failConnectionAttempt(pid, this.pendingConnections.get(pid));
+        debugNetLog('Peer unavailable:', pid);
+        return;
+      }
+      console.warn('Peer error:', type, err);
+      this.recordError(err);
+      if (type === 'unavailable-id' || type === 'invalid-id') {
+        // (our id can't be taken back: a fresh peer)
+        this.restartPeer();
+      } else if (['network', 'server-error', 'socket-error', 'socket-closed', 'disconnected'].includes(type)) {
+        this.onSignalLost();
+      }
+    });
+  }
+
+  // Our entries in Firebase: rooms/<room>/<id> and peers/<id> (with server time — the host is
+  // the oldest — and the heartbeat). fresh: a new id (anything old of ours removed first).
+  async register(fresh) {
+    if (this.destroyed || !this.id) return;
+    const id = this.id;
+    const assignedRoom = this.roomId || LOBBY_ROOM_ID;
+    // (back as the room's newest: whoever the others chose meanwhile is the host, not us)
+    this.currentHostId = null;
+    this.lastValidPeerSetKey = '';
+    this.lastOrderedPeerIds = [];
+    debugNetLog('Entered room: ', assignedRoom);
+    try {
+      const roomRef = ref(db, `rooms/${assignedRoom}/${id}`);
+      const peerRef = ref(db, `peers/${id}`);
+      if (fresh) await remove(roomRef);
+      await set(roomRef, true);
+      this.registeredRoomId = assignedRoom;
+      await set(peerRef, {
+        name: this.playerName,
+        roomId: assignedRoom,
+        timestamp: serverTimestamp(),
+        seen: serverTimestamp()
+      });
+      // Setup server-side disconnection cleanup
+      onDisconnect(roomRef).remove();
+      onDisconnect(peerRef).remove();
+    } catch (err) {
+      console.warn('Registering in the room failed:', err);
+      this.recordError(err);
+    }
+    this.steppedAside = false;
+
+    if (this.destroyed || this.id !== id) {
+      if (this.destroyed) this.removeServerEntries();
+      return;
+    }
+    // Still use beforeunload for graceful exit (optional)
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+
+    this.attachPeersListener();
+    this.attachRoomListener(this.registeredRoomId);
+    this.startTimers();
+    // joinRoom() called while we were registering
+    if (this.roomId !== this.registeredRoomId) void this.joinRoom(this.roomId);
+
+    if (fresh && typeof this.onReady === 'function') {
+      try {
+        this.onReady({ roomId: this.registeredRoomId, peerId: id });
+      } catch (err) {
+        console.warn('onReady callback failed:', err);
+      }
+    }
+  }
+
+  startTimers() {
+    if (!this.heartbeatTimer) {
+      this.lastBeatAt = Date.now();
+      this.heartbeatTimer = setInterval(() => {
+        if (this.destroyed || !this.id || this.steppedAside || this.signalLostAt) return;
+        const now = Date.now();
+        // Frozen long enough for the others to have counted us out (a backgrounded phone): we
+        // come back as the room's newest — never as a host again over the one they chose meanwhile
+        const wasStale = now - this.lastBeatAt > PEER_STALE_MS * 0.8;
+        this.lastBeatAt = now;
+        const patch = { seen: serverTimestamp() };
+        if (wasStale) {
+          patch.timestamp = serverTimestamp();
+          this.currentHostId = null;
+          this.lastValidPeerSetKey = '';
+          this.lastOrderedPeerIds = [];
+        }
+        update(ref(db, `peers/${this.id}`), patch).catch(() => {});
+      }, HEARTBEAT_MS);
+    }
+    if (!this.maintainTimer) {
+      // (stale peers change with time alone, and dropped connections need re-dialling)
+      this.maintainTimer = setInterval(() => {
+        if (this.destroyed || this.signalLostAt) return;
+        this.recalculateHostAndPeers();
+      }, MAINTAIN_MS);
+    }
+  }
+
+  stopTimers() {
+    clearInterval(this.heartbeatTimer);
+    clearInterval(this.maintainTimer);
+    clearTimeout(this.signalTimer);
+    clearTimeout(this.stepAsideTimer);
+    this.heartbeatTimer = null;
+    this.maintainTimer = null;
+    this.signalTimer = null;
+  }
+
+  onSignalLost() {
+    if (this.destroyed) return;
+    if (!this.signalLostAt) {
+      this.signalLostAt = Date.now();
+      this.signalTries = 0;
+      this.resetRealtimeListeners();
+      // Down a while: out of the room (we can't take anyone in), back in once it's up
+      clearTimeout(this.stepAsideTimer);
+      this.stepAsideTimer = setTimeout(() => {
+        this.stepAsideTimer = null;
+        if (this.destroyed || !this.signalLostAt || this.steppedAside) return;
+        this.steppedAside = true;
+        this.removeServerEntries();
+      }, SIGNAL_STEP_ASIDE_MS);
+    }
+    if (this.signalTimer) return;
+    const delay = SIGNAL_RETRY_MS[Math.min(this.signalTries, SIGNAL_RETRY_MS.length - 1)];
+    this.signalTimer = setTimeout(() => {
+      this.signalTimer = null;
+      if (this.destroyed || !this.signalLostAt) return;
+      this.signalTries += 1;
+      const peer = this.peer;
+      if (!peer || peer.destroyed) {
+        this.restartPeer();
+        return;
+      }
+      if (peer.disconnected) {
+        try {
+          peer.reconnect();
+        } catch (err) {
+          this.recordError(err);
+        }
+      }
+      this.onSignalLost(); // (the next try, unless 'open' comes first)
+    }, delay);
+  }
+
+  // A new PeerJS peer (a new id): the old one's connections go with it
+  restartPeer() {
+    if (this.destroyed) return;
+    const old = this.peer;
+    this.peer = null;
+    this.removeServerEntries();
+    this.resetRealtimeListeners();
+    this.closeAllConnections();
+    this.registeredRoomId = null;
+    this.id = null;
+    this.signalLostAt = 0;
+    this.steppedAside = false;
+    clearTimeout(this.signalTimer);
+    clearTimeout(this.stepAsideTimer);
+    this.signalTimer = null;
+    this.stepAsideTimer = null;
+    try { old?.destroy?.(); } catch (_) { /* already destroyed */ }
+    if (window.Peer) this.createPeer(window.Peer);
+    else void this.initPeer();
+  }
+
+  closeAllConnections() {
+    for (const conn of Object.values(this.connections)) this.closeConn(conn);
+    for (const conn of this.pendingConnections.values()) this.closeConn(conn);
+    this.pendingConnectionRetries.forEach(timeoutId => clearTimeout(timeoutId));
+    this.pendingConnectionRetries.clear();
+    this.connections = {};
+    this.pendingConnections.clear();
+    this.pendingPayloads.clear();
+  }
+
+  closeConn(conn) {
+    if (!conn) return;
+    this.stopPingLoop(conn);
+    clearTimeout(conn.openTimeoutId);
+    clearTimeout(conn.diagnosticsTimeoutId);
+    conn.dropped = true;
+    try { conn.close?.(); } catch (_) { /* already closed */ }
   }
 
   attachPeersListener() {
@@ -210,7 +431,7 @@ export class Multiplayer {
   recalculateHostAndPeers() {
     const activePeers = this.peersCache || {};
     const allPeerIds = this.roomPeerIds || [];
-    const validPeerIds = allPeerIds.filter(pid => activePeers[pid]);
+    const validPeerIds = allPeerIds.filter(pid => pid === this.id ? !!activePeers[pid] : this.isPeerLive(activePeers[pid]));
     const validPeerSetKey = validPeerIds.slice().sort().join(',');
     const previousHostId = this.currentHostId;
     const hostStillValid = previousHostId && validPeerIds.includes(previousHostId);
@@ -314,7 +535,7 @@ export class Multiplayer {
   async syncRoomRegistration() {
     const roomId = this.roomId;
     const previousRoomId = this.registeredRoomId;
-    if (!this.id || this.destroyed || previousRoomId === roomId) return;
+    if (!this.id || this.destroyed || previousRoomId === roomId || this.steppedAside) return;
     try {
       if (previousRoomId) {
         const previousRoomRef = ref(db, `rooms/${previousRoomId}/${this.id}`);
@@ -324,7 +545,8 @@ export class Multiplayer {
       const roomRef = ref(db, `rooms/${roomId}/${this.id}`);
       await set(roomRef, true);
       onDisconnect(roomRef).remove();
-      await update(ref(db, `peers/${this.id}`), { roomId });
+      // (a new room: we're its newest, not as old as our time online)
+      await update(ref(db, `peers/${this.id}`), { roomId, timestamp: serverTimestamp(), seen: serverTimestamp() });
     } catch (err) {
       console.warn('joinRoom failed:', err);
       this.recordError(err);
@@ -358,123 +580,152 @@ export class Multiplayer {
     if (this.destroyed) return;
     this.destroyed = true;
     this.resetRealtimeListeners();
+    this.stopTimers();
+    this.unsubscribeOffsetListener?.();
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     this.removeServerEntries();
-    this.pendingConnectionRetries.forEach(timeoutId => clearTimeout(timeoutId));
-    this.pendingConnectionRetries.clear();
-    Object.keys(this.connections).forEach(peerId => {
-      this.stopPingLoop(peerId);
-      try { this.connections[peerId]?.close?.(); } catch (_) { /* already closed */ }
-    });
-    this.connections = {};
-    this.pendingConnections.clear();
-    this.pendingPayloads.clear();
+    this.closeAllConnections();
     try { this.peer?.destroy?.(); } catch (_) { /* already destroyed */ }
   }
 
   connectToPeer(peerId) {
-    if (this.pendingConnections.has(peerId)) {
+    if (this.pendingConnections.has(peerId) || this.connections[peerId]?.open) {
       return;
     }
-    if (!this.peer || this.peer.destroyed) {
-      console.warn('Peer connection not ready for', peerId);
+    if (!this.peer || this.peer.destroyed || this.peer.disconnected) {
+      debugNetLog('Peer connection not ready for', peerId);
       return;
     }
-    const conn = this.peer.connect(peerId);
+    let conn = null;
+    try {
+      conn = this.peer.connect(peerId, { reliable: true });
+    } catch (err) {
+      console.warn('Failed to create peer connection for', peerId, err);
+    }
     if (!conn) {
-      console.warn('Failed to create peer connection for', peerId);
       this.failedConnectionAt.set(peerId, Date.now());
       return;
     }
-    this.pendingConnections.add(peerId);
+    conn.outgoing = true;
+    this.pendingConnections.set(peerId, conn);
     this.setupConnection(conn);
+  }
+
+  // A connection attempt that failed (error, never opened, peer unavailable): forgotten, retried
+  // after RETRY_MS if there's still something to send (and by the maintenance pass in any case)
+  failConnectionAttempt(peerId, conn) {
+    if (!peerId) return;
+    if (conn) {
+      if (this.pendingConnections.get(peerId) === conn) this.pendingConnections.delete(peerId);
+      if (this.connections[peerId] === conn) delete this.connections[peerId];
+      this.closeConn(conn);
+    } else {
+      this.pendingConnections.delete(peerId);
+    }
+    this.failedConnectionAt.set(peerId, Date.now());
+    if (this.pendingPayloads.get(peerId)?.length) this.scheduleConnectionRetry(peerId);
+  }
+
+  // Both ends may dial each other (the host dials everyone; a player dials the host, and
+  // sendTo() dials on demand): of two open connections between the same pair, both ends keep
+  // the one dialled by the lower id and close the other
+  preferConn(a, b) {
+    const dialler = (c) => (c.outgoing ? this.id : c.peer);
+    const lower = this.id < a.peer ? this.id : a.peer;
+    if (dialler(a) === lower) return a;
+    if (dialler(b) === lower) return b;
+    return a;
   }
 
   setupConnection(conn) {
     if (!conn || typeof conn.on !== 'function') {
       console.warn('Invalid peer connection', conn);
-      if (conn?.peer) {
-        this.pendingConnections.delete(conn.peer);
-        this.failedConnectionAt.set(conn.peer, Date.now());
-      }
+      if (conn?.peer) this.failConnectionAttempt(conn.peer, null);
       return;
     }
+    const peerId = conn.peer;
+    // (one that never opens — ICE failing quietly — is given up on)
+    conn.openTimeoutId = setTimeout(() => {
+      if (conn.open || conn.dropped) return;
+      debugNetLog('Connection to', peerId, 'did not open in time');
+      this.failConnectionAttempt(peerId, conn);
+    }, CONNECT_TIMEOUT_MS);
+
     conn.on('open', () => {
-      this.connections[conn.peer] = conn;
-      this.pendingConnections.delete(conn.peer);
-      this.failedConnectionAt.delete(conn.peer);
-      if (this.pendingConnectionRetries.has(conn.peer)) {
-        clearTimeout(this.pendingConnectionRetries.get(conn.peer));
-        this.pendingConnectionRetries.delete(conn.peer);
+      clearTimeout(conn.openTimeoutId);
+      if (conn.dropped || this.destroyed) return;
+      if (this.pendingConnections.get(peerId) === conn) this.pendingConnections.delete(peerId);
+      const existing = this.connections[peerId];
+      if (existing && existing !== conn && existing.open && !existing.dropped) {
+        const keep = this.preferConn(existing, conn);
+        const drop = keep === existing ? conn : existing;
+        // (a message already sent on the dropped one has gone out; data on either is handled)
+        this.closeConn(drop);
+        if (keep === existing) return;
       }
-      debugNetLog("Connected to peer:", conn.peer);
-      const queuedPayloads = this.pendingPayloads.get(conn.peer);
+      this.connections[peerId] = conn;
+      this.failedConnectionAt.delete(peerId);
+      if (this.pendingConnectionRetries.has(peerId)) {
+        clearTimeout(this.pendingConnectionRetries.get(peerId));
+        this.pendingConnectionRetries.delete(peerId);
+      }
+      debugNetLog("Connected to peer:", peerId);
+      const queuedPayloads = this.pendingPayloads.get(peerId);
       if (queuedPayloads?.length) {
         queuedPayloads.forEach(payload => conn.send(payload));
-        this.pendingPayloads.delete(conn.peer);
+        this.pendingPayloads.delete(peerId);
       }
-      conn.on('data', data => {
-        const isObjectPayload = data && typeof data === 'object' && !Array.isArray(data);
-        if (!isObjectPayload) {
-          console.warn('Dropping non-object peer payload', data);
-          return;
-        }
-        if (data?.type === 'ping') {
-          conn.send({ type: 'pong', ts: data.ts || Date.now() });
-          return;
-        }
-        if (data?.type === 'pong') {
-          const sentAt = data.ts || this.pendingPings?.[conn.peer];
-          if (sentAt) {
-            const rtt = Date.now() - sentAt;
-            this.lastPingMs = rtt;
-            this.lastPingAt = Date.now();
-            this.onPingUpdate?.(rtt);
-          }
-          return;
-        }
-        if (typeof data.type !== 'string' || !VALID_MESSAGE_TYPES.has(data.type)) {
-          console.warn('Dropping unknown peer payload type', data);
-          return;
-        }
-        this.onPeerData(conn.peer, data);
-      });
-  
       this.runOneShotConnectionDiagnostics(conn);
-
       this.startPingLoop(conn);
     });
-  
-    conn.on('close', () => {
-      this.stopPingLoop(conn.peer);
-      if (conn.diagnosticsTimeoutId) {
-        clearTimeout(conn.diagnosticsTimeoutId);
-        conn.diagnosticsTimeoutId = null;
+
+    // (data on any connection to the peer counts — a duplicate may carry a few before it's closed)
+    conn.on('data', data => {
+      const isObjectPayload = data && typeof data === 'object' && !Array.isArray(data);
+      if (!isObjectPayload) {
+        console.warn('Dropping non-object peer payload', data);
+        return;
       }
-      delete this.connections[conn.peer];
-      this.pendingConnections.delete(conn.peer);
-      this.pendingPayloads.delete(conn.peer);
-      if (this.pendingConnectionRetries.has(conn.peer)) {
-        clearTimeout(this.pendingConnectionRetries.get(conn.peer));
-        this.pendingConnectionRetries.delete(conn.peer);
+      if (data?.type === 'ping') {
+        if (conn.open) conn.send({ type: 'pong', ts: data.ts || Date.now() });
+        return;
+      }
+      if (data?.type === 'pong') {
+        const sentAt = data.ts || this.pendingPings?.[peerId];
+        if (sentAt) {
+          const rtt = Date.now() - sentAt;
+          this.lastPingMs = rtt;
+          this.lastPingAt = Date.now();
+          this.onPingUpdate?.(rtt);
+        }
+        return;
+      }
+      if (typeof data.type !== 'string' || !VALID_MESSAGE_TYPES.has(data.type)) {
+        console.warn('Dropping unknown peer payload type', data);
+        return;
+      }
+      this.onPeerData(peerId, data);
+    });
+
+    conn.on('close', () => {
+      this.stopPingLoop(conn);
+      clearTimeout(conn.openTimeoutId);
+      clearTimeout(conn.diagnosticsTimeoutId);
+      conn.diagnosticsTimeoutId = null;
+      // (only this connection's own place: a duplicate closing leaves the one in use alone)
+      if (this.connections[peerId] === conn) delete this.connections[peerId];
+      if (this.pendingConnections.get(peerId) === conn) this.pendingConnections.delete(peerId);
+      if (!conn.dropped && !this.connections[peerId] && this.pendingPayloads.get(peerId)?.length) {
+        this.scheduleConnectionRetry(peerId);
       }
     });
-  
+
     conn.on('error', err => {
-      console.error('Peer error:', err);
+      if (conn.dropped) return;
+      console.warn('Peer connection error:', peerId, err);
       this.recordError(err);
-      if (conn.diagnosticsTimeoutId) {
-        clearTimeout(conn.diagnosticsTimeoutId);
-        conn.diagnosticsTimeoutId = null;
-      }
-      if (conn?.peer) {
-        this.pendingConnections.delete(conn.peer);
-        this.failedConnectionAt.set(conn.peer, Date.now());
-        this.pendingPayloads.delete(conn.peer);
-        if (this.pendingConnectionRetries.has(conn.peer)) {
-          clearTimeout(this.pendingConnectionRetries.get(conn.peer));
-          this.pendingConnectionRetries.delete(conn.peer);
-        }
+      if (this.connections[peerId] === conn || this.pendingConnections.get(peerId) === conn || !conn.open) {
+        this.failConnectionAttempt(peerId, conn);
       }
     });
   }
@@ -484,7 +735,7 @@ export class Multiplayer {
     if (this.pendingConnections.has(peerId)) return false;
     const lastFailedAt = this.failedConnectionAt.get(peerId) || 0;
     const now = Date.now();
-    return now - lastFailedAt > 5000;
+    return now - lastFailedAt > RETRY_MS;
   }
 
   send(data) {
@@ -516,35 +767,17 @@ export class Multiplayer {
   sendTo(peerId, data) {
     if (!peerId || peerId === this.id) return;
     const existing = this.connections[peerId];
-    if (existing && typeof existing.send === 'function') {
-      if (existing.open) {
-        existing.send(data);
-        return;
-      }
-      this.enqueuePendingPayload(peerId, data);
+    if (existing?.open) {
+      existing.send(data);
       return;
     }
-
-    try {
-      if (this.pendingConnections.has(peerId)) {
-        this.enqueuePendingPayload(peerId, data);
-        return;
-      }
-      if (!this.shouldAttemptConnection(peerId)) {
-        this.enqueuePendingPayload(peerId, data);
-        this.scheduleConnectionRetry(peerId);
-        return;
-      }
-      if (!this.peer || this.peer.destroyed) {
-        console.warn('Peer connection not ready for', peerId);
-        return;
-      }
-      const conn = this.peer.connect(peerId);
-      this.setupConnection(conn);
-      this.enqueuePendingPayload(peerId, data);
-    } catch (err) {
-      console.warn(`Failed to send direct message to ${peerId}:`, err);
+    this.enqueuePendingPayload(peerId, data);
+    if (this.pendingConnections.has(peerId)) return;
+    if (!this.shouldAttemptConnection(peerId)) {
+      this.scheduleConnectionRetry(peerId);
+      return;
     }
+    this.connectToPeer(peerId);
   }
 
   enqueuePendingPayload(peerId, data) {
@@ -566,7 +799,7 @@ export class Multiplayer {
     if (!peerId || this.pendingConnectionRetries.has(peerId)) return;
     const lastFailedAt = this.failedConnectionAt.get(peerId) || 0;
     const now = Date.now();
-    const delayMs = Math.max(0, 5000 - (now - lastFailedAt));
+    const delayMs = Math.max(0, RETRY_MS - (now - lastFailedAt));
     const timeoutId = setTimeout(() => {
       this.pendingConnectionRetries.delete(peerId);
       if (!this.pendingPayloads.get(peerId)?.length) {
@@ -635,24 +868,19 @@ export class Multiplayer {
     if (!this.pendingPings) {
       this.pendingPings = {};
     }
-    this.stopPingLoop(conn.peer);
-    const intervalId = setInterval(() => {
+    this.stopPingLoop(conn);
+    conn.pingIntervalId = setInterval(() => {
       if (!conn.open) return;
       const ts = Date.now();
       this.pendingPings[conn.peer] = ts;
       conn.send({ type: 'ping', ts });
     }, 8000);
-    conn.pingIntervalId = intervalId;
   }
 
-  stopPingLoop(peerId) {
-    const conn = this.connections?.[peerId];
+  stopPingLoop(conn) {
     if (conn?.pingIntervalId) {
       clearInterval(conn.pingIntervalId);
       conn.pingIntervalId = null;
-    }
-    if (this.pendingPings?.[peerId]) {
-      delete this.pendingPings[peerId];
     }
   }
 

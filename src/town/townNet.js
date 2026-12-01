@@ -47,25 +47,42 @@ const roomOrder = (a, b) => {
 // The player's town room. key: the profile key, or a guest's device key (a guest holds a place
 // like anyone — it lapses after MEMBER_STALE_MS too). A new room is only made when every room is
 // full, through a transaction on the counter, so players starting at once land in the same one.
-// Someone alone in their room while an older room has people and a free place moves in there.
+// Places are kept for weeks, so the players in a room are rarely all online: a player whose room
+// has nobody in it right now moves to a room with a free place that has (the most players online
+// first — `rooms/town-<roomId>` is who's in it now), and someone alone in their room while an
+// older room has people and a free place moves in there.
 export async function findTownRoom(key, name) {
   const now = Date.now();
-  const all = (await get(ref(db, 'townRoomMembers'))).val() || {};
+  const [allSnap, homeSnap, onlineSnap] = await Promise.all([
+    get(ref(db, 'townRoomMembers')),
+    get(ref(db, `townHome/${key}`)),
+    get(ref(db, 'rooms')).catch(() => null),
+  ]);
+  const all = allSnap.val() || {};
+  const onlineAll = onlineSnap?.val?.() || {};
   const count = (roomId) => Object.values(all[roomId] || {}).filter((m) => live(m, now)).length;
+  const online = (roomId) => Object.keys(onlineAll[`town-${roomId}`] || {}).length;
   const rooms = Object.keys(all).sort(roomOrder);
-  const home = (await get(ref(db, `townHome/${key}`))).val();
+  // Rooms with someone in them now and a place for us: most players first, then the oldest
+  const busy = (except) => rooms
+    .filter((r) => r !== except && online(r) > 0 && (count(r) < TOWN_ROOM_MAX || live(all[r]?.[key], now)))
+    .sort((a, b) => online(b) - online(a) || roomOrder(a, b));
+  const home = homeSnap.val();
   if (typeof home === 'string' && live(all[home]?.[key], now)) {
-    const older = count(home) === 1
-      ? rooms.find((r) => roomOrder(r, home) < 0 && count(r) > 0 && count(r) < TOWN_ROOM_MAX)
-      : null;
-    if (older && await joinRoom(older, key, name)) {
-      await remove(ref(db, `townRoomMembers/${home}/${key}`)).catch(() => {});
-      return older;
+    const moveTo = online(home) === 0 ? busy(home)
+      : count(home) === 1
+        ? rooms.filter((r) => roomOrder(r, home) < 0 && count(r) > 0 && count(r) < TOWN_ROOM_MAX)
+        : [];
+    for (const r of moveTo) {
+      if (await joinRoom(r, key, name)) {
+        await remove(ref(db, `townRoomMembers/${home}/${key}`)).catch(() => {});
+        return r;
+      }
     }
     await update(ref(db, `townRoomMembers/${home}/${key}`), { seen: now, name: name || '' });
     return home;
   }
-  for (const roomId of rooms) {
+  for (const roomId of [...busy(null), ...rooms]) {
     if (count(roomId) >= TOWN_ROOM_MAX) continue;
     if (await joinRoom(roomId, key, name)) return roomId;
   }
@@ -121,7 +138,7 @@ export function createTownNet(ctx) {
   const peerIds = () => {
     const m = mp();
     if (!m?.id) return [];
-    return (m.roomPeerIds || []).filter((p) => p !== m.id && m.peersCache?.[p]);
+    return (m.roomPeerIds || []).filter((p) => p !== m.id && (m.isPeerLive ? m.isPeerLive(m.peersCache?.[p]) : m.peersCache?.[p]));
   };
   const send = (to, data) => { if (to && to !== id()) mp()?.sendTo(to, { type: 'town', ...data }); };
   const broadcast = (data) => { for (const p of peerIds()) send(p, data); };
