@@ -1,11 +1,23 @@
 /**
  * Sword Showdown tutorial UI: the instruction panel, screen-space guides (swipe arrows
  * and block bars drawn over the 3D scene) and the pulsing ring around a HUD button.
- * Pure DOM — the tutorial script (showdownTutorial.js) decides what to show.
+ * Pure DOM — the tutorial script (showdownTutorial.js) decides what to show; Town's first-day
+ * fishing lesson (townFishing.js) uses it too.
+ *
+ * On a phone (COMPACT_QUERY) the panel starts collapsed: the step's title and a brief line
+ * (`briefText`, else the body's first sentence); More shows the whole text, Less folds it back
+ * (the choice kept for the steps after).
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const GUIDE_HEIGHT = 44;
+const COMPACT_QUERY = '(max-width: 820px), (pointer: coarse) and (max-height: 600px)';
+
+/** The body's first sentence (the brief line when a step gives none). */
+const firstSentence = (text) => {
+  const m = /^.*?[.!?…](?=\s|$)/.exec(text);
+  return m ? m[0] : text;
+};
 
 function createEl(tag, className, parent) {
   const el = document.createElement(tag);
@@ -61,9 +73,9 @@ function buildGuideSvg({ type, length, color, dashed }) {
   return svg;
 }
 
-export function createTutorialOverlay() {
-  const root = createEl('div', 'tutorial-root hidden', document.body);
-  root.id = 'tutorial-root';
+export function createTutorialOverlay({ id = 'tutorial-root', className = '' } = {}) {
+  const root = createEl('div', `tutorial-root hidden ${className}`.trim(), document.body);
+  if (id) root.id = id;
 
   const guideLayer = createEl('div', 'tutorial-guides', root);
 
@@ -73,6 +85,9 @@ export function createTutorialOverlay() {
   const progress = createEl('div', 'tutorial-progress', panel);
   const title = createEl('div', 'tutorial-title', panel);
   const text = createEl('div', 'tutorial-text', panel);
+  const brief = createEl('div', 'tutorial-brief', panel);
+  const moreButton = createEl('button', 'tutorial-more ui-btn ui-btn-ghost', panel);
+  moreButton.type = 'button';
   const hint = createEl('div', 'tutorial-hint', panel);
   const actions = createEl('div', 'tutorial-actions', panel);
   const skipButton = createEl('button', 'tutorial-skip', actions);
@@ -81,6 +96,26 @@ export function createTutorialOverlay() {
 
   let onSkip = null;
   skipButton.addEventListener('click', () => onSkip?.());
+
+  // Collapsed on a phone (brief line + More), whole on a bigger screen
+  const compactMq = typeof window.matchMedia === 'function' ? window.matchMedia(COMPACT_QUERY) : null;
+  let expanded = false;
+  const renderCollapse = () => {
+    const compact = !!compactMq?.matches;
+    const long = !!text.textContent && text.textContent !== brief.textContent;
+    const collapsed = compact && long && !expanded;
+    panel.classList.toggle('is-compact', compact);
+    panel.classList.toggle('is-collapsed', collapsed);
+    moreButton.classList.toggle('hidden', !compact || !long);
+    moreButton.textContent = collapsed ? 'More ▾' : 'Less ▴';
+    moreButton.setAttribute('aria-expanded', String(!collapsed));
+  };
+  moreButton.addEventListener('click', (e) => {
+    e.stopPropagation();
+    expanded = !expanded;
+    renderCollapse();
+  });
+  compactMq?.addEventListener?.('change', renderCollapse);
 
   const guideEls = new Map(); // key -> { el, sig }
   let highlighted = [];
@@ -95,10 +130,14 @@ export function createTutorialOverlay() {
       this.highlight([]);
     },
     /** Panel content. `hint` is the smaller feedback line (e.g. "Blocked! Try again"). */
-    setStep({ progressText = '', titleText = '', bodyText = '', hintText = '' } = {}) {
+    /** `briefText`: the short line shown collapsed on a phone (default: the body's first sentence). */
+    setStep({ progressText = '', titleText = '', bodyText = '', briefText = '', hintText = '' } = {}) {
       progress.textContent = progressText;
+      progress.classList.toggle('hidden', !progressText);
       title.textContent = titleText;
       text.textContent = bodyText;
+      brief.textContent = briefText || firstSentence(bodyText);
+      renderCollapse();
       this.setHint(hintText);
     },
     setHint(hintText = '', tone = '') {

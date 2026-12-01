@@ -144,7 +144,7 @@ function createSplash() {
  * `cast(rod, target)` flies the bobber from the rod tip to `target` (a world point on the
  * water); `update(dt, { bite, load, fish, crank })` every frame — bite 0…1: a fish tugging at
  * the floating bobber; load 0…1: how hard the rod bends; fish {x, z}: where the bobber is
- * (reeled in a little, or a hooked fish dragging it under there); crank: radians the reel turned this frame; `reel(caught, size)` brings it in (the catch drawn size× the smallest);
+ * (reeled in a little, or a hooked fish dragging it under there); crank: radians the reel turned this frame; `reel(caught, size, golden)` brings it in (the catch drawn size× the smallest — the golden fish if golden);
  * `stop()` takes it all away at once (the rod itself is the game's).
  */
 export function createFishingRig(scene) {
@@ -156,8 +156,12 @@ export function createFishingRig(scene) {
     new THREE.LineBasicMaterial({ color: LINE_COLOR, transparent: true, opacity: 0.85 }),
   );
   line.frustumCulled = false;
-  bobber.add(fish);
-  fish.visible = false;
+  // (the golden fish landed — a rare catch, townFishing.js FISH_GOLD_CHANCE: hung from the hook instead)
+  const goldCatch = createFish(true);
+  bobber.add(fish, goldCatch);
+  fish.visible = goldCatch.visible = false;
+  let caughtGold = false;
+  let hung = fish;
   // The golden fish (golden(true)): leaping out of the water by the bobber while it's on the line
   const goldFish = createFish(true);
   goldFish.scale.setScalar(GOLD_SCALE);
@@ -184,7 +188,7 @@ export function createFishingRig(scene) {
   };
   const hide = () => {
     unbend();
-    bobber.visible = line.visible = splash.visible = fish.visible = goldFish.visible = false;
+    bobber.visible = line.visible = splash.visible = fish.visible = goldCatch.visible = goldFish.visible = false;
     gold = false;
     rod = null;
     parts = null;
@@ -241,10 +245,13 @@ export function createFishingRig(scene) {
       t = 0;
     },
     // size: × the smallest catch (FISH_SIZES `scale` — up to 4×), hanging from the hook by its head
-    reel(gotOne, size = 1) {
+    // (golden: it's the golden fish that's landed)
+    reel(gotOne, size = 1, golden = false) {
       if (phase !== 'cast' && phase !== 'wait' && phase !== 'fight') return;
       caught = !!gotOne;
-      fish.scale.setScalar(size);
+      caughtGold = caught && !!golden;
+      hung = caughtGold ? goldCatch : fish;
+      hung.scale.setScalar(size);
       from.copy(bobber.visible ? bobber.position : tipW);
       if (bobber.visible) doSplash(bobber.position, caught);
       phase = 'reel';
@@ -341,7 +348,7 @@ export function createFishingRig(scene) {
         _p.y -= 0.45;
         bobber.position.lerpVectors(from, _p, ease(k));
         bobber.position.y += 0.4 * Math.sin(Math.PI * k);
-        fish.visible = caught && k > 0.15;
+        hung.visible = caught && k > 0.15;
         sag = 0.02;
         if (k >= 1) {
           if (!caught) { hide(); return; }
@@ -352,8 +359,8 @@ export function createFishingRig(scene) {
         // The catch dangles and wriggles, then it all goes in the bag
         bobber.position.copy(tipW);
         bobber.position.y -= 0.45;
-        fish.rotation.z = Math.sin(t * 14) * 0.35 * Math.max(0, 1 - t / SHOW_CATCH_S);
-        fish.rotation.y = t * 1.5;
+        hung.rotation.z = Math.sin(t * 14) * 0.35 * Math.max(0, 1 - t / SHOW_CATCH_S);
+        hung.rotation.y = t * 1.5;
         sag = 0;
         if (t > SHOW_CATCH_S) { hide(); return; }
       }

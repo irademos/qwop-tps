@@ -38,6 +38,7 @@ export const FIRST_DAY = [
       },
       {
         do: 'goal', label: 'do', checkpoint: true, kind: 'fish', n: 1, at: 'dock', guide: 'fisher',
+        lesson: 'fish', // (the tutorial's panel + swing arrows, the bite held while it's explained — townFishLesson.js)
         progress: 'Catch a fish off the end of the dock',
         tips: [
           'Face the water and swing the rod forward to cast — the harder the swing, the further it goes.',

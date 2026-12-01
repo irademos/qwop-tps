@@ -654,6 +654,7 @@ export function installTownQuests(T, ctx) {
       // (out on the water: the canoe's passenger out, no paddling for the player, the pirate ship
       // home, the golden fish off — townCanoe.js / townPirates.js / townFishing.js)
       T.questFish = null;
+      T.fishLesson = false;
       T.canoePilot?.(null);
       T.setCanoeArmed?.(false);
       T.resetPirates?.();

@@ -48,15 +48,22 @@
 // gleaming at the end of the line (the rig's `golden`), won't tire, snap the line or run off, and
 // can't be landed — T.questNote('fishHooked', { golden }) when it takes the hook, and the job
 // takes it away (T.loseFish(text) — a pirate's bomb rocks the canoe).
+// The first day's lesson (T.fishLesson — townFishLesson.js): the tutorial's panel and swing
+// arrows; a bite doesn't time out, and for its first FISH_LESSON_HOLD_S nothing hooks it (`hold`).
+// Without a job, now and then (FISH_GOLD_CHANCE of the fish hooked) it's a wild golden fish: it
+// leaps gleaming the same way, fights as a big one + FISH_GOLD_PULLS, and landed it's a Golden
+// Fish in the bag (goods `goldenFish` — cooked into the golden elixir, townCooking.js). Diving,
+// the same: a rare golden one among the fish swimming by (townDive.js DIVE_GOLD_CHANCE).
 
 import * as THREE from 'three';
 import { createFishBubbles, createFishingRig } from '../items/fishingRod.js';
+import { createFishLesson } from './townFishLesson.js';
 import {
   FISH_AIM_GAIN, FISH_AIM_MAX, FISH_BUBBLE_BITE_S, FISH_BUBBLE_HIT_R, FISH_BUBBLE_S, FISH_CANCEL_DIST,
   FISH_CANOE_DRIFT, FISH_CAST_DIST, FISH_CAST_REACH, FISH_CAST_SWING, FISH_GESTURE_S, FISH_HINT_AFTER, FISH_HOOK_S,
-  FISH_KEY_REEL, FISH_LAND_DIST, FISH_LATE_TENSION, FISH_LINE_MAX, FISH_MIN_DEPTH, FISH_NIBBLE_CHANCE, FISH_NIBBLE_S,
+  FISH_KEY_REEL, FISH_LAND_DIST, FISH_LESSON_HOLD_S, FISH_LATE_TENSION, FISH_LINE_MAX, FISH_MIN_DEPTH, FISH_NIBBLE_CHANCE, FISH_NIBBLE_S,
   FISH_PULL_KEEP, FISH_PULL_SWING, FISH_REEL_IDLE_S, FISH_REEL_M, FISH_RUN_SPEED, FISH_SETTLE_S,
-  FISH_BASE_CM, FISH_SIDE_SPEED, FISH_SIZES, FISH_SPOT_RADIUS, FISH_SWIPE_SIDE, FISH_TENSION_DECAY, FISH_TURN_S, FISH_WAIT_S,
+  FISH_BASE_CM, FISH_GOLD_CHANCE, FISH_GOLD_PULLS, FISH_SIDE_SPEED, FISH_SIZES, FISH_SPOT_RADIUS, FISH_SWIPE_SIDE, FISH_TENSION_DECAY, FISH_TURN_S, FISH_WAIT_S,
   FISH_WRONG_TENSION, NAV_CELL, dist2, el, rand,
 } from './townConfig.js';
 
@@ -110,6 +117,11 @@ export function installTownFishing(T, ctx) {
   window.addEventListener('keydown', (e) => { if (e.key === 'r' || e.key === 'R') keyReel = true; });
   window.addEventListener('keyup', (e) => { if (e.key === 'r' || e.key === 'R') keyReel = false; });
   window.addEventListener('blur', () => { keyReel = false; });
+
+  const lesson = createFishLesson(ctx);
+  const inLesson = () => !!T.fishLesson;
+  // (a lesson's bite, still being explained: the rod's swings / Pull count for nothing)
+  const biteHeld = (f) => f?.phase === 'bite' && f.hold > 0;
 
   // ── Where: the fishing spot, and the water a cast can reach from it ──
   const spot = () => T.layout?.places.fishSpot ?? null;
@@ -295,9 +307,10 @@ export function installTownFishing(T, ctx) {
   const say = (text) => T.feedLine(text);
   const finish = (caught = false) => {
     const scale = T.fishing?.fish?.scale ?? 1;
+    const wildGold = !!T.fishing?.fish?.wildGold;
     T.fishing = null;
     rig?.golden(false);
-    rig?.reel(caught, scale);
+    rig?.reel(caught, scale, caught && wildGold);
   };
   // A job takes the fish on the line away (the golden fish, shaken off by a blast): reeled in empty
   const loseFish = (text) => {
@@ -371,7 +384,7 @@ export function installTownFishing(T, ctx) {
   // scares off a nibbler, counters (or not) a swimming fish
   const swipe = (way) => {
     const f = T.fishing;
-    if (!f || T.simT < f.settleAt) return;
+    if (!f || T.simT < f.settleAt || biteHeld(f)) return;
     if (f.phase === 'wait' && f.nibble > 0) {
       f.nibble = 0;
       f.nibbled = false;
@@ -379,14 +392,21 @@ export function installTownFishing(T, ctx) {
       miss();
       say('Scared it off.');
     } else if (f.phase === 'bite') {
-      const size = pickSize(f.onBubbles);
       const golden = !!T.questFish?.golden;
+      // (a wild golden fish, rarely — not on a job's line, nor where there's no bag for it)
+      const wildGold = !golden && !T.questFish && T.goods?.goldenFish != null && Math.random() < FISH_GOLD_CHANCE;
+      const size = wildGold ? FISH_SIZES[FISH_SIZES.length - 1] : pickSize(f.onBubbles);
       f.phase = 'fight';
       f.t = 0;
-      f.fish = { size, kind: size.kinds?.[Math.floor(Math.random() * size.kinds.length)] ?? 'Fish', scale: rand(...(size.scale ?? [1, 1])), stamina: golden ? Infinity : size.pulls, mode: 'turn', way: null, left: 0.5, lat: 0, tension: 0, idle: 0, golden };
+      f.fish = {
+        size, kind: size.kinds?.[Math.floor(Math.random() * size.kinds.length)] ?? 'Fish', scale: rand(...(size.scale ?? [1, 1])),
+        stamina: golden ? Infinity : size.pulls + (wildGold ? FISH_GOLD_PULLS : 0),
+        mode: 'turn', way: null, left: 0.5, lat: 0, tension: 0, idle: 0, golden, wildGold,
+      };
       rig?.hook();
-      if (golden) rig?.golden(true);
-      if (f.onBubbles) say(`Off the bubbles — ${size.label}!`);
+      if (golden || wildGold) rig?.golden(true);
+      if (wildGold) say('Something gleaming gold on the line!');
+      else if (f.onBubbles) say(`Off the bubbles — ${size.label}!`);
       T.questNote('fishHooked', { golden });
     } else if (f.phase === 'fight') {
       const fish = f.fish;
@@ -458,7 +478,8 @@ export function installTownFishing(T, ctx) {
         refreshHud();
         return;
       }
-      if (gesture && gesture.kind !== 'cast') { used(); swipe(gesture.kind); }
+      if (biteHeld(f)) used();
+      else if (gesture && gesture.kind !== 'cast') { used(); swipe(gesture.kind); }
       f.t += dt;
       if (f.phase === 'cast') {
         if (rig?.isOut()) {
@@ -476,10 +497,12 @@ export function installTownFishing(T, ctx) {
         if (f.nibbled && f.left < FISH_NIBBLE_S + 0.6 && f.left > 0.6) f.nibble = f.left - 0.6;
         else f.nibble = 0;
         if (f.nibble > 0) bite = Math.sin(f.t * 9) > 0.3 ? 0.35 : 0.1;
-        if (f.left <= 0) { f.phase = 'bite'; f.t = 0; f.left = FISH_HOOK_S; }
+        if (f.left <= 0) { f.phase = 'bite'; f.t = 0; f.left = FISH_HOOK_S; f.hold = inLesson() ? FISH_LESSON_HOLD_S : 0; }
       } else if (f.phase === 'bite') {
         bite = 1;
-        f.left -= dt;
+        // (the lesson: held while it's explained, then no hurry)
+        if (f.hold > 0) f.hold -= dt;
+        else if (!inLesson()) f.left -= dt;
         if (f.left <= 0) {
           // Too slow: it's off with the bait — but the line's still in
           f.phase = 'wait';
@@ -535,6 +558,14 @@ export function installTownFishing(T, ctx) {
           miss();
           finish();
           say('It got away.');
+        } else if (f.d <= FISH_LAND_DIST && fish.wildGold) {
+          misses = 0;
+          finish(true);
+          ctx.playSfx?.('splash');
+          const got = T.gain('goldenFish', 1);
+          say(got ? 'The golden fish! Into the bag it goes.' : 'The golden fish — but no room in your bag! It slipped back in.');
+          if (got) T.popup?.({ icon: '🐠', title: 'Golden Fish', sub: `${Math.round(FISH_BASE_CM * fish.scale * 1.3)} cm · gleaming gold` });
+          T.questNote('fish');
         } else if (f.d <= FISH_LAND_DIST) {
           const n = fish.size.n;
           misses = 0;
@@ -558,6 +589,23 @@ export function installTownFishing(T, ctx) {
     }
     rig?.update(dt, { bite, load, crank: reeled, fish: T.fishing && T.fishing.phase !== 'cast' ? _fishAt : null });
     refreshHud();
+    updateLesson();
+  };
+  // (water in reach to cast on — on foot, open water out in front within a full cast; checked now and then)
+  let waterAt = -99;
+  let waterNear = false;
+  const lessonWater = () => {
+    if (T.simT - waterAt < 0.4) return waterNear;
+    waterAt = T.simT;
+    waterNear = ahead() ? !castAheadTarget(FISH_CAST_DIST[1], 0).dry : atSpot();
+    return waterNear;
+  };
+  const updateLesson = () => {
+    const on = inLesson() && !T.sequence && !T.jail && !ctx.isPlayerDead() && !T.jobTalk.isOpen();
+    lesson.update({
+      on, gyro: ctx.hasGyro(), phone: ctx.isPhoneConnected(), rodOut: ctx.isRodEquipped(), atWater: on && lessonWater(),
+      f: T.fishing, bobber: T.fishing && T.fishing.phase !== 'cast' && rig ? rig.bobberPosition() : null,
+    });
   };
 
   // ── What it says right now (the HUD, the phone's reel) ──
@@ -570,7 +618,7 @@ export function installTownFishing(T, ctx) {
     let hint = '';
     const gyro = ctx.hasGyro();
     if (f.phase === 'wait' && f.nibble > 0) cue = 'nibble';
-    if (f.phase === 'bite') hint = gyro ? 'Swipe the rod!' : 'Pull!';
+    if (f.phase === 'bite' && !biteHeld(f)) hint = gyro ? 'Swipe the rod!' : 'Pull!';
     if (f.phase === 'fight') {
       const fish = f.fish;
       if (fish.mode === 'swim') {
@@ -637,7 +685,7 @@ export function installTownFishing(T, ctx) {
         );
         return out;
       }
-      out.push({ key: 'fishpull', label: 'Pull', onClick: () => swipe('up') });
+      if (!biteHeld(f)) out.push({ key: 'fishpull', label: 'Pull', onClick: () => swipe('up') });
       return out;
     }
     if (calm && atSpot() && ctx.isRodEquipped()) out.push({ key: 'fishcast', label: 'Cast', onClick: castAuto });
@@ -653,6 +701,7 @@ export function installTownFishing(T, ctx) {
     reelPointer = null;
     keyReel = false;
     dropBubbles();
+    lesson.hide();
   };
 
   // ── Another line on the reel: Town's dive (townDive.js) — an arrow on a string, stuck in a
@@ -663,6 +712,15 @@ export function installTownFishing(T, ctx) {
   // A fish speared under water brought in (len: its length in m — koi 0.5 … 0.9)
   // (info: { id, golden } — a job's fish: beats/dive.js counts it; the golden one is no goods)
   const landDiveFish = (len, info = {}) => {
+    // (a wild golden fish — rare, townDive.js DIVE_GOLD_CHANCE: a Golden Fish in the bag)
+    if (info?.wildGold) {
+      ctx.playSfx?.('splash');
+      const got = T.gain('goldenFish', 1);
+      say(got ? 'A golden fish! Speared!' : 'A golden fish — but no room in your bag!');
+      if (got) T.popup?.({ icon: '🐠', title: 'Golden Fish', sub: `${Math.round(len * 100)} cm · gleaming gold` });
+      T.questNote('fish');
+      return got;
+    }
     if (info?.golden) {
       ctx.playSfx?.('splash');
       say('The golden fish! Speared!');

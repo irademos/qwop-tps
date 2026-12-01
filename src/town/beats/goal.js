@@ -10,7 +10,10 @@ export const goalBeats = (W) => {
       start: (c) => {
         c.s.count = 0;
         c.s.L = newLead(c.beat.at, c.q.autoWalk ?? false);
+        // (the first day's fishing: the tutorial-style lesson — townFishLesson.js)
+        if (c.beat.lesson === 'fish') T.fishLesson = true;
       },
+      end: (c) => { if (c.beat.lesson === 'fish') T.fishLesson = false; },
       update: (c, dt) => {
         const { beat: b, s } = c;
         const g = b.guide ? roleNpc(c.q, b.guide) : null;

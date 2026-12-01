@@ -212,8 +212,9 @@ export function createShowdownTutorial(ctx) {
     await waitFor(() => ctx.countPickups(pickups) === 0);
   };
 
-  const panel = (index, total, titleText, bodyText, hintText = '') => {
-    overlay.setStep({ progressText: `TUTORIAL · ${index} / ${total}`, titleText, bodyText, hintText });
+  // (briefText: the short line shown on a phone, the panel collapsed — More shows bodyText)
+  const panel = (index, total, titleText, bodyText, briefText = '', hintText = '') => {
+    overlay.setStep({ progressText: `TUTORIAL · ${index} / ${total}`, titleText, bodyText, briefText, hintText });
   };
 
   // ── steps ─────────────────────────────────────────────────────────────────
@@ -224,7 +225,8 @@ export function createShowdownTutorial(ctx) {
   // 1. Phone setup
   step(async () => {
     panel(1, TOTAL, 'CONNECT YOUR SWORD',
-      'Scan the QR code with your phone — it becomes your sword. Then hold it like a sword and set neutral.');
+      'Scan the QR code with your phone — it becomes your sword. Then hold it like a sword and set neutral.',
+      'Scan the QR code with your phone.');
     ctx.requestPhoneSetup();
     const started = performance.now();
     // Wait for the QR modal to appear (the phone peer may still be starting), unless already connected
@@ -232,7 +234,8 @@ export function createShowdownTutorial(ctx) {
     await waitFor(() => !ctx.isPhoneSetupOpen());
     if (!ctx.isPhoneConnected()) {
       panel(1, TOTAL, 'NO PHONE CONNECTED',
-        'Sword moves need the phone controller. You can still follow along — use “Skip step” when a lesson needs the phone.');
+        'Sword moves need the phone controller. You can still follow along — use “Skip step” when a lesson needs the phone.',
+        'Skip steps that need the phone.');
       await delay(3500);
     }
   });
@@ -242,7 +245,8 @@ export function createShowdownTutorial(ctx) {
     const enemy = ensureSwordsman({ mode: 'block', preset: lesson.preset });
     healSwordsman();
     panel(2 + i, TOTAL, `HIT PAST A ${lesson.name} BLOCK`,
-      `This enemy is blocking ${lesson.name}LY. Swings that cross the blade bounce off. ${lesson.swipe}`);
+      `This enemy is blocking ${lesson.name}LY. Swings that cross the blade bounce off. ${lesson.swipe}`,
+      'Swipe along the arrow.');
     const presetDir = BLOCK_PRESETS[lesson.preset].dir;
     frameHandler = () => {
       if (!swordsman) return;
@@ -281,7 +285,8 @@ export function createShowdownTutorial(ctx) {
     healSwordsman();
     const article = /^[AEIOU]/.test(lesson.name) ? 'AN' : 'A';
     panel(5 + i, TOTAL, `BLOCK ${article} ${lesson.name} SWING`,
-      `The enemy is winding up ${article.toLowerCase()} ${lesson.name} swing. Hold BLOCK with your blade PERPENDICULAR to the swing — the bar shows how. ${lesson.block} It swings when your block is right.`);
+      `The enemy is winding up ${article.toLowerCase()} ${lesson.name} swing. Hold BLOCK with your blade PERPENDICULAR to the swing — the bar shows how. ${lesson.block} It swings when your block is right.`,
+      'Hold BLOCK along the bar.');
     const preset = SWING_PRESETS[lesson.preset];
     const swingDir = new THREE.Vector3();
     const viewDir = new THREE.Vector3();
@@ -371,7 +376,8 @@ export function createShowdownTutorial(ctx) {
     const beam = addMarker(makeBeam());
     onCleanup(() => removeMarker(beam));
     panel(8, TOTAL, 'DEFLECT A BOMB',
-      'Bombers lob bombs at you. Swing your sword through a bomb to knock it straight back at the thrower! Hold your sword tip in the glowing marker — the bomber throws when you’re ready — then swipe as the bomb gets there.');
+      'Bombers lob bombs at you. Swing your sword through a bomb to knock it straight back at the thrower! Hold your sword tip in the glowing marker — the bomber throws when you’re ready — then swipe as the bomb gets there.',
+      'Tip in the marker, then swipe the bomb.');
 
     let readyFor = 0;
     let throwRequested = false;
@@ -431,7 +437,8 @@ export function createShowdownTutorial(ctx) {
   // 9. Coins, auto-buy, and throwing a bomb
   step(async () => {
     panel(9, TOTAL, 'COINS',
-      'Coins buy items: bombs, bubbles, shields, the bow and arrows. Walk near these coins — they drift to you.');
+      'Coins buy items: bombs, bubbles, shields, the bow and arrows. Walk near these coins — they drift to you.',
+      'Walk to the coins.');
     await collectCoins(await ctx.getPrice('showdown_bomb'));
     if (!(await ctx.buy('showdown_bomb'))) ctx.giveItem('showdown_bomb');
     setHighlight('bomb');
@@ -449,10 +456,12 @@ export function createShowdownTutorial(ctx) {
     onCleanup(() => removeMarker(ring));
 
     panel(9, TOTAL, 'AUTO-BUY',
-      'You just bought a bomb! When you run out of bombs, bubbles, shields or arrows, your coins are spent on a new one automatically.');
+      'You just bought a bomb! When you run out of bombs, bubbles, shields or arrows, your coins are spent on a new one automatically.',
+      'Coins rebuy what runs out.');
     await delay(4000);
     panel(10, TOTAL, 'THROW A BOMB',
-      'Bombs reach distant enemies. Hold 💣 to see the arc it will fly along — tip the phone up to throw further, down for nearer, turn it to aim — and let go when it lands on the ring.');
+      'Bombs reach distant enemies. Hold 💣 to see the arc it will fly along — tip the phone up to throw further, down for nearer, turn it to aim — and let go when it lands on the ring.',
+      'Hold 💣, aim at the ring, let go.');
     frameHandler = () => {
       setHighlight('bomb');
       const p = ctx.playerModel.position;
@@ -477,18 +486,20 @@ export function createShowdownTutorial(ctx) {
   // 11. Shield
   step(async () => {
     panel(11, TOTAL, 'SHIELD',
-      'Shields cost coins too. Collect these coins to buy one.');
+      'Shields cost coins too. Collect these coins to buy one.',
+      'Collect the coins.');
     await collectCoins(await ctx.getPrice('shield'));
     await ctx.buy('shield');
     ctx.weakenShield(TUTORIAL_SHIELD_HEALTH);
-    panel(11, TOTAL, 'EQUIP THE SHIELD', 'Tap Shield to equip it.');
+    panel(11, TOTAL, 'EQUIP THE SHIELD', 'Tap Shield to equip it.', 'Tap Shield.');
     frameHandler = () => setHighlight('shield');
     await waitFor(() => ctx.isEquipped('shield'));
     const shieldsBefore = ctx.getShieldCount();
     const enemy = ensureSwordsman(null);
     enemy.swingChance = 0.9;
     panel(11, TOTAL, 'SHIELD UP!',
-      'A shield soaks up sword hits and bombs coming from the front — until it breaks. Keep facing the enemy!');
+      'A shield soaks up sword hits and bombs coming from the front — until it breaks. Keep facing the enemy!',
+      'Face the enemy.');
     frameHandler = () => {
       const equipped = ctx.isEquipped('shield');
       setHighlight(equipped ? null : 'shield');
@@ -506,11 +517,12 @@ export function createShowdownTutorial(ctx) {
   // 12. Bubble
   step(async () => {
     const enemy = ensureSwordsman({ mode: 'passive' });
-    panel(12, TOTAL, 'BUBBLE', 'Collect these coins to buy a protective bubble.');
+    panel(12, TOTAL, 'BUBBLE', 'Collect these coins to buy a protective bubble.', 'Collect the coins.');
     await collectCoins(await ctx.getPrice('bubble'));
     if (!(await ctx.buy('bubble'))) ctx.giveItem('bubble');
     panel(12, TOTAL, 'USE THE BUBBLE',
-      'Hold the Shield button and slide up (🫧 on the phone) to surround yourself with a bubble for 10 seconds. Swords and bombs bounce right off it.');
+      'Hold the Shield button and slide up (🫧 on the phone) to surround yourself with a bubble for 10 seconds. Swords and bombs bounce right off it.',
+      'Hold Shield, slide up to 🫧.');
     frameHandler = () => setHighlight(ctx.isBubbleActive() ? null : 'bubble');
     await waitFor(() => ctx.isBubbleActive());
     enemy.script = null;
@@ -548,7 +560,8 @@ export function createShowdownTutorial(ctx) {
     const ownsGun = ctx.hasItem('pistol');
     const bulletsPrice = await ctx.getPrice('gun bullets');
     panel(13, TOTAL, 'BOW',
-      ownsGun ? 'Collect these coins to buy arrows for your bow.' : 'Collect these coins to buy the bow and arrows.');
+      ownsGun ? 'Collect these coins to buy arrows for your bow.' : 'Collect these coins to buy the bow and arrows.',
+      'Collect the coins.');
     await collectCoins((ownsGun ? 0 : await ctx.getPrice('pistol')) + bulletsPrice);
     if (!ownsGun) await ctx.buy('pistol');
     await ctx.buy('gun bullets');
@@ -563,7 +576,8 @@ export function createShowdownTutorial(ctx) {
     });
     onCleanup(() => { if (!target.isDead) removeEnemy(target); });
     panel(13, TOTAL, 'SHOOT!',
-      'Hold Bow to draw an arrow — the longer you hold, the harder it flies. Put the crosshair on the enemy, then let go to shoot.');
+      'Hold Bow to draw an arrow — the longer you hold, the harder it flies. Put the crosshair on the enemy, then let go to shoot.',
+      'Hold Bow, aim, let go.');
     frameHandler = () => {
       setHighlight('gun');
       if (ctx.getAmmo() === 0) {
@@ -585,7 +599,8 @@ export function createShowdownTutorial(ctx) {
     ctx.lendWand();
     onCleanup(() => ctx.returnWand());
     panel(14, TOTAL, 'MAGIC WAND',
-      'The market sells a Magic Wand. Here’s one to try — hold the weapon button and slide up to Wand to take it out.');
+      'The market sells a Magic Wand. Here’s one to try — hold the weapon button and slide up to Wand to take it out.',
+      'Hold the weapon button, slide to Wand.');
     frameHandler = () => setHighlight('wand');
     await waitFor(() => ctx.isEquipped('magic_wand'));
     setHighlight(null);
@@ -594,7 +609,8 @@ export function createShowdownTutorial(ctx) {
     enemy.stationary = true;
     healSwordsman();
     panel(14, TOTAL, 'CAST A SPELL',
-      'Swipe the wand like a sword: the blast flies forward in the SHAPE of your swipe — randomly fire (knocks back) or ice (freezes). Spells use mana. This enemy blocks HORIZONTALLY, so a horizontal blast is blocked — swipe UP or DOWN to blast past it.');
+      'Swipe the wand like a sword: the blast flies forward in the SHAPE of your swipe — randomly fire (knocks back) or ice (freezes). Spells use mana. This enemy blocks HORIZONTALLY, so a horizontal blast is blocked — swipe UP or DOWN to blast past it.',
+      'Swipe the wand up or down.');
     const presetDir = BLOCK_PRESETS[WAND_BLOCK_PRESET].dir;
     frameHandler = () => {
       if (!swordsman) return;
@@ -636,7 +652,8 @@ export function createShowdownTutorial(ctx) {
     const caster = ctx.spawnWandCaster({ position: pointFromPlayer(dir, WAND_CASTER_DISTANCE), hearts: 5 });
     onCleanup(() => { if (!caster.isDead) removeEnemy(caster); });
     panel(15, TOTAL, 'BLOCK A MAGIC BLAST',
-      'Wand enemies cast from a distance. A blast is only blocked by a blade lying ALONG it. This one will be HORIZONTAL: hold BLOCK with your sword FLAT — it casts when your block is right.');
+      'Wand enemies cast from a distance. A blast is only blocked by a blade lying ALONG it. This one will be HORIZONTAL: hold BLOCK with your sword FLAT — it casts when your block is right.',
+      'Hold BLOCK with the sword flat.');
     const line = new THREE.Vector3();
     const forward = new THREE.Vector3();
     const bladeDir = new THREE.Vector3();
@@ -698,7 +715,8 @@ export function createShowdownTutorial(ctx) {
     onCleanup(() => { if (!caster.isDead) removeEnemy(caster); });
     onCleanup(() => { if (ctx.isPlayerFrozen()) ctx.thawPlayer(); }); // (skipped while frozen)
     panel(16, TOTAL, 'FROZEN!',
-      'An ice blast freezes you solid — you can’t move, swing or block. Your sword is put away: let this one hit you.');
+      'An ice blast freezes you solid — you can’t move, swing or block. Your sword is put away: let this one hit you.',
+      'Let this one hit you.');
     let castAt = -Infinity;
     frameHandler = () => {
       if (caster.isDead || ctx.isPlayerFrozen()) return;
@@ -713,7 +731,8 @@ export function createShowdownTutorial(ctx) {
       ctx.freezePlayer(TUTORIAL_FREEZE_S);
       overlay.setHint('');
       panel(16, TOTAL, 'SHAKE TO BREAK FREE',
-        'You’re frozen! The ice melts on its own after a few seconds — SHAKE your phone hard to crack out of it much faster.');
+        'You’re frozen! The ice melts on its own after a few seconds — SHAKE your phone hard to crack out of it much faster.',
+        'Shake your phone!');
       await waitFor(() => !ctx.isPlayerFrozen());
     }
     overlay.setHint('Free!', 'ok');
