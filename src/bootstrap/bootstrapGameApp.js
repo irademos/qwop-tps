@@ -371,18 +371,42 @@ function createArcadeOverlay(startOverlay) {
 
   // Signing in (or switching user) once the game is loading needs a fresh page load; this
   // flag makes that load show the login form instead of starting as a guest again.
+  // The flag's value is the form to open on ('1' / 'login' or 'signup'); `name` prefills it, and
+  // `resume` is a mode to go straight back into once signed in (a guest signing up from Town —
+  // their town comes with them: townMode.js stashGuest)
   const SHOW_LOGIN_KEY = 'sq:showLogin';
-  const reloadToLoginForm = () => {
-    try { sessionStorage.setItem(SHOW_LOGIN_KEY, '1'); } catch (_) {}
+  const LOGIN_NAME_KEY = 'sq:loginName';
+  const RESUME_MODE_KEY = 'sq:resumeMode';
+  const reloadToLoginForm = ({ mode: formMode = 'login', name = '', resume = null } = {}) => {
+    try {
+      sessionStorage.setItem(SHOW_LOGIN_KEY, formMode === 'signup' ? 'signup' : '1');
+      if (name) sessionStorage.setItem(LOGIN_NAME_KEY, name);
+      else sessionStorage.removeItem(LOGIN_NAME_KEY);
+      if (resume) sessionStorage.setItem(RESUME_MODE_KEY, resume);
+      else sessionStorage.removeItem(RESUME_MODE_KEY);
+    } catch (_) {}
     window.location.reload();
   };
+  // → null (not asked for) or { mode: 'login' | 'signup', name }
   const consumeShowLoginFlag = () => {
     try {
-      const flag = sessionStorage.getItem(SHOW_LOGIN_KEY) === '1';
+      const flag = sessionStorage.getItem(SHOW_LOGIN_KEY);
+      const name = sessionStorage.getItem(LOGIN_NAME_KEY) || '';
       sessionStorage.removeItem(SHOW_LOGIN_KEY);
-      return flag;
+      sessionStorage.removeItem(LOGIN_NAME_KEY);
+      if (!flag) return null;
+      return { mode: flag === 'signup' ? 'signup' : 'login', name };
     } catch (_) {
-      return false;
+      return null;
+    }
+  };
+  const consumeResumeMode = () => {
+    try {
+      const m = sessionStorage.getItem(RESUME_MODE_KEY);
+      sessionStorage.removeItem(RESUME_MODE_KEY);
+      return m || null;
+    } catch (_) {
+      return null;
     }
   };
 
@@ -526,6 +550,9 @@ function createArcadeOverlay(startOverlay) {
       setMessage('');
       showWelcome(currentName);
       showModeSelect(result);
+      // (signed in from inside a mode — Town's "save your progress": straight back into it)
+      const resume = consumeResumeMode();
+      if (resume) chooseMode(resume);
     } catch (err) {
       if (token !== authToken) return;
       authInProgress = false;
@@ -703,14 +730,18 @@ function createArcadeOverlay(startOverlay) {
       if (initialName) {
         nameInput.value = initialName;
       }
+      let asked = null;
       if (initialName && hasStoredPin) {
+        consumeResumeMode(); // (already signed in: nothing to resume into)
         currentName = initialName;
         welcomeText.textContent = `Welcome back ${initialName}`;
         welcomeSection?.classList.remove('hidden');
         form?.classList.add('hidden');
         startAuthFlow(initialName, { autoStart: false });
-      } else if (consumeShowLoginFlag()) {
-        showLoginForm({ name: initialName }); // the player asked to sign in
+      } else if ((asked = consumeShowLoginFlag())) {
+        // the player asked to sign in / sign up
+        showLoginForm({ name: asked.name || initialName });
+        if (asked.mode === 'signup') setMode('signup');
       } else {
         startAsGuest(); // the start screen (the sea start — startAsGuest({ seaStart: true }) — is off for now)
       }
@@ -722,8 +753,9 @@ function createArcadeOverlay(startOverlay) {
     // Start a mode without the start screen's buttons (Settings → Dev → Free Roam; the sea
     // start's landing → Town)
     startMode: (gameMode) => chooseMode(gameMode),
-    // The sea start's Sign In: a fresh page load on the login form
-    signIn: () => reloadToLoginForm(),
+    // Sign in from inside the game (the sea start, Settings → Profile, Town's book / its "save
+    // your progress"): a fresh page load on the login form — { mode: 'login' | 'signup', name, resume }
+    signIn: (opts) => reloadToLoginForm(opts),
     setModeHandler(handler) {
       modeHandler = handler;
       if (pendingGameMode) {
@@ -8663,6 +8695,8 @@ async function initCore(runtimeContext) {
       }
     }),
     isGuest: () => isGuest,
+    // Settings → Profile's Log In / Sign Up (a guest — the page reloads on the login form)
+    signIn: (mode) => _guestSignIn(mode),
     getCoins: () => (Number.isFinite(statsState.coins) ? statsState.coins : 0),
     addCoins: (delta) => {
       const safeDelta = Number.isFinite(delta) ? delta : 0;
@@ -11898,6 +11932,11 @@ async function initCore(runtimeContext) {
     getCoins: () => appState.getCoins(),
     addCoins: (delta) => _townAddCoins(delta),
     profileKey: () => profileNameKey,
+    // The book's You page (townBook.js) / the guest's "save your progress" (townAccount.js)
+    isGuest: () => isGuest,
+    signIn: (mode) => _guestSignIn(mode),
+    savePlayerName: (name) => appState.savePlayerName(name),
+    characterChooser: () => _townCharacterChooser(),
     // (a shared town's key for this player — the house kept for them, townHomes.js)
     memberKey: () => profileNameKey || `guest_${_guestDeviceId().replace(/[^a-z0-9-]/gi, '')}`,
     // The signed-in player's town saves in Firebase (localStorage is per site: each deployment
@@ -12285,12 +12324,83 @@ async function initCore(runtimeContext) {
     if (!town?.isActive() && _townLantern.group.parent) _townLantern.group.parent.remove(_townLantern.group);
     _townLantern.setLit(held, _townLanternLevel * _townLanternLevel * (3 - 2 * _townLanternLevel));
   };
+  // Town's character: picked in the town book's You page (townBook.js) from Endless' characters,
+  // locked the same (ENDLESS_UNLOCKS — unlocked by clearing Endless waves); none picked yet → the
+  // Endless pick. Saved per device + profile (`ps_town_char_<key | guest>`); others in a shared
+  // town see it (townNet's `pl` sends the player model's character)
+  const _townCharLsKey = () => `ps_town_char_${profileNameKey || 'guest'}`;
+  let _townCharCloudAsked = false;
+  // (the Endless unlocks: this device's, then the profile's when the network answers)
+  const _townLoadEndlessUnlocks = () => {
+    _endlessStats = _endlessMergeStats(_endlessStats, _endlessLoadLocal());
+    if (!profileNameKey || _townCharCloudAsked) return;
+    _townCharCloudAsked = true;
+    void loadEndlessStats(profileNameKey).then((cloud) => {
+      if (!cloud) return;
+      _endlessStats = _endlessMergeStats(_endlessStats, cloud);
+      _endlessSaveLocal(_endlessStats);
+      _townChooser?.refresh();
+    }).catch(() => {});
+  };
+  const _townLoadChar = () => {
+    let k = null;
+    try { k = localStorage.getItem(_townCharLsKey()); } catch (_) {}
+    return k && MATCH_CHARACTERS[k] && _endlessUnlocked(k) ? k : _endlessLoadChar();
+  };
+  const _townChooseChar = (k) => {
+    if (!MATCH_CHARACTERS[k] || !_endlessUnlocked(k)) return false;
+    try { localStorage.setItem(_townCharLsKey(), k); } catch (_) {}
+    if (town?.isActive()) setPlayerCharacterUrl(playerModel, MATCH_CHARACTERS[k].url);
+    return true;
+  };
+  // The chooser on the book's You page (its own — src/endless/characterChooser.js, drawn into a
+  // canvas of its own on the page: the book covers the game's canvas — `copy`)
+  let _townChooser = null;
+  let _townChooserApi = null;
+  const _townCharacterChooser = () => {
+    _townLoadEndlessUnlocks();
+    if (!_townChooserApi) {
+      const roster = ENDLESS_UNLOCKS.map(([k]) => ({ key: k, label: _endlessCharLabel(k), url: MATCH_CHARACTERS[k].url }));
+      _townChooser = createCharacterChooser({ renderer, roster, isUnlocked: (k) => _endlessUnlocked(k), copy: true });
+      _townChooserApi = {
+        roster: roster.map(({ key, label }) => ({ key, label })),
+        mount: (el) => _townChooser.mount(el),
+        select: (k, opts) => _townChooser.select(k, opts),
+        next: (dir) => _townChooser.next(dir),
+        selected: () => _townChooser.selected(),
+        onChange: (cb) => _townChooser.onChange(cb),
+        isUnlocked: (k) => _endlessUnlocked(k),
+        unlockWave: (k) => _endlessUnlockWave(k),
+        label: (k) => _endlessCharLabel(k),
+        current: () => _townLoadChar(),
+        choose: (k) => _townChooseChar(k),
+      };
+    }
+    _townChooser.refresh();
+    return _townChooserApi;
+  };
+  // (each frame, after the world is drawn — the game loop)
+  const _townChooserFrame = (dt) => {
+    if (!_townChooser || !town?.isBookOpen()) return;
+    _townChooser.update(dt);
+    _townChooser.render();
+  };
+  // A guest signing in / up from inside the game (Town's prompt and book, Settings → Profile): a
+  // fresh page load on the login form — their town kept for the account, and Town picked up again
+  const _guestSignIn = (mode = 'login') => {
+    if (!isGuest) return;
+    const inTown = !!town?.isActive();
+    town?.stashGuest?.();
+    arcadeOverlay.signIn({ mode, name: playerName, resume: inTown ? 'town' : null });
+  };
+
   // Where the sea start's guest stepped ashore ({ x, z, yaw }): Town starts there, not at its spawn
   let _townArrival = null;
   const startTownMode = () => {
     _resetForMenu();
-    // Town plays as the character picked in the Showdown village (others in a shared town see it — townNet's `pl`)
-    setPlayerCharacterUrl(playerModel, MATCH_CHARACTERS[_psChars.selected]?.url || glbCharacterConfig.villageBoyUrl);
+    // Town plays as the character picked in the town book (others in a shared town see it — townNet's `pl`)
+    _townLoadEndlessUnlocks();
+    setPlayerCharacterUrl(playerModel, MATCH_CHARACTERS[_townLoadChar()]?.url || glbCharacterConfig.villageBoyUrl);
     town.enter({ arrival: _townArrival });
     _townArrival = null;
   };
@@ -14326,6 +14436,7 @@ async function initCore(runtimeContext) {
     renderer.render(scene, camera);
     hitFeel.restoreShake(camera);
     _endlessChooserFrame(frameDelta);
+    _townChooserFrame(frameDelta);
     _gyroHintFrame(frameDelta);
     const frameTotalMs = performance.now() - frameStartMs;
     if (frameTotalMs > FRAME_TIME_DEGRADE_THRESHOLD_MS) {

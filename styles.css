@@ -1395,6 +1395,10 @@ body.settings-open #inventory-button {
   color: var(--text);
 }
 
+.settings-guest[hidden] { display: none; }
+.settings-guest-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.settings-guest-buttons > .settings-button { flex: 1 1 120px; }
+
 .settings-name-row {
   display: flex;
   align-items: center;
@@ -5313,6 +5317,39 @@ body.settings-open .town-book-overlay { display: none !important; }
 .town-book-close { min-height: 36px; min-width: 36px; padding: 0 10px; }
 .town-book-page { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; }
 .town-book-page.hidden { display: none; }
+/* The You page: the character chooser (the Endless chooser's look — .endless-*), name, signing in */
+.town-book-chooser { height: clamp(200px, 34vh, 300px); flex: none; }
+.town-book-chooser .endless-stage { overflow: hidden; background: #161a24; }
+.town-book-chooser.hidden, .town-book-play-as.hidden { display: none; }
+.town-book-play-as { align-self: center; min-width: 200px; }
+.town-book-account { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.town-book-account-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.town-book-account-btns > button { flex: 1 1 120px; }
+/* A guest asked to sign up and keep their town (src/town/townAccount.js) */
+.town-account-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  transform: translateX(-50%);
+  z-index: 6;
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  pointer-events: auto;
+  box-shadow: var(--shadow-lg);
+  animation: town-account-in 0.3s var(--ease);
+}
+.town-account-title { font: 800 18px/1.2 var(--font-display); color: var(--accent-hi); }
+.town-account-text { font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.town-account-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.town-account-btns > button { flex: 1 1 96px; }
+@keyframes town-account-in {
+  from { opacity: 0; transform: translate(-50%, -10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+body.town-book-open .town-account-prompt { display: none; }
 .town-book-map {
   position: relative;
   height: min(62vh, 560px);

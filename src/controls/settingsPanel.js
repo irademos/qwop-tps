@@ -248,10 +248,22 @@ function buildProfilePanel() {
   nameRow.append(nameInput, nameSaveButton);
   nameGroup.append(nameLabel, nameRow, nameStatus);
 
-  const guestNote = createElement('div', 'settings-muted', 'Playing as a guest: nothing is saved after you leave.');
-  guestNote.hidden = !context.appState?.isGuest?.();
+  // A guest: Log In / Sign Up (the page reloads on the login form — appState.signIn; in Town
+  // their town comes along)
+  const guestSection = createElement('div', 'settings-field settings-guest');
+  const guestNote = createElement('div', 'settings-muted', 'Playing as a guest: nothing is saved after you leave. Sign up to keep your progress.');
+  const guestButtons = createElement('div', 'settings-guest-buttons');
+  const signUpButton = createElement('button', 'settings-button', 'Sign Up');
+  signUpButton.type = 'button';
+  signUpButton.dataset.action = 'sign-up';
+  const logInButton = createElement('button', 'settings-button settings-button-secondary', 'Log In');
+  logInButton.type = 'button';
+  logInButton.dataset.action = 'log-in';
+  guestButtons.append(signUpButton, logInButton);
+  guestSection.append(guestNote, guestButtons);
+  guestSection.hidden = !context.appState?.isGuest?.();
 
-  panelEl.append(nameGroup, guestNote);
+  panelEl.append(nameGroup, guestSection);
 
   // [{ node, pick, row }] — filled in by updateUI()
   elements.profileStatFields = [];
@@ -1125,6 +1137,8 @@ async function handleAction(target) {
   } else if (action === 'reset-camera') {
     window.playerControls?.setCameraConfig?.({ ...CAMERA_CONFIG_DEFAULTS });
     syncCameraFields();
+  } else if (action === 'sign-up' || action === 'log-in') {
+    context.appState?.signIn?.(action === 'sign-up' ? 'signup' : 'login');
   } else if (action === 'save-name') {
     if (!elements.nameInput) return;
     const desiredName = elements.nameInput.value.trim();
