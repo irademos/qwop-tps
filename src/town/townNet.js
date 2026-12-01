@@ -27,6 +27,10 @@ import { db } from '../core/firebase-init.js';
 // townsfolk always live there too — MIN_TOWNSFOLK in townConfig.js)
 export const TOWN_ROOM_MAX = 12;
 const MEMBER_STALE_MS = 21 * 24 * 3600 * 1000; // 3 weeks away: the place goes to someone else
+const GUEST_STALE_MS = 3 * 24 * 3600 * 1000;   // (a guest's place: 3 days — every browser that tried Town holds one)
+// A full room: a member away this long gives up their place to a newcomer (they get a room again
+// when they're back) — so places held by absent players don't keep people apart
+const EVICT_AFTER_MS = 2 * 24 * 3600 * 1000;
 const FIND_TIMEOUT_MS = 10000;
 const PL_SEND_MS = 100;
 const PLAYER_TIMEOUT_MS = 8000;
@@ -35,7 +39,10 @@ const SETTLE_MS = 1500;          // the room's host must hold this long before t
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every(Number.isFinite);
 const round3 = (v) => Math.round(v * 1000) / 1000;
-const live = (m, now) => m && now - (m.seen || 0) <= MEMBER_STALE_MS;
+const isGuestKey = (key) => typeof key === 'string' && key.startsWith('guest_');
+// (key: the member's — a guest's place lapses sooner)
+const live = (m, now, key) => !!m && now - (m.seen || 0) <= (isGuestKey(key) ? GUEST_STALE_MS : MEMBER_STALE_MS);
+const liveMembers = (room, now) => Object.entries(room || {}).filter(([k, m]) => live(m, now, k));
 
 // Rooms in age order: r1, r2… (`townRoomSeq` = the newest); rooms from before that (push keys) first
 const roomOrder = (a, b) => {
@@ -60,15 +67,18 @@ export async function findTownRoom(key, name) {
   ]);
   const all = allSnap.val() || {};
   const onlineAll = onlineSnap?.val?.() || {};
-  const count = (roomId) => Object.values(all[roomId] || {}).filter((m) => live(m, now)).length;
+  const count = (roomId) => liveMembers(all[roomId], now).length;
+  // (a place we could take: a free one, or one held by someone long away)
+  const evictable = (roomId) => liveMembers(all[roomId], now).some(([k, m]) => k !== key && now - (m.seen || 0) > EVICT_AFTER_MS);
+  const hasRoom = (roomId) => count(roomId) < TOWN_ROOM_MAX || live(all[roomId]?.[key], now, key) || evictable(roomId);
   const online = (roomId) => Object.keys(onlineAll[`town-${roomId}`] || {}).length;
   const rooms = Object.keys(all).sort(roomOrder);
   // Rooms with someone in them now and a place for us: most players first, then the oldest
   const busy = (except) => rooms
-    .filter((r) => r !== except && online(r) > 0 && (count(r) < TOWN_ROOM_MAX || live(all[r]?.[key], now)))
+    .filter((r) => r !== except && online(r) > 0 && hasRoom(r))
     .sort((a, b) => online(b) - online(a) || roomOrder(a, b));
   const home = homeSnap.val();
-  if (typeof home === 'string' && live(all[home]?.[key], now)) {
+  if (typeof home === 'string' && live(all[home]?.[key], now, key)) {
     const moveTo = online(home) === 0 ? busy(home)
       : count(home) === 1
         ? rooms.filter((r) => roomOrder(r, home) < 0 && count(r) > 0 && count(r) < TOWN_ROOM_MAX)
@@ -82,15 +92,19 @@ export async function findTownRoom(key, name) {
     await update(ref(db, `townRoomMembers/${home}/${key}`), { seen: now, name: name || '' });
     return home;
   }
+  const tried = new Set();
   for (const roomId of [...busy(null), ...rooms]) {
-    if (count(roomId) >= TOWN_ROOM_MAX) continue;
+    if (tried.has(roomId) || !hasRoom(roomId)) continue;
+    tried.add(roomId);
     if (await joinRoom(roomId, key, name)) return roomId;
   }
-  // Every room full (or none yet): the newest one, made if need be
+  // Every room full (or none yet): the newest one, made if need be. (A transaction's first run
+  // can get null — nothing cached here — and returning undefined then would abort it: always
+  // return a value; the server reruns it with the real one.)
   for (let tries = 0; tries < 5; tries++) {
     const seq = Number((await get(ref(db, 'townRoomSeq'))).val()) || 0;
     if (seq > 0 && await joinRoom(`r${seq}`, key, name)) return `r${seq}`;
-    await runTransaction(ref(db, 'townRoomSeq'), (cur) => ((Number(cur) || 0) === seq ? seq + 1 : undefined));
+    await runTransaction(ref(db, 'townRoomSeq'), (cur) => Math.max(Number(cur) || 0, seq + 1));
   }
   throw new Error('no town room could be joined');
 }
@@ -100,8 +114,14 @@ async function joinRoom(roomId, key, name) {
   const now = Date.now();
   const res = await runTransaction(ref(db, `townRoomMembers/${roomId}`), (cur) => {
     const next = {};
-    for (const [k, m] of Object.entries(cur || {})) if (live(m, now)) next[k] = m;
-    if (!next[key] && Object.keys(next).length >= TOWN_ROOM_MAX) return undefined; // full: abort
+    for (const [k, m] of liveMembers(cur, now)) next[k] = m;
+    if (!next[key] && Object.keys(next).length >= TOWN_ROOM_MAX) {
+      // Full: the place of whoever has been away longest, if that's long enough — else abort
+      let oldest = null;
+      for (const [k, m] of Object.entries(next)) if (!oldest || (m.seen || 0) < (next[oldest].seen || 0)) oldest = k;
+      if (!oldest || now - (next[oldest].seen || 0) <= EVICT_AFTER_MS) return undefined;
+      delete next[oldest];
+    }
     next[key] = { name: name || '', seen: now };
     return next;
   });
@@ -129,6 +149,16 @@ export function createTownNet(ctx) {
   let plSentAt = 0;
   let hostSeen = { id: null, since: 0 };
   let lastError = null;       // why there's no shared town (shown in the town's HUD)
+  let members = null;         // the room's member keys (townRoomMembers — null: not read yet)
+  let membersAt = 0;
+  const refreshMembers = () => {
+    const room = roomId;
+    if (!room) return;
+    membersAt = Date.now();
+    get(ref(db, `townRoomMembers/${room}`)).then((snap) => {
+      if (room === roomId) members = new Set(Object.keys(snap.val() || {}));
+    }).catch(() => {});
+  };
   const heardAt = new Map();  // peer id → when a message of theirs last came in (why a join failed)
   const players = new Map(); // peer id → { name, url, stars, coins, hp, maxHp, swordTarget, hand, blocking, sword, lastAt, combat }
 
@@ -156,6 +186,8 @@ export function createTownNet(ctx) {
     }
     if (token !== startToken || !roomId) return false;
     on = true;
+    members = null;
+    refreshMembers();
     hostSeen = { id: null, since: 0 };
     console.info(`[Town] room ${roomId}`);
     ctx.startMultiplayer(`town-${roomId}`);
@@ -276,6 +308,7 @@ export function createTownNet(ctx) {
   const update = () => {
     if (!on) return;
     const now = Date.now();
+    if (now - membersAt > 60000 && mp()?.isHost) refreshMembers();
     // (the host the town waits on: settled once it hasn't changed for a moment)
     const h = hostId();
     if (h !== hostSeen.id) hostSeen = { id: h, since: now };
@@ -424,6 +457,8 @@ export function createTownNet(ctx) {
     ready: () => !!(on && id() && hostSeen.id && Date.now() - hostSeen.since >= SETTLE_MS),
     peerIds,
     roomId: () => roomId,
+    // Has this key a place in the room? (null: not known yet)
+    isMember: (key) => (members ? members.has(key) : null),
     lastError: () => lastError,
     // Why the room's host hasn't sent the town (a failed join's message)
     joinTrouble: () => {
