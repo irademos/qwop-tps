@@ -282,6 +282,15 @@ textarea {
   filter: none;
   transform: translateY(-1px);
 }
+/* (disabled: greyed out like the primary one, no hover lift) */
+.ui-btn-secondary:disabled,
+.ui-btn-secondary:disabled:hover {
+  cursor: not-allowed;
+  opacity: 0.45;
+  background: var(--surface-raised);
+  border-color: var(--surface-hover);
+  transform: none;
+}
 
 /* Button: ghost (text only) */
 .ui-btn-ghost,
