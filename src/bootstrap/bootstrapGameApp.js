@@ -18,7 +18,7 @@ import { measureTrunk } from '../environment/treeTrunks.js';
 import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollision.js';
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
 import { presetStyleReference, setStyleReference, stylizeObject } from '../environment/artStyle.js';
-import { setBlobShadowsEnabled } from '../environment/blobShadows.js';
+import { setBlobShadowsEnabled, setBlobShadowWater } from '../environment/blobShadows.js';
 import { createBirds } from '../environment/birds.js';
 import { createEyeFish } from '../environment/eyeFish.js';
 import { createGiant } from '../characters/giant.js';
@@ -11365,6 +11365,17 @@ async function initCore(runtimeContext) {
     const ground = _glbResolveHeight(x, z);
     return Number.isFinite(ground) ? Math.max(0, level - ground) : Infinity;
   };
+  // Blob shadows (low tier) of swimmers / divers lie on the water's bottom, not its surface
+  setBlobShadowWater({
+    level: (x, z) => {
+      const level = _activeMap?.water?.(x, z);
+      return Number.isFinite(level) ? level : null;
+    },
+    bottom: (x, z) => {
+      const level = _activeMap?.water?.(x, z);
+      return Number.isFinite(level) ? level - _waterDepthAt(x, z) : -Infinity;
+    },
+  });
   // ── Swimming (PlayerControls SWIM_CONFIG): the water's surface for the controls, the swim
   // energy bar (#swim-bar — full on starting to swim, drains while in deep water, slower
   // treading), and out of breath → held still treading water, sinking under, a fade to black

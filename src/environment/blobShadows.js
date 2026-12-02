@@ -5,12 +5,24 @@
 // A blob is a child of the character container (so it comes and goes with the character), but
 // its world matrix is rewritten in onBeforeRender: flat on the ground (getTerrainHeight) under
 // the character, whatever the character's height or tilt, shrinking as the character rises.
+// In water (feet under the surface — swimming, diving) the ground is the sea / lake bottom
+// (setBlobShadowWater), not the map's floor just under the surface — and too deep under them
+// (past HIDE_HEIGHT, or the open sea with no bottom) there's no blob at all.
 import * as THREE from 'three';
 import { getTerrainHeight } from './terrainHeight.js';
 
 const GROUND_OFFSET = 0.03;      // lift above the ground to avoid z-fighting
 const FADE_HEIGHT = 3;           // m above the ground at which the blob is smallest
 const MIN_SCALE = 0.45;
+const HIDE_HEIGHT = 6;           // m over the water's bottom past which the blob is hidden
+
+// { level(x, z) → the water's surface Y or null, bottom(x, z) → the bottom's Y under it }
+let _water = null;
+
+/** Where the water is, so a swimmer's / diver's blob lies on the bottom (null: none). */
+export function setBlobShadowWater(water) {
+  _water = water || null;
+}
 
 let _texture = null;
 let _material = null;
@@ -85,6 +97,16 @@ export function addBlobShadow(parent, diameter = 1) {
     _parentScale.setFromMatrixScale(p.matrixWorld);
     let groundY = getTerrainHeight(_parentPos.x, _parentPos.z);
     if (!Number.isFinite(groundY)) groundY = _parentPos.y;
+    // (in the water: the bottom under them — hidden when it's far down or there's none)
+    const level = _water ? _water.level(_parentPos.x, _parentPos.z) : null;
+    if (level != null && _parentPos.y < level) {
+      const bottom = _water.bottom(_parentPos.x, _parentPos.z);
+      if (!Number.isFinite(bottom) || _parentPos.y - bottom > HIDE_HEIGHT) {
+        blob.matrixWorld.makeScale(0, 0, 0);
+        return;
+      }
+      if (bottom < groundY) groundY = bottom;
+    }
     const rise = Math.max(0, _parentPos.y - groundY);
     const s = diameter * Math.max(_parentScale.x, _parentScale.z) * Math.max(MIN_SCALE, 1 - (rise / FADE_HEIGHT) * (1 - MIN_SCALE));
     blob.matrixWorld.makeScale(s, 1, s);
