@@ -40,6 +40,10 @@
  * (sitting on Town's broom — sitClip); playPose(url, { armIK: true }) keeps the IK arms on it
  * (Story: sitting on the rock, the flute held up).
  *
+ * netClip: the clip one of these calls started ({ k: 'a' action | 'r' reaction | 'p' pose |
+ * 'd' death, url, ik, n: a number new for each start }), null once back to walk / idle —
+ * what a shared Town sends other players (playerModel.js localClipState / applyRemoteClip).
+ *
  * Mii characters (isMiiCharacterUrl) have no arm bones: solveArm() leaves the floating
  * hands where the game put them, getPalmWorldPosition() returns a point beside the body,
  * and the hands are drawn by the Wii sword they hold (swordModel.js).
@@ -64,6 +68,8 @@ import { addBlobShadow } from '../environment/blobShadows.js';
 // the GLB changes: .glb files are cached for a year (vercel.json) and by the service worker, so
 // an old copy (without the new clips) would otherwise keep being used — everyone in a T-pose
 const ANIM = '/models/animations/animations.glb?v=2#';
+// (netClip's `n`: counts every clip start, across characters — a swapped model never repeats one)
+let _netClipSeq = 0;
 
 export const glbCharacterConfig = {
   url: '/models/glb_characters/gemhorn_rigged.glb',       // default character (enemies, bomber)
@@ -353,6 +359,7 @@ export class GLBCharacter {
     this._lastZ = null;
     this._dead = false;
     this._action = null; // { started, pose? } while a playAction() / playPose() clip owns the body
+    this._net = null;    // netClip
     if (!armIK) this._setArmIK(false);
     this.setMoving(false);
   }
@@ -512,6 +519,7 @@ export class GLBCharacter {
     if (this._dead) return;
     const action = { started: false, keepIK };
     this._action = action;
+    this._net = { k: 'a', url, ik: !!keepIK?.right, n: ++_netClipSeq };
     this._gaitClip = null;
     this._setArmIK(false);
     this.fluffy.play(url, { inPlace: true, fade, loop: false })
@@ -531,6 +539,7 @@ export class GLBCharacter {
     if (this._dead || !url || (this._action && !this._action.reaction)) return;
     const action = { started: false, reaction: true };
     this._action = action;
+    this._net = { k: 'r', url, ik: false, n: ++_netClipSeq };
     this._gaitClip = null;
     this.fluffy.play(url, {
       inPlace: true, fade, loop: false,
@@ -552,6 +561,7 @@ export class GLBCharacter {
     // (armIK: the arms the IK drives stay on it — sitting with a flute held up — Story)
     const action = { started: false, pose: url, armIK: !!armIK && this._armIK };
     this._action = action;
+    this._net = { k: 'p', url, ik: !!armIK, n: ++_netClipSeq };
     this._gaitClip = null;
     this._setArmIK(action.armIK);
     this._playPoseClip(action, fade);
@@ -599,6 +609,7 @@ export class GLBCharacter {
   _endAction() {
     this._action = null;
     if (this._dead) return;
+    this._net = null;
     this._setArmIK(this._armIK);
     this._gaitClip = null;
     this._playGait();
@@ -613,6 +624,7 @@ export class GLBCharacter {
     if (this._dead) return;
     this._dead = true;
     this._action = null;
+    this._net = { k: 'd', url: null, ik: false, n: ++_netClipSeq };
     this._gaitClip = null;
     this._setArmIK(false);
     const cfg = glbCharacterConfig;
@@ -624,6 +636,7 @@ export class GLBCharacter {
   revive() {
     if (!this._dead) return;
     this._dead = false;
+    this._net = null;
     this._setArmIK(this._armIK);
     this._moving = false;
     this._gaitClip = null;
@@ -631,6 +644,9 @@ export class GLBCharacter {
   }
 
   get isDead() { return this._dead; }
+
+  /** The clip a playAction() / playReaction() / playPose() / playDeath() started (null: walk / idle). */
+  get netClip() { return this._net; }
 
   // IK on: solveArm() writes the arm bones' matrices. Off: the clip drives them normally.
   // Per arm: only the hands picked by setArmIKHands(). An arm leaving the IK keeps the

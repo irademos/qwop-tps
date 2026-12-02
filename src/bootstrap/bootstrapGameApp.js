@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { spawnBloodBurst, updateBloodEffects, setBloodEnabled } from "../combat/bloodEffect.js";
 import { updateExplosionEffects, setExplosionListener } from "../combat/explosionEffect.js";
 import { PlayerCharacter } from "../characters/PlayerCharacter.js";
-import { updateRemotePlayerRig, setPlayerCharacterUrl, startBlockedStagger, isBlockedStaggered, playHitReaction } from "../models/playerModel.js";
+import { updateRemotePlayerRig, localClipState, setPlayerCharacterUrl, startBlockedStagger, isBlockedStaggered, playHitReaction } from "../models/playerModel.js";
 import { glbCharacterConfig, characterHold, preloadCharacterModel, isCharacterModelSettled } from "../models/glbCharacterModel.js";
 import { preloadAnimation } from '../models/fluffyCharacter.ts';
 import { createWaterSplash } from '../items/waterSplash.js';
@@ -11318,6 +11318,8 @@ async function initCore(runtimeContext) {
     },
     getLocalWeapon: () => matchCtx.getLocalWeapon(),
     getWeaponGear: () => matchCtx.getWeaponGear(),
+    isBubbleActive: () => isPlayerBubbleActive(),
+    getLocalClip: () => localClipState(playerModel),
     getLocalSwordState: duelCtx.getLocalSwordState,
     getLocalPosition: () => playerModel.position,
     // Another player's bomb: its blast can only hurt us here (BOMB_DAMAGE as in battles)
@@ -11329,6 +11331,7 @@ async function initCore(runtimeContext) {
           isDead: false,
           applyDamage: () => false,
           applyBlastKnockback: ({ direction }) => {
+            if (isPlayerBubbleActive()) return; // (the bubble stops it: no harm, no crime)
             const src = playerModel.position.clone().sub(direction);
             town.onPvpHurt(fromId);
             townNet.sendHurt(fromId, town.getStars());
@@ -11345,7 +11348,8 @@ async function initCore(runtimeContext) {
     getStatus: () => ({ coins: appState.getCoins(), hp: statsState.health, maxHp: effectiveMaxHealthSegments() }),
     applyPvpHit: (dmg, dir, fromId, ranged) => {
       if (!town?.isActive() || playerDead) return;
-      town.onPvpHurt(fromId);
+      // (the bubble stops it — applyHit plays its sound — and it isn't held against them)
+      if (!isPlayerBubbleActive()) town.onPvpHurt(fromId);
       duelCtx.applyHit(dmg, dir, ranged);
     },
     onSwingBlocked: (attackerModel) => duelCtx.onSwingBlocked(attackerModel),
