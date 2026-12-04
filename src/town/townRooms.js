@@ -20,6 +20,7 @@
 // (the player) / townFolk.js (townsfolk); what's on a shop's counters is townStalls.js.
 
 import * as THREE from 'three';
+import { setWalkInDoorShut } from '../environment/walkInHouses.js';
 import { loadHomeInterior, loadShopInterior } from '../village/villageMode.js';
 import { registerTerrainHeightOverride } from '../environment/terrainHeight.js';
 import { ROOMS_ORIGIN, ROOM_COLUMNS, ROOM_SPACING } from './townConfig.js';
@@ -99,6 +100,8 @@ const PLACED_FEET_IN = 0.26;
 const PLACED_SLEEP_GAP = 0.38;
 const PLACED_BEDSIDE_OUT = 0.45;
 const PLACED_INSIDE_TOP = 1.6;   // m over a placed home's floor the feet may be and still be inside (higher: on its roof)
+const PLACED_DOOR_CHECK_MS = 400;   // how often the placed homes' doors are looked at (shut / open)
+const PLACED_DOOR_OPEN_DIST = 2.2;  // m: a townsperson this near a placed home's door opens it
 const PLACED_CHEST = { w: 1.0, d: 0.6, top: 0.62, gap: 0.15 };
 
 const WALL_MARGIN = 0.28;            // m the player keeps off the walls / counters / the bed
@@ -777,12 +780,23 @@ export function createTownRooms(ctx) {
       setInside(null);
       releasePortals();
       lightRig.removeFromParent();
+      for (const r of placedRooms) setWalkInDoorShut(r.house, false);   // (open again outside Town)
+      doorsAt = -Infinity;
     }
   };
 
   // A ruin's placed home: nothing of it drawn (its walls are gone — walkInHouses' `gone`)
   const syncPlaced = () => {
     for (const r of placedRooms) if (r.root) r.root.visible = !r.house.gone;
+  };
+  // Placed homes' doors (the door leaf — door.glb in the doorway): shut while `shutOf(key)`
+  // (townMode.js: locked up for the night), looked at every PLACED_DOOR_CHECK_MS
+  let doorsAt = -Infinity;
+  const updatePlacedDoors = (shutOf) => {
+    const now = performance.now();
+    if (now - doorsAt < PLACED_DOOR_CHECK_MS) return;
+    doorsAt = now;
+    for (const r of placedRooms) setWalkInDoorShut(r.house, !r.house.gone && !!shutOf(r.key));
   };
   // (x, z) within that placed home's walls, a ruin or not
   const withinWalls = (key, x, z) => {
@@ -795,7 +809,7 @@ export function createTownRooms(ctx) {
   const placedKeyOf = (house) => placedRooms.find((r) => r.house === house)?.key ?? null;
 
   return {
-    add, addPlaced, isPlaced, placedKeyOf, placedFloorAt, syncPlaced, withinWalls, build, get, toWorld, toLocal,
+    PLACED_DOOR_OPEN_DIST, add, addPlaced, isPlaced, placedKeyOf, placedFloorAt, syncPlaced, updatePlacedDoors, withinWalls, build, get, toWorld, toLocal,
     roomAt, kindAt, isFree, doorInside, roomPath, spotNear, bedside, somewhereIn, sleepPose, chestSpot,
     jailSpots, constrainToCell, outsideCell, cellDoor,
     constrainPlayer, leftThroughDoor, clampCamera,

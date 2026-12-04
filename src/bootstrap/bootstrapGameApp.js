@@ -18,7 +18,7 @@ import { measureTrunk } from '../environment/treeTrunks.js';
 import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollision.js';
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
 import { presetStyleReference, setStyleReference, stylizeObject } from '../environment/artStyle.js';
-import { tintMapHouses } from '../environment/houseTints.js';
+import { paintTints, tintMapHouses } from '../environment/houseTints.js';
 import { clampWalkInCamera, collectWalkInHouses, furnishWalkInHouses, resetWalkInHouses, updateWalkInHouses, walkInHouseAt, walkInTeleported } from '../environment/walkInHouses.js';
 import { setBlobShadowsEnabled, setBlobShadowWater } from '../environment/blobShadows.js';
 import { createBirds } from '../environment/birds.js';
@@ -2220,8 +2220,8 @@ async function initCore(runtimeContext) {
       // (too low) and stay cached for that cell — the player spawned underground until they moved.
       group.updateMatrixWorld(true);
       // The houses walked into through their doorways (src/environment/walkInHouses.js — before
-      // the meshes below: a shop_ prop's taken out, the props aren't ground), their stand-in
-      // furniture put in once its model's loaded (below)
+      // the meshes below: a shop_ prop's taken out, the props aren't ground), their props'
+      // models put in once loaded (below)
       const walkIn = collectWalkInHouses(group);
       // Solid meshes (bullets / bombs stop at them) and the ones characters stand on.
       // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
@@ -2253,7 +2253,11 @@ async function initCore(runtimeContext) {
           return ownWater(x, z);
         };
       }
-      furnishWalkInHouses(walkIn).catch((err) => console.warn('[map] walk-in furniture failed:', err));
+      // (their props in before the map's ready: Town's homes are laid out from their sizes — each
+      // in its house's colours and the art style)
+      await furnishWalkInHouses(walkIn, {
+        prepare: (prop, house) => { paintTints(prop, house.object.userData.houseScheme); stylizeObject(prop); },
+      }).catch((err) => console.warn('[map] walk-in furniture failed:', err));
       return { group, meshes, groundMeshes, floor, water, paths, animate, floatingGround, ship, islands, islandLoads: new Map(), walkIn };
     })();
     _loadedMaps.set(key, promise);

@@ -990,6 +990,14 @@ export function createTownMode(ctx) {
 
     T.updateRooms();
     T.rooms.updatePortals(T.nightLevel, (key) => T.doorAccess(key).open);
+    // (a walk-in home's door shut while it's locked up for the night — open for anyone coming
+    // or going, the player inside)
+    T.rooms.updatePlacedDoors((key) => {
+      if (!T.isNight || T.inRoom === key || T.doorAccess(key).open) return false;
+      const d = T.layout.places.rooms[key]?.door;
+      const near = T.rooms.PLACED_DOOR_OPEN_DIST;
+      return !d || !T.npcs.some((n) => n.alive && Math.hypot(n.x - d.x, n.z - d.z) < near);
+    });
     T.updateHomes();
     for (const n of T.npcs) T.updateNpc(n, dt);
     T.npcs = T.npcs.filter((n) => n.alive || n.dying);
