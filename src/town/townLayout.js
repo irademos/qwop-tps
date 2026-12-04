@@ -74,14 +74,32 @@ export function installTownLayout(T, ctx) {
     const offRoad = (i) => nav.kindAt(i) !== 2;
     // A house's front door: the spot just outside it, and the way out (null: model unknown, or
     // no walkable ground in front of it)
+    // (a walk-in house's: its doorway, walked through — src/environment/walkInHouses.js)
+    const walkInOf = (b) => (b?.object ? ctx.walkInHouseOf?.(b.object) ?? null : null);
     const doorOf = (b) => {
+      const wi = walkInOf(b);
       const spec = HOUSE_DOORS[b.file?.split('/').pop()];
-      if (!spec || !b.local || b.local.isEmpty()) return null;
-      const { min, max } = b.local;
-      const mx = (min.x + max.x) / 2;
-      const mz = (min.z + max.z) / 2;
-      const hx = (max.x - min.x) / 2;
-      const hz = (max.z - min.z) / 2;
+      if (!wi && (!spec || !b.local || b.local.isEmpty())) return null;
+      let wall;
+      let normal;
+      if (wi) {
+        const w = wi.toWorld(wi.door.x, wi.halfD);
+        wall = new THREE.Vector3(w.x, 0, w.z);
+        normal = new THREE.Vector3(Math.sin(wi.yaw), 0, Math.cos(wi.yaw));
+      } else {
+        const { min, max } = b.local;
+        const mx = (min.x + max.x) / 2;
+        const mz = (min.z + max.z) / 2;
+        const hx = (max.x - min.x) / 2;
+        const hz = (max.z - min.z) / 2;
+        ({ wall, normal } = specDoor(spec, mx, mz, hx, hz));
+        wall.applyMatrix4(b.matrix);
+        normal.transformDirection(b.matrix).setY(0).normalize();
+      }
+      return doorFrom(wall, normal, spec ?? {});
+    };
+    // A HOUSE_DOORS spec's door in the model's frame (its bounds' middle mx, mz, half sizes hx, hz)
+    const specDoor = (spec, mx, mz, hx, hz) => {
       let wall;
       let normal;
       if (spec.point) {
@@ -96,8 +114,10 @@ export function installTownLayout(T, ctx) {
           : new THREE.Vector3(mx + spec.at * hx, 0, mz + sign * hz * inset);
         normal = axisX ? new THREE.Vector3(sign, 0, 0) : new THREE.Vector3(0, 0, sign);
       }
-      wall.applyMatrix4(b.matrix);
-      normal.transformDirection(b.matrix).setY(0).normalize();
+      return { wall, normal };
+    };
+    // The door spot outside a wall's door (world) and the way out
+    const doorFrom = (wall, normal, spec) => {
       // (the ground straight out from the door: the height ray lands on a roof overhang there,
       // so the spot is the first one out on the ground — a porch step or two up at most)
       const out = [];
@@ -122,6 +142,8 @@ export function installTownLayout(T, ctx) {
       for (const b of byMiddle) {
         if (buildings.length - shopHouses.length <= 1) return false;
         if (want && !want(b)) continue;
+        // (the walk-in houses are homes — the shop / jail keep their rooms under the map)
+        if (walkInOf(b)) continue;
         if (shopHouses.some((h) => h.building === b || dist2(h.building.x, h.building.z, b.x, b.z) < 6)) continue;
         const d = doorOf(b);
         if (d) { shopHouses.push({ building: b, ...d }); return true; }
@@ -183,8 +205,11 @@ export function installTownLayout(T, ctx) {
       const door = doorOf(b);
       if (door) {
         home.room = `home${homes.length}`;
-        T.rooms.add(home.room, 'home');
-        rooms[home.room] = { key: home.room, kind: 'home', home: homes.length, building: b, ...door };
+        // (a walk-in house: the house itself is the room — townRooms.js addPlaced)
+        const wi = walkInOf(b);
+        if (wi) T.rooms.addPlaced(home.room, wi);
+        else T.rooms.add(home.room, 'home');
+        rooms[home.room] = { key: home.room, kind: 'home', home: homes.length, building: b, placed: !!wi, ...door };
       }
       homes.push(home);
     }
@@ -452,6 +477,9 @@ export function installTownLayout(T, ctx) {
   // ── Props: the shops, campfire, jail cell, fields ──
   const PANE_SILL_MAX = 1.2;   // m a door's threshold may be over the door spot outside (porch steps)
   const groundAt = (x, z, fallback = 0) => {
+    // (inside a walk-in house: its floor — the map's ground there is its roof)
+    const floor = T.rooms?.placedFloorAt?.(x, z);
+    if (floor !== undefined) return floor;
     const y = ctx.getGroundY(x, z);
     return Number.isFinite(y) ? y : fallback;
   };
@@ -481,7 +509,7 @@ export function installTownLayout(T, ctx) {
       const sill = groundAt(at.x, at.z, NaN);
       const y = sill > spotY - 0.05 && sill < spotY + PANE_SILL_MAX ? sill : spotY;
       const size = HOUSE_DOORS[r.building?.file?.split('/').pop()]?.pane ?? null;
-      T.rooms.setDoor(key, { x: at.x, z: at.z, y, ground: spotY, yaw: r.exitYaw, door: r.door, pane: !!(r.building && r.doorway), size, group });
+      T.rooms.setDoor(key, { x: at.x, z: at.z, y, ground: spotY, yaw: r.exitYaw, door: r.door, pane: !!(r.building && r.doorway) && !r.placed, size, group });
     }
     // Campfire
     const fire = makeCampfire();

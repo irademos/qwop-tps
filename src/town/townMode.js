@@ -1218,6 +1218,8 @@ export function createTownMode(ctx) {
       ctx.showBanner('BOUNTY!', `${name} is off to jail · 🪙 +${coins}`, 2600);
     },
     isActive: () => T.active,
+    // A walk-in house the player can't go into now (a locked / another's door — townTrade.js)
+    walkInKeepOut: (house) => (T.active && T.ready ? T.walkInKeepOut(house) : false),
     // Who's out to hurt the player, for the sword / wand's camera auto-aim (bootstrapGameApp.js):
     // whoever's fighting them within `range` m, and raiding bandits close by at night — feet positions
     threats: (range) => {

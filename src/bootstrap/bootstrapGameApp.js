@@ -18,6 +18,8 @@ import { measureTrunk } from '../environment/treeTrunks.js';
 import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollision.js';
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
 import { presetStyleReference, setStyleReference, stylizeObject } from '../environment/artStyle.js';
+import { tintMapHouses } from '../environment/houseTints.js';
+import { clampWalkInCamera, collectWalkInHouses, furnishWalkInHouses, resetWalkInHouses, updateWalkInHouses, walkInHouseAt, walkInTeleported } from '../environment/walkInHouses.js';
 import { setBlobShadowsEnabled, setBlobShadowWater } from '../environment/blobShadows.js';
 import { createBirds } from '../environment/birds.js';
 import { createEyeFish } from '../environment/eyeFish.js';
@@ -2129,12 +2131,6 @@ async function initCore(runtimeContext) {
         styleReference: { lum: 0.322, lumStd: 0.151, sat: 0.234 },
       },
       home: { name: 'Brindlewick', at: { x: 0, z: 0 }, radius: 150 },
-      // TEMP (new house test — _placeTestProp): the new house model on open ground ≈ 28 m
-      // west of Town's start (clear of the map's trees), its door (the model's −Z side) toward it
-      testProps: [{
-        url: '/assets/props/test_house.glb?v=1', at: { x: -74.1, z: -46.6 }, yaw: -1.43,
-        tints: { tint_first_floor: '#b39b78', tint_second_floor: '#d9ccb0', tint_roof: '#8c4f3c' },
-      }],
       // Tree Island: south-west, out past the fishing spot (≈ 260 m of sea from its shore),
       // turned so its river's east mouth (pack ≈ (87.5, 20.3)) faces the town's piers
       // (the docks ≈ (−74, −99)) — the canoe paddles straight across into the river
@@ -2206,6 +2202,9 @@ async function initCore(runtimeContext) {
       }
       group.scale.setScalar(def.scale ?? 1);
       group.name = 'map';
+      // (the houses' tint_* materials painted, each house its own colours — before the art style
+      // grades them with the rest: src/environment/houseTints.js)
+      tintMapHouses(group);
       if (styleRoot) {
         if (!_mapStyleReferenceSet) { setStyleReference(styleRoot); _mapStyleReferenceSet = true; }
         stylizeObject(styleRoot);
@@ -2220,20 +2219,9 @@ async function initCore(runtimeContext) {
       // render. Without this, spawn heights sampled before the first frame hit the unscaled map
       // (too low) and stay cached for that cell — the player spawned underground until they moved.
       group.updateMatrixWorld(true);
-      // TEMP (new house test): MAPS `testProps` added before the meshes are collected, so
-      // they're solid / stood on like the map's own; set on the ground + their markers after
-      const testProps = [];
-      for (const prop of def.testProps ?? []) {
-        try {
-          testProps.push(await _placeTestProp(prop, group));
-        } catch (err) {
-          console.warn('[map] test prop failed to load:', prop.url, err);
-        }
-      }
       // Solid meshes (bullets / bombs stop at them) and the ones characters stand on.
       // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
       const { meshes, groundMeshes } = _collectMapMeshes(group, def.noGround);
-      testProps.forEach((place) => place.finish(groundMeshes));
       // Floating props with a deck to stand on (_floatingGroundHeight): their meshes and where
       // they are (world box, a little bigger: the swell moves them)
       const floatingGround = floating.filter((f) => Number.isFinite(f.deckMaxY)).map((f) => {
@@ -2261,60 +2249,16 @@ async function initCore(runtimeContext) {
           return ownWater(x, z);
         };
       }
-      return { group, meshes, groundMeshes, floor, water, paths, animate, floatingGround, ship, islands, islandLoads: new Map() };
+      // The houses walked into through their doorways (src/environment/walkInHouses.js), their
+      // furniture put in once its model's loaded
+      const walkIn = collectWalkInHouses(group);
+      furnishWalkInHouses(walkIn).catch((err) => console.warn('[map] walk-in furniture failed:', err));
+      return { group, meshes, groundMeshes, floor, water, paths, animate, floatingGround, ship, islands, islandLoads: new Map(), walkIn };
     })();
     _loadedMaps.set(key, promise);
     promise.catch(() => _loadedMaps.delete(key)); // let a later switch retry
     return promise;
   };
-
-  // TEMP (new house test): a MAPS `testProps` entry { url, at: { x, z } (world), yaw (rad),
-  // tints: { tint_<name>: '#rrggbb' } } — the GLB at `at` (the map's scale, like the editor's
-  // houses), its tint_* materials coloured; finish(), once the map's meshes are collected (their
-  // BVHs built — the terrain reads flat before that), sets it on the ground and puts a small box
-  // + facing stick at each prop_* / slot_* / shop_* Empty (glTF extras marker / kind —
-  // scripts/blender/prop_markers.py)
-  const TEST_MARKER_COLOURS = { prop: 0x4fc3f7, slot: 0xffd54f, shop: 0xff8a65 };
-  async function _placeTestProp(prop, group) {
-    const gltf = await new GLTFLoader().loadAsync(prop.url);
-    const model = gltf.scene;
-    const s = group.scale.x || 1;
-    const holder = new THREE.Group();
-    holder.name = 'testProp';
-    holder.position.set(prop.at.x / s, 0, prop.at.z / s);
-    holder.rotation.y = prop.yaw ?? 0;
-    holder.add(model);
-    model.traverse((o) => {
-      if (!o.isMesh) return;
-      const tint = prop.tints?.[o.material?.name];
-      if (tint) {
-        o.material = o.material.clone();
-        o.material.color.set(tint);
-      }
-    });
-    group.add(holder);
-    const finish = (groundMeshes) => {
-      const own = new Set();
-      holder.traverse((o) => own.add(o));
-      const ray = new THREE.Raycaster(new THREE.Vector3(prop.at.x, 500, prop.at.z), new THREE.Vector3(0, -1, 0));
-      const y = ray.intersectObjects(groundMeshes.filter((m) => !own.has(m)), false)[0]?.point.y ?? 0;
-      holder.position.y = y / s;
-      holder.updateMatrixWorld(true);
-      model.traverse((o) => {
-        const kind = o.userData?.marker;
-        if (!TEST_MARKER_COLOURS[kind]) return;
-        const mat = new THREE.MeshBasicMaterial({ color: TEST_MARKER_COLOURS[kind], transparent: true, opacity: 0.6, depthTest: false });
-        const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), mat);
-        box.position.y = 0.15;
-        const stick = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.5), mat);
-        stick.position.set(0, 0.15, 0.4);   // (the Empty's +Z: the prop's front once exported)
-        box.renderOrder = stick.renderOrder = 10;
-        o.add(box, stick);
-      });
-      console.info('[map] test prop', prop.url, 'at', prop.at, 'ground', y.toFixed(2));
-    };
-    return { holder, finish };
-  }
 
   // A map's solid meshes (bullets / bombs stop at them) and the ones characters stand on.
   // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
@@ -2504,7 +2448,10 @@ async function initCore(runtimeContext) {
       hideLoading?.();
     }
     if (token !== _mapSwitchToken) return false;
-    if (_activeMap) scene.remove(_activeMap.group);
+    if (_activeMap) {
+      scene.remove(_activeMap.group);
+      resetWalkInHouses(_activeMap.walkIn ?? [], playerControls);
+    }
     _activeMap = loaded;
     _activeMapKey = key;
     scene.add(loaded.group);
@@ -10703,13 +10650,16 @@ async function initCore(runtimeContext) {
   const TOWN_AIM_MANUAL_MS = 2500;    // ms turning by hand pauses it
   const TOWN_AIM_SWITCH_CLOSER = 2.5; // m another threat must be closer to take over
   const _teleportPlayer = (x, z, yaw) => {
-    const groundY = getSpawnY(x, z, 0);
+    // (in a walk-in house: its floor, not the roof — the top of the ground there)
+    const inHouse = _activeMap?.walkIn?.length ? walkInHouseAt(_activeMap.walkIn, x, z) : null;
+    const groundY = inHouse ? inHouse.origin.y : getSpawnY(x, z, 0);
     const y = Number.isFinite(groundY) ? groundY : playerModel.position.y;
     playerModel.position.set(x, y, z);
     playerControls.playerX = x;
     playerControls.playerY = y;
     playerControls.playerZ = z;
     playerControls.lastPosition?.set(x, y, z);
+    walkInTeleported();
     if (playerControls.body) {
       playerControls.body.setTranslation({ x, y: y + 0.6, z }, true);
       playerControls.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -11809,6 +11759,9 @@ async function initCore(runtimeContext) {
     if (!object) return;
     if (!!object.userData.mapGone === !!gone) return;
     object.userData.mapGone = !!gone;
+    // (a walk-in house's walls / upper storey go with it)
+    const walkIn = _activeMap?.walkIn?.find((h) => h.object === object);
+    if (walkIn) walkIn.gone = !!gone;
     object.visible = !gone;
     object.traverse((m) => {
       if (!m.isMesh) return;
@@ -11877,6 +11830,9 @@ async function initCore(runtimeContext) {
     // The active map's placed objects (houses, trees…) with their centres inside `b` (`object`:
     // its placement wrapper — Town's trees are felled by posing it, townTrees.js)
     getMapObjects: (b) => _getMapObjects(b),
+    // The walk-in house (src/environment/walkInHouses.js) a placed object is, or null — its
+    // frame, doorway, markers and furniture: Town's placed rooms (townRooms.js)
+    walkInHouseOf: (object) => _activeMap?.walkIn?.find((h) => h.object === object) ?? null,
     // A placed object taken out of the world (a destroyed building — townRuins.js) or put back:
     // hidden, and its meshes on a layer no raycast tests, so it's no ground / wall / cover any more
     setMapObjectGone: (object, gone) => _setMapObjectGone(object, gone),
@@ -12883,6 +12839,17 @@ async function initCore(runtimeContext) {
   // stays small enough for V8 to optimise (it stops optimising a function past ~60 KB of
   // bytecode) and each part can be read on its own ──
   // (animate) Rapier bodies → their meshes
+  // A walk-in house whose door won't let the player in now (Town's: locked, another's, for sale —
+  // its placed room's doorAccess); elsewhere every door's open
+  const _walkInKeepOut = (house) => !!town?.isActive() && !!town.walkInKeepOut?.(house);
+  // (the controls' wallsHook: the house the player's in this frame, for the camera)
+  let _walkInNow = null;
+  const _walkInStep = (controls) => {
+    _walkInNow = _activeMap?.walkIn?.length
+      ? updateWalkInHouses(_activeMap.walkIn, { controls, keepOut: _walkInKeepOut })
+      : null;
+  };
+  if (playerControls) playerControls.wallsHook = _walkInStep;
   function _framePhysicsSync() {
     // Sync Rapier bodies -> Three meshes
     const resolveGroundY = playerControls?.resolveGroundY?.bind(playerControls);
@@ -14341,12 +14308,19 @@ async function initCore(runtimeContext) {
     town?.cartBeforeControls(frameDelta);
     // (Town: diving under water — townDive.js; it places the player before the controls too)
     _townDive?.update(frameDelta);
+    // (the walk-in houses: through their walls only by the doorways; inside one, its upper
+    // storey hidden and no climbing — src/environment/walkInHouses.js, run by the controls'
+    // step: _walkInStep)
+    _walkInNow = null;
     playerControls.update();
+    const _walkInHouse = _walkInNow;
     _updateSwim(frameDelta);
     _broomRide?.afterControls();
     town?.cartAfterControls();
     // (the camera moved along with where the body ended up this frame — no lag at speed)
     playerControls.followPlayerModel?.();
+    // (…and the camera within its walls)
+    if (_walkInHouse) clampWalkInCamera(_walkInHouse, camera, playerControls);
     _townDive?.afterControls(frameDelta, camera);
     _updateDiveAir(frameDelta);
     // (under water with a bow: its button stays — the arrow on a string spears fish; styles.css)

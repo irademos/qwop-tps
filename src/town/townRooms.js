@@ -11,6 +11,11 @@
 // (constrainPlayer) and the follow camera inside its walls (clampCamera); townsfolk walk in and
 // out through the doors (townFolk.js planPath — roomPath / doorInside here).
 //
+// A walk-in house (src/environment/walkInHouses.js — house.glb, a real inside walked into through its
+// doorway) is a *placed* home (addPlaced): its room is the house itself, in its own frame (the
+// same local axes: the doorway at +Z), no jump through the door, no pane, its floor the map's;
+// the bed / table its model's markers say, a chest at the bed's foot.
+//
 // Geometry, the rooms' shells, lights and day / night only: who goes in and out is townTrade.js
 // (the player) / townFolk.js (townsfolk); what's on a shop's counters is townStalls.js.
 
@@ -88,6 +93,12 @@ const SLEEP_SLOTS = [
   { x: 1.3, z: -3.3, y: 0.13 },
 ];
 const SLEEP_YAW = Math.PI / 2;
+// A placed home: its sleepers' feet this far in from the bed's foot, side by side this far apart;
+// the bedside this far out from the bed's side; the chest at the bed's foot (its size, the gap)
+const PLACED_FEET_IN = 0.26;
+const PLACED_SLEEP_GAP = 0.38;
+const PLACED_BEDSIDE_OUT = 0.45;
+const PLACED_CHEST = { w: 1.0, d: 0.6, top: 0.62, gap: 0.15 };
 
 const WALL_MARGIN = 0.28;            // m the player keeps off the walls / counters / the bed
 const CAMERA_CEILING_GAP = 0.45;     // m the follow camera keeps under the ceiling
@@ -246,7 +257,8 @@ export function createTownRooms(ctx) {
   const lightRoom = (room) => {
     if (!room) { rigLamp.intensity = 0; rigFill.intensity = 0; return; }
     const { type, origin } = room;
-    rigLamp.position.set(origin.x, origin.y + type.height * 0.62, origin.z + 0.4);
+    if (type.placed) rigLamp.position.set(origin.x, origin.y + Math.min(2.4, type.height * 0.62), origin.z);
+    else rigLamp.position.set(origin.x, origin.y + type.height * 0.62, origin.z + 0.4);
     lightRig.updateMatrixWorld(true);
     rigLamp.intensity = ROOM_LAMP;
     rigFill.intensity = ROOM_FILL;
@@ -266,9 +278,85 @@ export function createTownRooms(ctx) {
   add('jail', 'jail');
   const get = (key) => rooms[roomIndex(key)] ?? null;
 
+  // A walk-in house as a home: its room is the house (src/environment/walkInHouses.js), its type
+  // its own (the size, the doorway, the bed / table / chest as blocks)
+  const placedRooms = [];
+  const addPlaced = (key, house) => {
+    const index = roomIndex(key);
+    if (index < 0) throw new Error(`[Town] bad room key ${key}`);
+    if (rooms[index]) return rooms[index];
+    const bed = house.pieces.bed;
+    const chest = bed ? placedChest(house, bed) : null;
+    if (chest) house.blocks.push(chest);
+    const type = {
+      placed: true,
+      halfW: house.halfW, halfD: house.halfD, height: house.cameraTop,
+      door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
+      blocks: [bed, house.pieces.table, chest].filter(Boolean),
+      chest, bed,
+      route: (from, to) => [to],
+    };
+    const room = {
+      key, type, typeName: 'home', origin: { ...house.origin }, house, root: null, doorway: null, windows: [],
+      loaded: true, outMat: null, portal: null, panes: [], cube: null, capturedAt: -Infinity, capturedNight: null,
+    };
+    rooms[index] = room;
+    placedRooms.push(room);
+    return room;
+  };
+  // The chest at the foot of a placed home's bed (local box; CHEST_FRONT's like: `front`)
+  const placedChest = (house, bed) => {
+    const { foot } = bedAxes(bed);
+    const len = bed.alongX ? bed.x1 - bed.x0 : bed.z1 - bed.z0;
+    const c = { x: bed.cx + foot.x * (len / 2 + PLACED_CHEST.gap + PLACED_CHEST.d / 2), z: bed.cz + foot.z * (len / 2 + PLACED_CHEST.gap + PLACED_CHEST.d / 2) };
+    const hx = (bed.alongX ? PLACED_CHEST.d : PLACED_CHEST.w) / 2;
+    const hz = (bed.alongX ? PLACED_CHEST.w : PLACED_CHEST.d) / 2;
+    // (in from the walls)
+    c.x = THREE.MathUtils.clamp(c.x, -house.halfW + hx + 0.05, house.halfW - hx - 0.05);
+    c.z = THREE.MathUtils.clamp(c.z, -house.halfD + hz + 0.05, house.halfD - hz - 0.05);
+    // (in front of it, on the side away from the bed)
+    const out = PLACED_CHEST.d / 2 + 0.5;
+    const front = { x: c.x + foot.x * out, z: c.z + foot.z * out };
+    return { x0: c.x - hx, x1: c.x + hx, z0: c.z - hz, z1: c.z + hz, top: PLACED_CHEST.top, front };
+  };
+  // A placed home's bed: the way to its foot (away from the nearer wall at its ends) and across
+  // it, toward the room's middle (local unit vectors)
+  const bedAxes = (bed) => {
+    const ax = bed.alongX ? { x: 1, z: 0 } : { x: 0, z: 1 };
+    // (the head against the wall it's nearer to: the room's middle is past its foot)
+    const c = bed.alongX ? bed.cx : bed.cz;
+    const sign = c > 0 ? -1 : 1;
+    const foot = { x: ax.x * sign, z: ax.z * sign };
+    const acrossC = bed.alongX ? bed.cz : bed.cx;
+    const across = bed.alongX ? { x: 0, z: acrossC > 0 ? -1 : 1 } : { x: acrossC > 0 ? -1 : 1, z: 0 };
+    return { foot, across };
+  };
+  const isPlaced = (key) => !!get(key)?.type.placed;
+
   // ── Where the rooms are (world) ──
-  const toWorld = (key, p) => { const o = get(key).origin; return { x: o.x + p.x, z: o.z + p.z }; };
-  const toLocal = (key, x, z) => { const o = get(key).origin; return { x: x - o.x, z: z - o.z }; };
+  const toWorld = (key, p) => {
+    const r = get(key);
+    if (r.house) return r.house.toWorld(p.x, p.z);
+    const o = r.origin;
+    return { x: o.x + p.x, z: o.z + p.z };
+  };
+  const toLocal = (key, x, z) => {
+    const r = get(key);
+    if (r.house) return r.house.toLocal(x, z);
+    const o = r.origin;
+    return { x: x - o.x, z: z - o.z };
+  };
+  // The placed home (x, z) is within the walls of (not a ruin), or null
+  const placedAt = (x, z) => {
+    for (const r of placedRooms) {
+      if (r.house.gone) continue;
+      const l = r.house.toLocal(x, z);
+      if (Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD) return r;
+    }
+    return null;
+  };
+  // Its floor there (the map's own — the roof's over it): Town's ground for the townsfolk
+  const placedFloorAt = (x, z) => placedAt(x, z)?.origin.y;
   // The room whose grid place (x, z) is in (a room's grid place is far bigger than the room)
   const near = (x, z) => {
     const col = Math.round((ROOMS_ORIGIN.x - x) / ROOM_SPACING);
@@ -276,8 +364,12 @@ export function createTownRooms(ctx) {
     if (col < 0 || col >= ROOM_COLUMNS || row < 0) return null;
     return rooms[row * ROOM_COLUMNS + col] ?? null;
   };
-  // The room (x, z) is in (a little round it too), or null
+  // The room (x, z) is in (a little round it too — a placed one: within its walls), or null
   const roomAt = (x, z) => {
+    if (placedRooms.length) {
+      const p = placedAt(x, z);
+      if (p) return p.key;
+    }
     const r = near(x, z);
     if (!r) return null;
     return Math.abs(x - r.origin.x) < r.type.halfW + 0.5 && Math.abs(z - r.origin.z) < r.type.halfD + 0.5 ? r.key : null;
@@ -316,7 +408,19 @@ export function createTownRooms(ctx) {
     return { x, z };
   };
   // A home: by the bed (turning in), or anywhere on its floor (pottering about)
-  const bedside = (key) => { const b = toWorld(key, BEDSIDE); return spotNear(key, b.x, b.z, 0.5); };
+  const bedside = (key) => {
+    const { type, house } = get(key);
+    if (type.placed && type.bed) {
+      const bed = type.bed;
+      const { across } = bedAxes(bed);
+      const w = (bed.alongX ? bed.z1 - bed.z0 : bed.x1 - bed.x0) / 2 + PLACED_BEDSIDE_OUT;
+      const b = toWorld(key, { x: bed.cx + across.x * w, z: bed.cz + across.z * w });
+      return spotNear(key, b.x, b.z, 0.3);
+    }
+    if (type.placed) return somewhereIn(key);
+    const b = toWorld(key, BEDSIDE);
+    return spotNear(key, b.x, b.z, 0.5);
+  };
   const somewhereIn = (key) => {
     const { type } = get(key);
     const c = toWorld(key, { x: 0, z: 0 });
@@ -324,12 +428,32 @@ export function createTownRooms(ctx) {
   };
   // The k-th sleeper's place in a home (world, its y the body's)
   const sleepPose = (key, k) => {
+    const { type, house, origin } = get(key);
+    if (type.placed && type.bed) {
+      // (on the bed side by side, feet by its foot, the head toward its head; past two, beside it)
+      const bed = type.bed;
+      const { foot, across } = bedAxes(bed);
+      const len = bed.alongX ? bed.x1 - bed.x0 : bed.z1 - bed.z0;
+      const wid = bed.alongX ? bed.z1 - bed.z0 : bed.x1 - bed.x0;
+      const slot = k % 4;
+      const onBed = slot < 2;
+      const off = onBed ? (slot === 0 ? -PLACED_SLEEP_GAP : PLACED_SLEEP_GAP) : wid / 2 + 0.4 + (slot - 2) * 0.7;
+      const along = len / 2 - PLACED_FEET_IN;
+      const l = { x: bed.cx + foot.x * along + across.x * off, z: bed.cz + foot.z * along + across.z * off };
+      const w = toWorld(key, l);
+      const yaw = Math.atan2(-foot.x, -foot.z) + Math.PI + house.yaw;
+      return { x: w.x, y: origin.y + (onBed ? bed.top + 0.13 : 0.13), z: w.z, yaw };
+    }
     const s = SLEEP_SLOTS[k % SLEEP_SLOTS.length];
     const w = toWorld(key, s);
     return { x: w.x, y: get(key).origin.y + s.y, z: w.z, yaw: SLEEP_YAW };
   };
   // In front of a home's chest (world), or null (a shop)
-  const chestSpot = (key) => (get(key)?.type.chest ? toWorld(key, CHEST_FRONT) : null);
+  const chestSpot = (key) => {
+    const chest = get(key)?.type.chest;
+    if (!chest) return null;
+    return toWorld(key, chest.front ?? CHEST_FRONT);
+  };
   // The jail (world): the prisoner's spot in the cell, behind the sheriff's desk
   const jailSpots = () => ({ cell: toWorld('jail', CELL_SPOT), office: toWorld('jail', OFFICE) });
   // The positionConstraint while the player's locked in the cell
@@ -356,8 +480,10 @@ export function createTownRooms(ctx) {
     const { type, origin } = get(key);
     if (Math.hypot(controls.playerX - origin.x, controls.playerZ - origin.z) > 30) return;
     const l = toLocal(key, controls.playerX, controls.playerZ);
-    // (the doorway: let them step into it — leaving is townTrade's)
+    // (the doorway: let them step into it — leaving is townTrade's; out of a placed home's
+    // they just walk)
     const inDoor = Math.abs(l.x - type.door.x) < type.door.halfW - 0.15 && l.z > type.halfD - 1.2;
+    if (inDoor && type.placed) return;
     const c = inDoor ? { x: l.x, z: Math.min(l.z, type.halfD - 0.1) } : clampLocal(type, l.x, l.z);
     const w = toWorld(key, c);
     controls.playerX = w.x;
@@ -368,6 +494,7 @@ export function createTownRooms(ctx) {
     const key = roomAt(x, z);
     if (!key) return null;
     const { type } = get(key);
+    if (type.placed) return null; // (walked out of)
     const l = toLocal(key, x, z);
     return l.z > type.halfD - DOOR_EXIT_IN && Math.abs(l.x - type.door.x) < type.door.halfW ? key : null;
   };
@@ -378,6 +505,16 @@ export function createTownRooms(ctx) {
     const room = get(key);
     if (room.root) return room.root;
     const { type, origin } = room;
+    if (type.placed) {
+      // (the house is the room: just what Town adds to it — the chest — in its frame, always drawn)
+      const root = new THREE.Group();
+      root.position.set(origin.x, origin.y, origin.z);
+      root.rotation.y = room.house.yaw;
+      group.add(root);
+      room.root = root;
+      if (type.chest) root.add(makeChest(type.chest));
+      return root;
+    }
     const root = new THREE.Group();
     root.position.set(origin.x, origin.y, origin.z);
     root.visible = insideKey === key;
@@ -470,7 +607,7 @@ export function createTownRooms(ctx) {
   // pane goes in it (pane: a house's door; a door on an open spot has none); `group` = the layout's
   const setDoor = (key, { x, z, y, ground = y, yaw, door, pane, size = null, group }) => {
     const room = get(key);
-    if (!room) return;
+    if (!room || room.type.placed) return; // (a placed home's doorway is open: its inside's seen)
     const w = size?.w ?? PORTAL_PANE.w;
     const h = size?.h ?? PORTAL_PANE.h;
     room.portal = { x, z, y, ground, yaw, door, w, h };
@@ -600,6 +737,7 @@ export function createTownRooms(ctx) {
     const key = roomAt(p.x, p.z);
     if (!key) return;
     const { type, origin } = get(key);
+    if (type.placed) return; // (src/environment/walkInHouses.js keeps it in, every mode)
     const l = toLocal(key, camera.position.x, camera.position.z);
     const m = WALL_MARGIN + 0.1;
     const cx = THREE.MathUtils.clamp(l.x, -type.halfW + m, type.halfW - m);
@@ -617,7 +755,7 @@ export function createTownRooms(ctx) {
     insideKey = key;
     for (const r of rooms) {
       if (!r?.root) continue;
-      r.root.visible = r.key === key;
+      r.root.visible = r.key === key || (r.type.placed && !r.house.gone);
     }
     lightRoom(key ? get(key) : null);
   };
@@ -637,8 +775,22 @@ export function createTownRooms(ctx) {
     }
   };
 
+  // A ruin's placed home: nothing of it drawn (its walls are gone — walkInHouses' `gone`)
+  const syncPlaced = () => {
+    for (const r of placedRooms) if (r.root) r.root.visible = !r.house.gone;
+  };
+  // (x, z) within that placed home's walls, a ruin or not
+  const withinWalls = (key, x, z) => {
+    const r = get(key);
+    if (!r?.type.placed) return false;
+    const l = r.house.toLocal(x, z);
+    return Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD;
+  };
+  // The placed home a walk-in house is (its key), or null
+  const placedKeyOf = (house) => placedRooms.find((r) => r.house === house)?.key ?? null;
+
   return {
-    add, build, get, toWorld, toLocal,
+    add, addPlaced, isPlaced, placedKeyOf, placedFloorAt, syncPlaced, withinWalls, build, get, toWorld, toLocal,
     roomAt, kindAt, isFree, doorInside, roomPath, spotNear, bedside, somewhereIn, sleepPose, chestSpot,
     jailSpots, constrainToCell, outsideCell, cellDoor,
     constrainPlayer, leftThroughDoor, clampCamera,

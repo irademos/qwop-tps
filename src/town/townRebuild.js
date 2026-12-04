@@ -166,6 +166,8 @@ export function installTownRebuild(T, ctx) {
   // ── The ruin in the world (townRuins.js show → here) ──
   const onRuinChange = (key, ruined) => {
     if (!HOUSE_KEY.test(key) || !T.layout) return;
+    // (a walk-in house's chest goes / comes back with it — townRooms.js placed homes)
+    T.rooms.syncPlaced?.();
     const sign = P().shops?.[key]?.sign;
     if (sign) sign.visible = !ruined;
     if (key === 'jail') syncCage();
@@ -175,7 +177,7 @@ export function installTownRebuild(T, ctx) {
     for (const n of T.npcs) {
       if (!n.alive || n.fighter) continue;
       if (key === 'jail' && n.jailedUntil > T.simT) continue; // (syncCage put them in the cage)
-      const inside = T.rooms.roomAt(n.x, n.z) === key;
+      const inside = T.rooms.roomAt(n.x, n.z) === key || !!T.rooms.withinWalls?.(key, n.x, n.z);
       const headed = n.task?.to && T.rooms.roomAt(n.task.to.x, n.task.to.z) === key;
       if (inside) { n.x = d.x; n.z = d.z; n.inside = false; n.path = null; }
       if ((inside || headed) && T.mine(n)) { n.task = null; T.decide(n); }

@@ -111,7 +111,8 @@ export function installTownFolk(T, ctx) {
 
   // ── Paths / tasks ──
   // Through a house's door: walking up to it outside, then stepping in (a jump to its room,
-  // under the map — townRooms.js) and on inside; and back out the same way
+  // under the map — townRooms.js; a walk-in house's they walk through) and on inside; and back
+  // out the same way
   const planPath = (n, x, z) => {
     const st = T.rooms;
     const P = T.layout.places;
@@ -134,7 +135,7 @@ export function installTownFolk(T, ctx) {
       const inDoor = st.doorInside(from);
       path.push(...st.roomPath(from, n.x, n.z, inDoor.x, inDoor.z));
       const out = P.rooms[from].door;
-      path.push({ x: out.x, z: out.z, jump: true });
+      path.push({ x: out.x, z: out.z, jump: !st.isPlaced(from) });
       sx = out.x;
       sz = out.z;
     }
@@ -146,7 +147,7 @@ export function installTownFolk(T, ctx) {
     path.push(...leg);
     if (to) {
       const inDoor = st.doorInside(to);
-      path.push({ x: inDoor.x, z: inDoor.z, jump: true });
+      path.push({ x: inDoor.x, z: inDoor.z, jump: !st.isPlaced(to) });
       path.push(...st.roomPath(to, inDoor.x, inDoor.z, x, z));
     }
     n.path = path;
@@ -444,7 +445,14 @@ export function installTownFolk(T, ctx) {
   };
   // Drawn at all: out and about where the player is — in town, or in the same room (where
   // those at home are seen too: asleep on the bed, hiding)
-  const drawable = (n, room) => !n.fighter && !n.hidden && T.rooms.roomAt(n.x, n.z) === room && (!n.inside || !!room);
+  // (a walk-in house — townRooms.js placed homes — is seen into from the street and out of:
+  // it counts as out and about, those asleep / hiding in it too)
+  const roomSeen = (r) => (r && T.rooms.isPlaced(r) ? null : r);
+  const drawable = (n, room) => {
+    if (n.fighter || n.hidden) return false;
+    const at = T.rooms.roomAt(n.x, n.z);
+    return roomSeen(at) === roomSeen(room) && (!n.inside || !!roomSeen(room) || at !== roomSeen(at));
+  };
   const updateLod = () => {
     const p = playerPos();
     const room = T.rooms.roomAt(p.x, p.z);
