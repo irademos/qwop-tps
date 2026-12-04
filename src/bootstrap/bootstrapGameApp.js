@@ -323,8 +323,8 @@ const SUN_LOW_AMBIENT = 0.45; // ambient at the horizon (× the day's)
 const SUN_LOW_SKY = 0.4;      // sky brightness at the horizon
 // The sea / lakes' brightness at night (× the day's): mostly dark, not black
 const WATER_NIGHT_BRIGHTNESS = 0.22;
-// Retro pixels (Settings → Retro Pixels): the 3D view renders at about this many pixel rows
-// whatever the screen, and the canvas is scaled up with `image-rendering: pixelated` — chunky
+// Retro pixels (Settings → Retro Pixels): the 3D view renders about this many pixels across its
+// shorter side whatever the screen, and the canvas is scaled up with `image-rendering: pixelated` — chunky
 // pixels, and far fewer pixels to shade (a big saving on phones / TVs). The DOM HUD stays sharp
 const RETRO_PIXEL_ROWS = 270;
 const PERFORMANCE_PROFILE_CAPS = {
@@ -1710,7 +1710,7 @@ async function initCore(runtimeContext) {
       const retro = Boolean(displaySettings.retroPixels);
       const pixelRatioCap = getPixelRatioCapForTier(nextTier);
       renderer.setPixelRatio(retro
-        ? Math.min(1, RETRO_PIXEL_ROWS / Math.max(1, window.innerHeight))
+        ? Math.min(1, RETRO_PIXEL_ROWS / Math.max(1, Math.min(window.innerWidth, window.innerHeight)))
         : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
       renderer.domElement.style.imageRendering = retro ? 'pixelated' : '';
       const lowEnd = isLowEndTier(nextTier);
