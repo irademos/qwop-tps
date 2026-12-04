@@ -15,7 +15,8 @@ e.g. the house), so it's exported with the house.
 
 Use: open this file in Blender's Text Editor and press Run Script (once per Blender session).
 Then select the props in the 3D view and run  Object ▸ Make Prop Markers  (or F3 → "Prop
-Markers"). Change the options in the panel at the bottom left straight after. Ctrl+Z undoes.
+Markers"). A dialog asks for the Marker type (prop_ / slot_ / shop_) and
+the options; click OK. Ctrl+Z undoes.
 
 Retyping: select marker Empties made earlier (alone or with new props) and run it with
 another Marker type — prop_bed → shop_bed etc.; they're renamed and their `marker` changed.
@@ -116,6 +117,16 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         return context.mode == "OBJECT" and bool(context.selected_objects)
+
+    def invoke(self, context, _event):
+        # (the options in a dialog first — the Adjust Last Operation panel is easy to miss)
+        return context.window_manager.invoke_props_dialog(self)
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.prop(self, "marker", expand=True)
+        layout.prop(self, "on_floor")
+        layout.prop(self, "yaw_only")
 
     def execute(self, context):
         scene = context.scene
