@@ -147,7 +147,7 @@ export function installTownTrade(T, ctx) {
   // the shop, the jail and the homes ──
   const rooms = createTownRooms({ camera: ctx.camera, renderer: ctx.renderer, scene: ctx.scene, getPlayerPosition: () => ctx.getPlayerPosition() });
   // The room the player's in (null: out in town)
-  const playerRoom = () => { const p = T.playerPos(); return rooms.roomAt(p.x, p.z); };
+  const playerRoom = () => { const p = T.playerPos(); return rooms.roomAt(p.x, p.z, p.y); };
   // At the shop's back counter / the wizard's stall (its buttons, the sell panel)
   const nearStallKey = (key) => { const p = T.playerPos(); return T.stalls.atCounter(key, p.x, p.z, TRADE_DIST); };
   // The stall whose counter the player's at, or null
@@ -233,8 +233,9 @@ export function installTownTrade(T, ctx) {
   };
   const doorAt = (p) => {
     if (playerRoom()) return null;
-    // (a ruin's no door to walk in by — townRebuild.js)
-    for (const [key, r] of Object.entries(T.layout.places.rooms)) if (atDoorway(r, p) && !T.isRuined?.(key)) return key;
+    // (a ruin's no door to walk in by — townRebuild.js; a walk-in house's is walked through —
+    // updateRooms)
+    for (const [key, r] of Object.entries(T.layout.places.rooms)) if (!r.placed && atDoorway(r, p) && !T.isRuined?.(key)) return key;
     return null;
   };
   // Outside: walking into a house's door (close to it, heading for the house) goes in — no button
@@ -264,18 +265,54 @@ export function installTownTrade(T, ctx) {
     const yaw = T.layout.places.rooms[key].exitYaw;
     if ((mx * -Math.sin(yaw) + mz * -Math.cos(yaw)) / step > 0.4) enterRoom(key);
   };
+  // A walk-in house (townRooms.js placed homes): walked into through its doorway — no jump; in
+  // as if through a door (weapons away, whose home it is); src/environment/walkInHouses.js
+  // keeps the player out of one whose door won't let them in (walkInKeepOut)
+  const settleInPlaced = (key) => {
+    T.fishing = null;
+    T.stopFishingRig?.();
+    T.dropHeld?.({ quiet: true });
+    ctx.putWeaponsAway?.();
+    T.inRoom = key;
+    ctx.setPositionConstraint(rooms.constrainPlayer);
+    rooms.setInside(key);
+    T.actsAt = 0;
+    T.feedLine(homeLine(key));
+  };
+  let keepOutNoteAt = -Infinity;
+  const walkInKeepOut = (house) => {
+    const key = rooms.placedKeyOf(house);
+    if (!key || T.inRoom === key) return false;
+    const note = (line) => {
+      if (T.simT - keepOutNoteAt < 2) return;
+      keepOutNoteAt = T.simT;
+      line();
+    };
+    if (ctx.isOnBroom?.()) { note(() => T.feedLine('Land the broom first.')); return true; }
+    if (T.inCart()) { note(() => T.feedLine('Get out of the cart first.')); return true; }
+    if (!canEnterRoom()) {
+      if (T.law.stars > 0) note(() => T.feedLine('Not with the guards after you!'));
+      return true;
+    }
+    const access = T.doorAccess(key);
+    if (!access.open) { note(() => T.lockedNote(key, access)); return true; }
+    return false;
+  };
   // Each frame: out through the doorway; or moved out of the room some other way (knocked
   // out, arrested…) — its constraint and light go
   const updateRooms = () => {
     if (!T.inRoom && !T.jail && !T.sequence) walkInDoor();
     const p = T.playerPos();
-    const at = rooms.roomAt(p.x, p.z);
+    // (a walk-in house's roof isn't in it — the height)
+    const at = rooms.roomAt(p.x, p.z, p.y);
     if (T.inRoom && at === T.inRoom && rooms.leftThroughDoor(p.x, p.z)) { leaveRoom(); return; }
     if (T.inRoom && at !== T.inRoom) {
       if (!T.jail) ctx.setPositionConstraint(null);
       T.inRoom = null;
       rooms.setInside(null);
     }
+    // (walked into a walk-in house)
+    if (!T.inRoom && at && !T.jail && rooms.isPlaced(at)) { settleInPlaced(at); return; }
     // (in a room without coming through its door — a save, a teleport: kept on its floor)
     if (!T.inRoom && at && !T.jail) {
       T.inRoom = at;
@@ -478,6 +515,6 @@ export function installTownTrade(T, ctx) {
     buyGear, calmNow, dropItem, eat, endElixir, enterRoom, focusStall, gain, gearState, getMagicTargets,
     getWeaponTargets, leaveRoom, shopOpen, nearDoor, nearStall, nearestStall,
     mayPick, pickCrop, playerRoom, ripeCropNear, rooms, stallItemState, stalls, stallOpen,
-    updateElixir, updateRegrowth, updateRooms, workingMerchant, workingWizard,
+    updateElixir, updateRegrowth, updateRooms, walkInKeepOut, workingMerchant, workingWizard,
   });
 }

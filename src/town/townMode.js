@@ -990,6 +990,14 @@ export function createTownMode(ctx) {
 
     T.updateRooms();
     T.rooms.updatePortals(T.nightLevel, (key) => T.doorAccess(key).open);
+    // (a walk-in home's door shut while it's locked up for the night — open for anyone coming
+    // or going, the player inside)
+    T.rooms.updatePlacedDoors((key) => {
+      if (!T.isNight || T.inRoom === key || T.doorAccess(key).open) return false;
+      const d = T.layout.places.rooms[key]?.door;
+      const near = T.rooms.PLACED_DOOR_OPEN_DIST;
+      return !d || !T.npcs.some((n) => n.alive && Math.hypot(n.x - d.x, n.z - d.z) < near);
+    });
     T.updateHomes();
     for (const n of T.npcs) T.updateNpc(n, dt);
     T.npcs = T.npcs.filter((n) => n.alive || n.dying);
@@ -1218,6 +1226,8 @@ export function createTownMode(ctx) {
       ctx.showBanner('BOUNTY!', `${name} is off to jail · 🪙 +${coins}`, 2600);
     },
     isActive: () => T.active,
+    // A walk-in house the player can't go into now (a locked / another's door — townTrade.js)
+    walkInKeepOut: (house) => (T.active && T.ready ? T.walkInKeepOut(house) : false),
     // Who's out to hurt the player, for the sword / wand's camera auto-aim (bootstrapGameApp.js):
     // whoever's fighting them within `range` m, and raiding bandits close by at night — feet positions
     threats: (range) => {

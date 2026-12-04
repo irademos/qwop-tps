@@ -196,7 +196,8 @@ export function installTownActs(T, ctx) {
     if (T.inRoom) {
       const p = T.playerPos();
       const d = T.rooms.doorInside(T.inRoom);
-      if (dist2(p.x, p.z, d.x, d.z) < 1.8) out.push({ key: 'leave', label: 'Leave', onClick: T.leaveRoom });
+      // (a walk-in house's: just walked out of)
+      if (!T.rooms.isPlaced(T.inRoom) && dist2(p.x, p.z, d.x, d.z) < 1.8) out.push({ key: 'leave', label: 'Leave', onClick: T.leaveRoom });
       out.push(...T.chestActs());
       out.push(...T.bedActs());
     }

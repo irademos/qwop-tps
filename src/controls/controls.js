@@ -186,6 +186,12 @@ export class PlayerControls {
     this.moveSpeedScale = 1;
     // (controls) => void, after each move: may pull playerX / playerZ back inside an area
     this.positionConstraint = null;
+    // Inside a walk-in house (src/environment/walkInHouses.js): its walls stop the player, never
+    // climbed (they'd go up through the roof)
+    this.noClimb = false;
+    // (a hook run each step once the player's moved, before the height and the body follow:
+    // the walk-in houses' walls — bootstrapGameApp.js)
+    this.wallsHook = null;
     // Standing still wherever the game puts the player (Town's canoe): no walking, climbing or
     // rolling — the joystick / WASD are the game's to read
     this.holdStill = false;
@@ -1718,7 +1724,7 @@ export class PlayerControls {
     }
 
     if (!climb) {
-      if (window.phoneSwordAirborne || movement.lengthSq() < 1e-6) return false;
+      if (this.noClimb || window.phoneSwordAirborne || movement.lengthSq() < 1e-6) return false;
       const dirX = movement.x / movement.length();
       const dirZ = movement.z / movement.length();
       if (!autoWalk) {
@@ -1920,6 +1926,7 @@ export class PlayerControls {
       }
       // (a hook that keeps the player inside an area — the pirate ship's deck on a voyage)
       if (!surf && typeof this.positionConstraint === 'function') this.positionConstraint(this);
+      if (!surf && typeof this.wallsHook === 'function') this.wallsHook(this);
 
       let swimming = false;
       if (this.ride && !surf) {
