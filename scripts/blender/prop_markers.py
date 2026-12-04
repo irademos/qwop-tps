@@ -3,8 +3,9 @@ Prop markers — turns props placed in a house model into markers the game fills
 
 For each selected prop (a mesh, a group, or a linked collection instance) it:
   1. adds an Empty where the prop stands — on the floor under it, facing the way it faces
-     (scale 1), named  prop_<name>  (always placed) or  slot_<name>  (optional decor),
-     with custom properties  marker = "prop" | "slot"  and  kind = "<name>";
+     (scale 1), named  prop_<name>  (always placed), slot_<name>  (optional decor) or
+     shop_<name>  (only when the house is a shop: awning, counter, crates, sign…), with custom
+     properties  marker = "prop" | "slot" | "shop"  and  kind = "<name>";
   2. makes the prop a child of that Empty, so moving / turning the Empty moves the prop;
   3. moves the prop into a "preview" collection that's left out of the glTF export, so only
      the Empty is exported — the game puts its own copy of the prop there.
@@ -15,6 +16,9 @@ e.g. the house), so it's exported with the house.
 Use: open this file in Blender's Text Editor and press Run Script (once per Blender session).
 Then select the props in the 3D view and run  Object ▸ Make Prop Markers  (or F3 → "Prop
 Markers"). Change the options in the panel at the bottom left straight after. Ctrl+Z undoes.
+
+Retyping: select marker Empties made earlier (alone or with new props) and run it with
+another Marker type — prop_bed → shop_bed etc.; they're renamed and their `marker` changed.
 
 Naming: the kind comes from the prop's name — "Bed", "bed.001", "Wooden Bed" → bed / bed /
 wooden_bed. Rename props first if you want a different kind.
@@ -30,13 +34,14 @@ import bpy
 from mathutils import Euler, Matrix, Vector
 
 PREVIEW_COLLECTION = "preview"
+MARKER_TYPES = ("prop", "slot", "shop")
 GEOMETRY_TYPES = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 
 
 def kind_of(name):
     base = re.sub(r"\.\d+$", "", name).strip().lower()
     base = re.sub(r"[^a-z0-9]+", "_", base).strip("_")
-    base = re.sub(r"^(prop|slot|preview)_", "", base)
+    base = re.sub(r"^(prop|slot|shop|preview)_", "", base)
     return base or "prop"
 
 
@@ -49,7 +54,7 @@ def ancestors(obj):
 
 def is_marker(obj):
     return obj.type == "EMPTY" and obj.instance_type != "COLLECTION" and (
-        obj.get("marker") in ("prop", "slot") or re.match(r"^(prop|slot)_", obj.name)
+        obj.get("marker") in MARKER_TYPES or re.match(r"^(prop|slot|shop)_", obj.name)
     )
 
 
@@ -93,6 +98,7 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
         items=[
             ("prop", "prop_  (always placed)", "The game always puts this prop here (bed, table, chest, lantern…)"),
             ("slot", "slot_  (optional decor)", "The game may put some decor here, or leave it empty"),
+            ("shop", "shop_  (shops only)", "Placed only when the house is a shop (awning, counter, crates, sign…)"),
         ],
         default="prop",
     )
@@ -116,6 +122,16 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
         preview = preview_collection(scene)
         selected = set(context.selected_objects)
 
+        # Markers selected: retyped to this run's Marker type
+        retyped = 0
+        for obj in context.selected_objects:
+            if is_marker(obj) and obj.get("marker") != self.marker:
+                kind = obj.get("kind") or kind_of(obj.name)
+                obj["marker"] = self.marker
+                obj["kind"] = kind
+                obj.name = f"{self.marker}_{kind}"
+                retyped += 1
+
         props = []
         for obj in context.selected_objects:
             if is_marker(obj) or preview in obj.users_collection:
@@ -124,7 +140,10 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
                 continue  # part of another selected prop — goes with it
             props.append(obj)
         if not props:
-            self.report({"WARNING"}, "No props to mark (markers and props already in 'preview' are skipped)")
+            if retyped:
+                self.report({"INFO"}, f"Retyped {retyped} marker(s) to {self.marker}_")
+                return {"FINISHED"}
+            self.report({"WARNING"}, "No props to mark (props already in 'preview' are skipped; markers already of this type too)")
             return {"CANCELLED"}
 
         # Pass 1: an Empty for each prop
@@ -175,7 +194,8 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
             empty.select_set(True)
         context.view_layer.objects.active = pairs[-1][1]
 
-        self.report({"INFO"}, f"Made {len(pairs)} {self.marker}_ marker(s)")
+        extra = f", retyped {retyped}" if retyped else ""
+        self.report({"INFO"}, f"Made {len(pairs)} {self.marker}_ marker(s){extra}")
         return {"FINISHED"}
 
 

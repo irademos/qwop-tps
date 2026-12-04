@@ -262,7 +262,7 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 │   └── asset-pipeline-compatibility.md  # glTF/FBX material + skinning notes
 │
 └── scripts/
-    ├── blender/prop_markers.py  # Blender (Text Editor → Run Script, then Object ▸ Make Prop Markers): each selected prop in a house model → an Empty `prop_<kind>` / `slot_<kind>` (custom props `marker`, `kind`) on the floor under it, the prop its child in a non-rendering `preview` collection; export glTF with Renderable Objects + Custom Properties so only the markers ship
+    ├── blender/prop_markers.py  # Blender (Text Editor → Run Script, then Object ▸ Make Prop Markers): each selected prop in a house model → an Empty `prop_<kind>` / `slot_<kind>` / `shop_<kind>` (shops only; selected markers are retyped) (custom props `marker`, `kind`) on the floor under it, the prop its child in a non-rendering `preview` collection; export glTF with Renderable Objects + Custom Properties so only the markers ship
     ├── generate-asset-report.mjs  # Reports dist/ file sizes with gzip/brotli
     ├── optimize-animations.mjs # Shrinks animations.glb after a Blender export (resample, prune, meshopt; ~1.4 MB → 0.9 MB, 0.2 MB gzipped) — `npm run optimize:animations`
     └── optimize-mappack.mjs    # Shrinks a .mappack's GLBs (WebP textures ≤ 512 px, meshopt geometry; no simplification) — `npm run optimize:mappack -- public/mappacks/<pack>.mappack` after every editor export
