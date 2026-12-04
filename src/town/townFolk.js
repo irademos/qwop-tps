@@ -386,7 +386,7 @@ export function installTownFolk(T, ctx) {
     n.bodyPending = true;
     createGLBCharacterInstance({ targetHeight: 1.0, url: n.url, armIK: false }).then((inst) => {
       n.bodyPending = false;
-      if (T.active && n.wantsBody && !n.body && (n.alive || n.dying) && drawable(n, T.rooms.roomAt(T.playerPos().x, T.playerPos().z))) attachBody(n, inst);
+      if (T.active && n.wantsBody && !n.body && (n.alive || n.dying) && drawable(n, T.rooms.roomAt(T.playerPos().x, T.playerPos().z, T.playerPos().y))) attachBody(n, inst);
       else toPool(n.url, inst);
     }).catch((e) => { n.bodyPending = false; console.warn('[Town] character load failed:', e); });
   };
@@ -455,7 +455,7 @@ export function installTownFolk(T, ctx) {
   };
   const updateLod = () => {
     const p = playerPos();
-    const room = T.rooms.roomAt(p.x, p.z);
+    const room = T.rooms.roomAt(p.x, p.z, p.y);
     const list = T.npcs.filter((n) => (n.alive || n.dying) && drawable(n, room))
       .map((n) => ({ n, d: dist2(n.x, n.z, p.x, p.z) }))
       .sort((a, b) => a.d - b.d);

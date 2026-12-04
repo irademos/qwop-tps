@@ -98,6 +98,7 @@ const SLEEP_YAW = Math.PI / 2;
 const PLACED_FEET_IN = 0.26;
 const PLACED_SLEEP_GAP = 0.38;
 const PLACED_BEDSIDE_OUT = 0.45;
+const PLACED_INSIDE_TOP = 1.6;   // m over a placed home's floor the feet may be and still be inside (higher: on its roof)
 const PLACED_CHEST = { w: 1.0, d: 0.6, top: 0.62, gap: 0.15 };
 
 const WALL_MARGIN = 0.28;            // m the player keeps off the walls / counters / the bed
@@ -292,7 +293,7 @@ export function createTownRooms(ctx) {
       placed: true,
       halfW: house.halfW, halfD: house.halfD, height: house.cameraTop,
       door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
-      blocks: [bed, house.pieces.table, chest].filter(Boolean),
+      blocks: [bed, house.pieces.table, ...house.blocks].filter(Boolean),   // (house.blocks: its other props, the chest)
       chest, bed,
       route: (from, to) => [to],
     };
@@ -346,10 +347,12 @@ export function createTownRooms(ctx) {
     const o = r.origin;
     return { x: x - o.x, z: z - o.z };
   };
-  // The placed home (x, z) is within the walls of (not a ruin), or null
-  const placedAt = (x, z) => {
+  // The placed home (x, z) is within the walls of (not a ruin), or null; with a height `y`, only
+  // with feet on its floor (on its roof isn't in it)
+  const placedAt = (x, z, y) => {
     for (const r of placedRooms) {
       if (r.house.gone) continue;
+      if (Number.isFinite(y) && y > r.origin.y + PLACED_INSIDE_TOP) continue;
       const l = r.house.toLocal(x, z);
       if (Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD) return r;
     }
@@ -365,9 +368,10 @@ export function createTownRooms(ctx) {
     return rooms[row * ROOM_COLUMNS + col] ?? null;
   };
   // The room (x, z) is in (a little round it too — a placed one: within its walls), or null
-  const roomAt = (x, z) => {
+  // (`y`, optional: a placed home only with feet on its floor — the player on its roof isn't in it)
+  const roomAt = (x, z, y) => {
     if (placedRooms.length) {
-      const p = placedAt(x, z);
+      const p = placedAt(x, z, y);
       if (p) return p.key;
     }
     const r = near(x, z);
@@ -484,6 +488,7 @@ export function createTownRooms(ctx) {
     // they just walk)
     const inDoor = Math.abs(l.x - type.door.x) < type.door.halfW - 0.15 && l.z > type.halfD - 1.2;
     if (inDoor && type.placed) return;
+    if (type.placed && controls.playerY > origin.y + PLACED_INSIDE_TOP) return;   // (up on its roof)
     const c = inDoor ? { x: l.x, z: Math.min(l.z, type.halfD - 0.1) } : clampLocal(type, l.x, l.z);
     const w = toWorld(key, c);
     controls.playerX = w.x;

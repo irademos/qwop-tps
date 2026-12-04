@@ -2,7 +2,9 @@
 // walked into through the doorway like any other map ground (no room under the map). In every
 // mode: while the player's inside one, its upper storey (`upper` — the roof and the floor above)
 // is hidden, the follow camera is kept within its walls and the player can't climb them; their
-// furniture stands at the model's markers (prop_ Empties — scripts/blender/prop_markers.py).
+// furniture stands at the model's markers (prop_ Empties — scripts/blender/prop_markers.py): the
+// prop exported under its marker, shown as placed (a shop_ one taken out — not a shop yet), else
+// a stand-in of ours.
 // Town makes them homes (townRooms.js — placed rooms) through `house`.
 //
 // A house's frame ("local", metres): the middle of its inside walls on the floor, +Z out through
@@ -27,6 +29,7 @@ const INSIDE_TOP = 1.6;         // m over the floor the player's feet may be and
 const WALL_KEEP = 0.25;         // m the player keeps off the walls and the furniture (crossing a wall
                                 // anywhere but the doorway puts them back — a long frame's step
                                 // can pass the thin walls and the eaves over them)
+const PROP_STEP_OVER = 0.15;   // m: a prop inside lower than this (a rug) is walked over, not round
 const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTeleported) — no wall check
 
 // Furniture (metres, at a marker — its +X along the marker's local X): the bed's long side, its
@@ -39,6 +42,9 @@ const BED_MODEL_BOX = { x0: -2.80, x1: -0.49, z0: -3.81, z1: -1.97, top: 0.55 };
 const BED_MODEL_FLOOR_Y = -2.977;   // that model's floor
 
 const _v = new THREE.Vector3();
+const _box = new THREE.Box3();
+const _ray = new THREE.Raycaster();
+const _down = new THREE.Vector3(0, -1, 0);
 const _q = new THREE.Quaternion();
 const _fwd = new THREE.Vector3();
 const fileOf = (o) => (o.userData?.mapObject?.modelFile ?? '').split('/').pop();
@@ -73,6 +79,21 @@ const footprint = (m, length, width, top) => {
   const hz = (along ? width : length) / 2;
   return { x0: m.x - hx, x1: m.x + hx, z0: m.z - hz, z1: m.z + hz, top, cx: m.x, cz: m.z, alongX: along };
 };
+
+// The box round an object's meshes in `frame`'s axes (the meshes' matrices up to date)
+const _inv = new THREE.Matrix4();
+const _rel = new THREE.Matrix4();
+const _part = new THREE.Box3();
+function boxInFrame(object, frame, out) {
+  out.makeEmpty();
+  _inv.copy(frame.matrixWorld).invert();
+  object.traverse((o) => {
+    if (!o.isMesh) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    out.union(_part.copy(o.geometry.boundingBox).applyMatrix4(_rel.multiplyMatrices(_inv, o.matrixWorld)));
+  });
+  return out;
+}
 
 function makeHouse(object, spec, id) {
   const door = object.getObjectByName(spec.doorMarker);
@@ -109,24 +130,71 @@ function makeHouse(object, spec, id) {
   const halfW = Math.abs(corner.x);
   const halfD = Math.abs(corner.z);
   const doorLocal = local(d);
-  // The markers in the house's frame (yaw: their +Z's turn there)
+  // The markers in the house's frame (yaw: their +Z's turn there); `own`: the prop exported under
+  // it (its footprint — local box, top over the floor)
   const markers = [];
-  root.children.forEach((m) => {
+  const shopProps = [];
+  [...root.children].forEach((m) => {
     const type = m.userData?.marker;
     if (!MARKER_TYPES.has(type)) return;
     m.getWorldPosition(_v);
     const at = { ...toLocal(_v.x, _v.z), y: _v.y - origin.y };
     m.getWorldQuaternion(_q);
     _fwd.set(0, 0, 1).applyQuaternion(_q);
-    markers.push({ marker: type, kind: m.userData.kind ?? m.name.replace(/^(prop|slot|shop)_/, '').replace(/\.\d+$/, ''), ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name });
+    const kind = m.userData.kind ?? m.name.replace(/^(prop|slot|shop)_/, '').replace(/\.\d+$/, '');
+    let own = null;
+    let meshes = false;
+    m.traverse((o) => { if (o.isMesh) meshes = true; });
+    if (meshes && type === 'shop') {
+      // (a shop's prop: out of the house till it's a shop — not drawn, not solid)
+      m.removeFromParent();
+      shopProps.push({ kind, object: m, parent: root });
+    } else if (meshes) {
+      // (its box in the model's own axes — the house's, give or take quarter turns — so a
+      // turned house's prop isn't measured by a world box round it)
+      boxInFrame(m, root, _box);
+      const xs = [];
+      const zs = [];
+      let topY = -Infinity;
+      for (const x of [_box.min.x, _box.max.x]) for (const y of [_box.min.y, _box.max.y]) for (const z of [_box.min.z, _box.max.z]) {
+        _v.set(x, y, z).applyMatrix4(M);
+        const l = toLocal(_v.x, _v.z);
+        xs.push(l.x);
+        zs.push(l.z);
+        topY = Math.max(topY, _v.y);
+      }
+      own = {
+        x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs),
+        top: topY - origin.y,
+      };
+      own.cx = (own.x0 + own.x1) / 2;
+      own.cz = (own.z0 + own.z1) / 2;
+      // (its top where things lie / stand on it: straight down onto it at its middle — a bed's
+      // mattress, not its headboard)
+      const mid = toWorld(own.cx, own.cz);
+      _ray.set(_v.set(mid.x, origin.y + own.top + 1, mid.z), _down);
+      const hit = _ray.intersectObject(m, true)[0];
+      if (hit) own.top = hit.point.y - origin.y;
+      own.alongX = own.x1 - own.x0 >= own.z1 - own.z0;
+      // (inside: its meshes solid, not ground — walked round like a stand-in: updateWalkInHouses;
+      // outside (a bench by the door), map ground like the rest)
+      own.inside = Math.abs(own.cx) < halfW && Math.abs(own.cz) < halfD;
+      if (own.inside) m.traverse((o) => { if (o.isMesh) o.userData.walkInProp = true; });
+    }
+    markers.push({ marker: type, kind, ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name, own });
   });
-  // The furniture's footprints (local): at the first prop_ marker of each kind
+  // The furniture's footprints (local): at the first prop_ marker of each kind — its own prop's,
+  // or our stand-in's
   const pieces = { bed: null, table: null, bench: null };
   for (const m of markers) {
     if (m.marker !== 'prop' || !(m.kind in pieces) || pieces[m.kind]) continue;
     const size = m.kind === 'bed' ? BED_SIZE : m.kind === 'table' ? TABLE_SIZE : BENCH_SIZE;
-    pieces[m.kind] = { ...footprint(m, size.length, size.width, size.top), marker: m };
+    pieces[m.kind] = { ...(m.own ?? footprint(m, size.length, size.width, size.top)), marker: m };
   }
+  // The rest of the props inside, walked round too (not a rug — under PROP_STEP_OVER)
+  const blocks = markers
+    .filter((m) => m.own?.inside && m.own.top >= PROP_STEP_OVER && !Object.values(pieces).some((p) => p?.marker === m))
+    .map((m) => m.own);
   return {
     id, object, root, file: fileOf(object), spec, pieces,
     upper: object.getObjectByName(spec.upper) ?? null,
@@ -134,8 +202,9 @@ function makeHouse(object, spec, id) {
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
     markers, toWorld, toLocal,
+    shopProps,         // (shop_ props taken out: { kind, object, parent } — for a shop later)
     furniture: null,   // furnishWalkInHouses(): the furniture's group (under the placed object)
-    blocks: [],        // more footprints kept off (local boxes — Town's chest: townRooms.js)
+    blocks,            // more footprints kept off (local boxes — the other props inside, Town's chest: townRooms.js)
     hidden: false,     // (the upper storey, while the player's inside)
     gone: false,       // (a ruin — Town: nothing of it stands)
   };
@@ -204,6 +273,7 @@ export async function furnishWalkInHouses(houses) {
     for (const [kind, at] of Object.entries(h.pieces)) {
       if (!at) continue;
       const m = at.marker;
+      if (m.own) continue;   // (its own prop's there)
       let piece = null;
       if (kind === 'bed') {
         if (bedSrc) {
@@ -273,7 +343,7 @@ function keepToWalls(h, controls, keepOut) {
   return false;
 }
 function pushOffFurniture(h, controls, l) {
-  for (const b of [h.pieces.bed, h.pieces.table, ...h.blocks]) {
+  for (const b of [h.pieces.bed, h.pieces.table, h.pieces.bench, ...h.blocks]) {
     if (!b) continue;
     const m = WALL_KEEP;
     if (!(l.x > b.x0 - m && l.x < b.x1 + m && l.z > b.z0 - m && l.z < b.z1 + m)) continue;

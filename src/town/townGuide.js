@@ -187,7 +187,7 @@ export function installTownGuide(T, ctx) {
   const leadFrame = (n, L, dt, { tips = null, fill = (s) => s } = {}) => {
     const t = (L.frame ??= {});
     const p = T.playerPos();
-    const pRoom = T.rooms.roomAt(p.x, p.z);
+    const pRoom = T.rooms.roomAt(p.x, p.z, p.y);
     const sameRoom = !!pRoom && pRoom === T.rooms.roomAt(n.x, n.z);
     // (the player indoors: met at the door outside)
     const meet = pRoom && !sameRoom ? P().rooms[pRoom].door : p;

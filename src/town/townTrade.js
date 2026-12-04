@@ -147,7 +147,7 @@ export function installTownTrade(T, ctx) {
   // the shop, the jail and the homes ──
   const rooms = createTownRooms({ camera: ctx.camera, renderer: ctx.renderer, scene: ctx.scene, getPlayerPosition: () => ctx.getPlayerPosition() });
   // The room the player's in (null: out in town)
-  const playerRoom = () => { const p = T.playerPos(); return rooms.roomAt(p.x, p.z); };
+  const playerRoom = () => { const p = T.playerPos(); return rooms.roomAt(p.x, p.z, p.y); };
   // At the shop's back counter / the wizard's stall (its buttons, the sell panel)
   const nearStallKey = (key) => { const p = T.playerPos(); return T.stalls.atCounter(key, p.x, p.z, TRADE_DIST); };
   // The stall whose counter the player's at, or null
@@ -303,7 +303,8 @@ export function installTownTrade(T, ctx) {
   const updateRooms = () => {
     if (!T.inRoom && !T.jail && !T.sequence) walkInDoor();
     const p = T.playerPos();
-    const at = rooms.roomAt(p.x, p.z);
+    // (a walk-in house's roof isn't in it — the height)
+    const at = rooms.roomAt(p.x, p.z, p.y);
     if (T.inRoom && at === T.inRoom && rooms.leftThroughDoor(p.x, p.z)) { leaveRoom(); return; }
     if (T.inRoom && at !== T.inRoom) {
       if (!T.jail) ctx.setPositionConstraint(null);

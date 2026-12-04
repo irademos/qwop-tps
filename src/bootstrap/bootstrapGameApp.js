@@ -2219,6 +2219,10 @@ async function initCore(runtimeContext) {
       // render. Without this, spawn heights sampled before the first frame hit the unscaled map
       // (too low) and stay cached for that cell — the player spawned underground until they moved.
       group.updateMatrixWorld(true);
+      // The houses walked into through their doorways (src/environment/walkInHouses.js — before
+      // the meshes below: a shop_ prop's taken out, the props aren't ground), their stand-in
+      // furniture put in once its model's loaded (below)
+      const walkIn = collectWalkInHouses(group);
       // Solid meshes (bullets / bombs stop at them) and the ones characters stand on.
       // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
       const { meshes, groundMeshes } = _collectMapMeshes(group, def.noGround);
@@ -2249,9 +2253,6 @@ async function initCore(runtimeContext) {
           return ownWater(x, z);
         };
       }
-      // The houses walked into through their doorways (src/environment/walkInHouses.js), their
-      // furniture put in once its model's loaded
-      const walkIn = collectWalkInHouses(group);
       furnishWalkInHouses(walkIn).catch((err) => console.warn('[map] walk-in furniture failed:', err));
       return { group, meshes, groundMeshes, floor, water, paths, animate, floatingGround, ship, islands, islandLoads: new Map(), walkIn };
     })();
@@ -2271,6 +2272,7 @@ async function initCore(runtimeContext) {
       if (!obj.geometry.boundsTree) obj.geometry.computeBoundsTree();
       meshes.push(obj);
       if (MAP_NOT_GROUND.has(obj.name)) return;
+      if (obj.userData.walkInProp) return;   // (a walk-in house's furniture: walked round — walkInHouses.js)
       let o = obj;
       while (o && !o.userData.mapObject) o = o.parent;
       const file = o?.userData.mapObject?.modelFile ?? '';

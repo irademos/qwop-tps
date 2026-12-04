@@ -251,7 +251,7 @@ export function installTownReactions(T, ctx) {
         }
         // Keep up: a spot behind the player
         const d = dist2(n.x, n.z, p.x, p.z);
-        if (T.rooms.roomAt(n.x, n.z) !== T.rooms.roomAt(p.x, p.z)) {
+        if (T.rooms.roomAt(n.x, n.z) !== T.rooms.roomAt(p.x, p.z, p.y)) {
           // (the player's gone in / out of a house: after them, through the door)
           chase(n, p.x, p.z, dt, false);
         } else if (d > FOLLOW_GAP + 1) {

@@ -7,8 +7,10 @@ For each selected prop (a mesh, a group, or a linked collection instance) it:
      shop_<name>  (only when the house is a shop: awning, counter, crates, sign…), with custom
      properties  marker = "prop" | "slot" | "shop"  and  kind = "<name>";
   2. makes the prop a child of that Empty, so moving / turning the Empty moves the prop;
-  3. moves the prop into a "preview" collection that's left out of the glTF export, so only
-     the Empty is exported — the game puts its own copy of the prop there.
+  3. with "Export the prop with the house" on (the default), leaves the prop where it is, so it
+     is exported under its Empty and the game shows it exactly as placed (a shop_ one only on a
+     shop); off, moves it into a "preview" collection that's left out of the glTF export, so
+     only the Empty is exported and the game puts its own copy of the prop there.
 
 The Empty goes in the prop's own collection (and under the prop's parent, if it had one —
 e.g. the house), so it's exported with the house.
@@ -20,12 +22,15 @@ the options; click OK. Ctrl+Z undoes.
 
 Retyping: select marker Empties made earlier (alone or with new props) and run it with
 another Marker type — prop_bed → shop_bed etc.; they're renamed and their `marker` changed.
+Markers made earlier with their props in "preview": select them and run it with "Export the
+prop with the house" on — their props come back out of "preview" (and are exported).
 
 Naming: the kind comes from the prop's name — "Bed", "bed.001", "Wooden Bed" → bed / bed /
 wooden_bed. Rename props first if you want a different kind.
 
 Exporting (File ▸ Export ▸ glTF 2.0), under Include:
   - tick  Renderable Objects  (leaves out the preview collection — it's set not to render)
+    (or, with every prop exported, leave it unticked — nothing's in "preview")
   - tick  Custom Properties   (exports marker / kind on each Empty)
 """
 
@@ -108,6 +113,11 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
         description="Put the Empty at the bottom middle of the prop (off: at the prop's origin)",
         default=True,
     )
+    export_prop: bpy.props.BoolProperty(
+        name="Export the prop with the house",
+        description="Keep the prop in the export, under its Empty — the game shows it as placed (off: into the non-exported 'preview' collection, the game puts its own copy there)",
+        default=True,
+    )
     yaw_only: bpy.props.BoolProperty(
         name="Turn only (no tilt)",
         description="Copy only the prop's turn about the up axis to the Empty (off: its full rotation)",
@@ -125,6 +135,7 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
     def draw(self, _context):
         layout = self.layout
         layout.prop(self, "marker", expand=True)
+        layout.prop(self, "export_prop")
         layout.prop(self, "on_floor")
         layout.prop(self, "yaw_only")
 
@@ -143,6 +154,24 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
                 obj.name = f"{self.marker}_{kind}"
                 retyped += 1
 
+        # Markers selected, exporting props: their props back out of "preview"
+        restored = 0
+        if self.export_prop:
+            for obj in context.selected_objects:
+                if not is_marker(obj):
+                    continue
+                homes = [c for c in obj.users_collection if c != preview] or [scene.collection]
+                for child in obj.children:
+                    if preview not in child.users_collection:
+                        continue
+                    for o in (child, *child.children_recursive):
+                        if preview in o.users_collection:
+                            preview.objects.unlink(o)
+                        if homes[0] not in o.users_collection:
+                            homes[0].objects.link(o)
+                        o.hide_render = False
+                    restored += 1
+
         props = []
         for obj in context.selected_objects:
             if is_marker(obj) or preview in obj.users_collection:
@@ -151,8 +180,10 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
                 continue  # part of another selected prop — goes with it
             props.append(obj)
         if not props:
-            if retyped:
-                self.report({"INFO"}, f"Retyped {retyped} marker(s) to {self.marker}_")
+            if retyped or restored:
+                done = [f"retyped {retyped} marker(s) to {self.marker}_"] if retyped else []
+                done += [f"brought {restored} prop(s) back from preview"] if restored else []
+                self.report({"INFO"}, "; ".join(done).capitalize())
                 return {"FINISHED"}
             self.report({"WARNING"}, "No props to mark (props already in 'preview' are skipped; markers already of this type too)")
             return {"CANCELLED"}
@@ -189,11 +220,13 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
 
         context.view_layer.update()
 
-        # Pass 2: each prop under its Empty, where it was, in the preview collection
+        # Pass 2: each prop under its Empty, where it was (not exported: in the preview collection)
         for obj, empty, mw in pairs:
             obj.parent = empty
             obj.matrix_parent_inverse = Matrix.Identity(4)
             obj.matrix_world = mw
+            if self.export_prop:
+                continue
             for o in (obj, *obj.children_recursive):
                 for c in list(o.users_collection):
                     c.objects.unlink(o)
@@ -206,6 +239,7 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
         context.view_layer.objects.active = pairs[-1][1]
 
         extra = f", retyped {retyped}" if retyped else ""
+        extra += f", brought {restored} back from preview" if restored else ""
         self.report({"INFO"}, f"Made {len(pairs)} {self.marker}_ marker(s){extra}")
         return {"FINISHED"}
 
