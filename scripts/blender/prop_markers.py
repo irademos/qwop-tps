@@ -40,6 +40,13 @@ def kind_of(name):
     return base or "prop"
 
 
+def ancestors(obj):
+    p = obj.parent
+    while p is not None:
+        yield p
+        p = p.parent
+
+
 def is_marker(obj):
     return obj.type == "EMPTY" and obj.instance_type != "COLLECTION" and (
         obj.get("marker") in ("prop", "slot") or re.match(r"^(prop|slot)_", obj.name)
@@ -113,7 +120,7 @@ class OBJECT_OT_prop_markers(bpy.types.Operator):
         for obj in context.selected_objects:
             if is_marker(obj) or preview in obj.users_collection:
                 continue  # a marker itself, or already done
-            if any(p in selected for p in obj.parent_recursive):
+            if any(p in selected for p in ancestors(obj)):
                 continue  # part of another selected prop — goes with it
             props.append(obj)
         if not props:
