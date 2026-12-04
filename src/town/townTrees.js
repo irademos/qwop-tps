@@ -12,6 +12,12 @@
 // split log go to everyone (`tree` op, the host passes it on); each game plays the rest itself.
 // Story mode reuses all of this on Tree Island's trees (storyMode.js — a stand-in `F` for `T`);
 // chopTipNear / chopNear chop without a swing (a Chop button when there's no gyro).
+//
+// Auto-chop (Town only — needs ctx.isSwordInHand): the player's first hit on a standing tree
+// starts it. Once that tree is down and its logs are out, the player is run up beside each log
+// in turn (nearest first), then to the nearest standing tree, and so on — they still swing the
+// sword themselves. Walking themselves (isSteering), putting the sword away, a full bag, a room,
+// the cart / canoe or going down stops it (updateAutoChop).
 import * as THREE from 'three';
 import { measureTrunk as measureTrunkOf } from '../environment/treeTrunks.js';
 import { WOOD_LOG_GEO, woodLogMaterials } from '../items/woodLog.js';
@@ -25,6 +31,10 @@ const HIT_GAP_S = 0.45;        // s between two hits that count on one tree / lo
 const SHAKE_S = 0.8;           // s a hit's shake lasts
 const GRAVITY = 9.8;
 const CHIP_POOL = 60;
+const AUTO_RUN_SPEED = 6;      // m/s the player is run between logs / trees while auto-chopping
+const AUTO_TREE_RANGE = 45;    // m — the furthest next tree it runs to
+const AUTO_STUCK_S = 2.5;      // s without getting closer: stopped
+const AUTO_TURN_S = 0.6;       // s spent turning to face what's there on arriving
 
 const _v = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -40,6 +50,8 @@ export function installTownTrees(T, ctx) {
   const halves = [];           // a split log's two halves flying apart
   let logHitAt = -1;
   let youngNoteAt = -1;
+  // Auto-chop: { tree, phase: 'chop' | 'walkLog' | 'walkTree', goal, stuckD, stuckAt, faceUntil } | null
+  let auto = null;
 
   const notchMat = new THREE.MeshStandardMaterial({ color: 0xd9b57c, roughness: 1 });
   const chipMat = new THREE.MeshStandardMaterial({ color: 0xd9b57c, roughness: 1 });
@@ -156,6 +168,7 @@ export function installTownTrees(T, ctx) {
     t.hitAt = T.simT;
     t.hits += 1;
     ctx.playSfx('chop');
+    if (ctx.isSwordInHand?.() && ctx.autoWalk && (!auto || auto.tree !== t)) auto = { tree: t, phase: 'chop', goal: null };
     // the notch: on the side first hit, cut deeper with every hit
     const gy = t.gy;
     if (!t.notch) {
@@ -407,8 +420,105 @@ export function installTownTrees(T, ctx) {
       default:
     }
   };
+  // ── Auto-chop: run the player to the felled tree's logs, then to the next tree ──
+  const stopAuto = () => { auto = null; };
+  const nearestLog = (p) => {
+    let best = null;
+    let bd = Infinity;
+    for (const log of auto.tree.logs) {
+      const d = dist2(log.x, log.z, p.x, p.z);
+      if (d < bd) { bd = d; best = log; }
+    }
+    return best;
+  };
+  const nearestStanding = (p) => {
+    let best = null;
+    let bd = AUTO_TREE_RANGE;
+    for (const t of trees) {
+      if (!t.object || t.state !== 'standing') continue;
+      const d = dist2(t.bx, t.bz, p.x, p.z);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best;
+  };
+  // (beside a log, on the player's side of it, or by a trunk on the player's side)
+  const logSpot = (log, p) => {
+    let nx = -log.dz;
+    let nz = log.dx;
+    if ((p.x - log.x) * nx + (p.z - log.z) * nz < 0) { nx = -nx; nz = -nz; }
+    const off = log.r + 0.75;
+    return { x: log.x + nx * off, z: log.z + nz * off, fx: log.x, fz: log.z, log };
+  };
+  const treeSpot = (t, p) => {
+    measureTrunk(t);
+    let dx = p.x - t.cx;
+    let dz = p.z - t.cz;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l;
+    dz /= l;
+    const off = t.r + 0.8;
+    return { x: t.cx + dx * off, z: t.cz + dz * off, fx: t.cx, fz: t.cz };
+  };
+  const setGoal = (phase, goal) => {
+    auto.phase = phase;
+    auto.goal = goal;
+    auto.stuckD = Infinity;
+    auto.stuckAt = T.simT;
+  };
+  const updateAutoChop = (dt) => {
+    if (!auto) return;
+    if (!T.active || !T.ready || ctx.isSteering?.() || !ctx.isSwordInHand?.() || T.inRoom || T.jail
+      || T.inCart?.() || T.inCanoe?.() || ctx.isPlayerDead?.()) { stopAuto(); return; }
+    if (T.bagRoom() <= 0) { T.bagFullNote(); stopAuto(); return; }
+    const p = T.playerPos();
+    const t = auto.tree;
+    if (auto.phase === 'chop') {
+      // waiting by the tree for the player to fell it (a felled tree's logs come once it's lain)
+      if (auto.faceUntil > T.simT && auto.goal) ctx.turnPlayerToward?.(auto.goal.fx - p.x, auto.goal.fz - p.z, dt);
+      if (t.state === 'standing' || t.state === 'falling' || t.state === 'lying') return;
+      if (t.state === 'growing') { stopAuto(); return; }
+      auto.goal = null; // (down and its logs out: on to them)
+    }
+    if (auto.phase === 'walkLog' && auto.goal && !t.logs.includes(auto.goal.log)) auto.goal = null;
+    if (auto.phase === 'chop' || auto.phase === 'walkLog') {
+      if (auto.phase === 'walkLog' && auto.goal?.arrived) {
+        if (auto.faceUntil > T.simT) ctx.turnPlayerToward?.(auto.goal.fx - p.x, auto.goal.fz - p.z, dt);
+        return; // (by the log: the player splits it)
+      }
+      if (!auto.goal) {
+        const log = nearestLog(p);
+        if (log) setGoal('walkLog', logSpot(log, p));
+        else {
+          const next = nearestStanding(p);
+          if (!next) { stopAuto(); return; }
+          auto.tree = next;
+          setGoal('walkTree', treeSpot(next, p));
+        }
+      }
+    }
+    if (auto.phase === 'walkTree' && auto.tree.state !== 'standing') {
+      const next = nearestStanding(p);
+      if (!next) { stopAuto(); return; }
+      auto.tree = next;
+      setGoal('walkTree', treeSpot(next, p));
+    }
+    const g = auto.goal;
+    if (!g || g.arrived) return;
+    const d = dist2(p.x, p.z, g.x, g.z);
+    if (d <= 0.25) {
+      g.arrived = true;
+      auto.faceUntil = T.simT + AUTO_TURN_S;
+      if (auto.phase === 'walkTree') auto.phase = 'chop';
+      return;
+    }
+    if (d < auto.stuckD - 0.15) { auto.stuckD = d; auto.stuckAt = T.simT; }
+    else if (T.simT - auto.stuckAt > AUTO_STUCK_S) { stopAuto(); return; }
+    ctx.autoWalk((g.x - p.x) / d, (g.z - p.z) / d, Math.min(AUTO_RUN_SPEED * dt, d), dt);
+  };
+
   const updateTrees = (dt) => {
     if (!group) return;
+    updateAutoChop(dt);
     for (const t of active) updateTree(t, dt);
     // logs pop up out of the ground
     for (const t of trees) {
@@ -425,6 +535,7 @@ export function installTownTrees(T, ctx) {
 
   // ── Leaving Town: every tree back as it was ──
   const resetTrees = () => {
+    stopAuto();
     for (const t of trees) {
       if (!t.object || !t.q0) continue;
       pose(t);
@@ -509,5 +620,6 @@ export function installTownTrees(T, ctx) {
   };
   const treeInfo = (id) => { const t = byId.get(String(id)); return t ? info(t) : null; };
 
-  Object.assign(T, { buildTrees, handleTreeNet, resetTrees, tryChop, updateTrees, chopTipNear, chopNear, standingTreeNear, treeInfo });
+  Object.assign(T, { buildTrees, handleTreeNet, resetTrees, tryChop, updateTrees, chopTipNear, chopNear, standingTreeNear, treeInfo,
+    autoChopping: () => !!auto, stopAutoChop: stopAuto });
 }

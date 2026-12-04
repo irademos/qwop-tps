@@ -11849,6 +11849,15 @@ async function initCore(runtimeContext) {
       playerControls.yaw += dYaw * Math.min(1, dt * 5);
       _duelCamLastYaw = playerControls.yaw;
     },
+    // Turn the player (camera and body) toward (dirX, dirZ) — Town's auto-chop facing a log / tree
+    turnPlayerToward: (dirX, dirZ, dt) => {
+      if (!playerControls || !(Math.abs(dirX) + Math.abs(dirZ) > 1e-4)) return;
+      const dYaw = ((Math.atan2(dirX, dirZ) - playerControls.yaw + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
+      playerControls.yaw += dYaw * Math.min(1, dt * 8);
+      _duelCamLastYaw = playerControls.yaw;
+    },
+    // The sword in hand (Town's auto-chop stops when it's put away)
+    isSwordInHand: () => _heldWeaponId() === FOAM_SWORD_ITEM_ID,
     // The player is moving themselves (joystick — on screen or the phone's — or WASD)
     isSteering: () => !!playerControls && (playerControls.joystickForce > 0.1
       || ['w', 'a', 's', 'd'].some((k) => playerControls.keysPressed.has(k))),

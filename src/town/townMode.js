@@ -69,6 +69,7 @@
 //   setRoadLampsLit(level 0 … 1)
 //   teleport(x, z, yaw), revivePlayer(x, z, yaw), setPositionConstraint(fn | null),
 //   autoWalk(dirX, dirZ, step, dt) (the first day's guide walking the player), isSteering()
+//   turnPlayerToward(dirX, dirZ, dt), isSwordInHand() (auto-chop — townTrees.js)
 //   setTimeOfDay('day' | 'night'), setSunHour(h | null, nightLevel) (the sun's place in the sky,
 //   how far into twilight it is), showBanner(title, sub, ms)
 //   spawnFighter({ x, z, yaw, url, hearts, swingChance, gear, name }) → EnemyPlayer,
