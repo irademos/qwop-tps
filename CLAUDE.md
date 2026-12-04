@@ -80,7 +80,7 @@ docs/              # this guide's detail (below)
 | [`docs/areas/showdown.md`](docs/areas/showdown.md) | Stages + routes, the village, shop, characters / bosses / Pemberton, open roam, voyage, Endless, Classic, start screen + tutorial, pause |
 | [`docs/areas/multiplayer.md`](docs/areas/multiplayer.md) | Lobby + duels, battles, pickups, protocol, stats + leaderboards, Firebase layout |
 | [`docs/areas/town.md`](docs/areas/town.md) | Town mode core: layout, townsfolk, economy, rooms, homes, law, bandits + raids, the shared town, the book, lights, lantern, voices, HUD |
-| [`docs/areas/town-activities.md`](docs/areas/town-activities.md) | Fishing, trees, farming, diving, canoe, cart, broom, chickens, octopus, ruins, the guest's sea start |
+| [`docs/areas/town-activities.md`](docs/areas/town-activities.md) | Fishing, trees, farming, diving, canoe, cart, broom, chickens, octopus, sea monster, ruins, the guest's sea start |
 | [`docs/areas/town-quests.md`](docs/areas/town-quests.md) | Quest runner + beats, the first day, job branches (wizard, fisher…), night defense, job songs, guidance markers |
 | [`docs/areas/story-and-islands.md`](docs/areas/story-and-islands.md) | Story mode, Tree Island streaming, the giant |
 | [`docs/areas/world.md`](docs/areas/world.md) | Maps / ground height, shadows + the moving sun, birds, eye fish, road lights, adding props |

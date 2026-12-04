@@ -301,7 +301,7 @@ export function installTownOctopus(T, ctx) {
   };
   // (something to fight it with: the sword, the bow or the wand)
   const canCome = () => T.inCanoe() && T.isNight && !!ctx.hasWeapon?.() && !ctx.isPlayerDead() && !T.canoeHasPassenger?.() && !T.questJobActive?.()
-    && !T.fishing && !T.jail && !T.inRoom && !T.sequence;
+    && !T.fishing && !T.jail && !T.inRoom && !T.sequence && !T.seaMonsterActive?.();
 
   const updateOctopus = (dt) => {
     // The dice
