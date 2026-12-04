@@ -323,6 +323,12 @@ const SUN_LOW_AMBIENT = 0.45; // ambient at the horizon (× the day's)
 const SUN_LOW_SKY = 0.4;      // sky brightness at the horizon
 // The sea / lakes' brightness at night (× the day's): mostly dark, not black
 const WATER_NIGHT_BRIGHTNESS = 0.22;
+// Retro pixels (Settings → Retro Pixels, a slider): `displaySettings.retroPixels` = how many
+// pixels the 3D view renders across its shorter side whatever the screen (0 = off; the slider's
+// stops are RETRO_PIXEL_STEPS in settingsPanel.js), and the canvas is scaled up with `image-rendering: pixelated` — chunky
+// pixels, and far fewer pixels to shade (a big saving on phones / TVs). The DOM HUD stays sharp
+const RETRO_PIXEL_DEFAULT = 270; // (a saved `true` from the old on / off toggle)
+const RETRO_PIXEL_MAX = 1080;
 const PERFORMANCE_PROFILE_CAPS = {
   low: 1.0,
   mid: 1.5,
@@ -1491,7 +1497,7 @@ async function initCore(runtimeContext) {
   };
 
   const loadDisplaySettings = () => {
-    const defaults = { mode: 'auto', performanceMode: 'auto', highContrastMode: false, ...DISPLAY_PRESETS.day };
+    const defaults = { mode: 'auto', performanceMode: 'auto', highContrastMode: false, retroPixels: 0, ...DISPLAY_PRESETS.day };
     const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
     if (!raw) return defaults;
     try {
@@ -1525,6 +1531,9 @@ async function initCore(runtimeContext) {
   if (typeof displaySettings.highContrastMode !== 'boolean') {
     displaySettings.highContrastMode = false;
   }
+  if (displaySettings.retroPixels === true) displaySettings.retroPixels = RETRO_PIXEL_DEFAULT;
+  if (!(displaySettings.retroPixels > 0)) displaySettings.retroPixels = 0;
+  displaySettings.retroPixels = Math.min(RETRO_PIXEL_MAX, Math.round(displaySettings.retroPixels));
   if (displaySettings.mode === 'auto') {
     lastAutoMode = getAutoMode();
     applyPresetForMode(lastAutoMode);
@@ -1700,11 +1709,18 @@ async function initCore(runtimeContext) {
     currentPerformanceTier = nextTier;
     optionalShadowsEnabled = !isLowEndTier(nextTier);
     if (renderer) {
+      const retroRows = displaySettings.retroPixels;
+      const retro = retroRows > 0;
       const pixelRatioCap = getPixelRatioCapForTier(nextTier);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+      renderer.setPixelRatio(retro
+        ? Math.min(1, retroRows / Math.max(1, Math.min(window.innerWidth, window.innerHeight)))
+        : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+      renderer.domElement.style.imageRendering = retro ? 'pixelated' : '';
       const lowEnd = isLowEndTier(nextTier);
       renderer.shadowMap.enabled = !lowEnd;
-      renderer.shadowMap.type = lowEnd ? THREE.BasicShadowMap : (nextTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap);
+      // (retro: hard-edged shadows suit the pixels and cost less)
+      renderer.shadowMap.type = (lowEnd || retro) ? THREE.BasicShadowMap
+        : (nextTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap);
     }
     if (dirLight) {
       const lowEnd = isLowEndTier(nextTier);
@@ -1734,6 +1750,21 @@ async function initCore(runtimeContext) {
       displaySettings.performanceMode = value;
       saveDisplaySettings();
       applyRendererPerformanceSettings();
+      updateSettingsUI();
+      return;
+    }
+    if (key === 'retroPixels') {
+      const rows = Number(value) > 0 ? Math.min(RETRO_PIXEL_MAX, Math.round(Number(value))) : 0;
+      const wasOn = displaySettings.retroPixels > 0;
+      displaySettings.retroPixels = rows;
+      saveDisplaySettings();
+      applyRendererPerformanceSettings();
+      // (the pixel ratio only takes effect on a resize; turning it on / off changes the shadow
+      // type, which needs the materials recompiled — not on every slider step)
+      renderer?.setSize(window.innerWidth, window.innerHeight);
+      if (wasOn !== rows > 0) {
+        scene?.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+      }
       updateSettingsUI();
       return;
     }

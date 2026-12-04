@@ -5,6 +5,18 @@ import {
 import { clearCacheAndReload } from '../core/appUpdate.js';
 import { isHitFeelEnabled, setHitFeelEnabled } from '../combat/hitFeel.js';
 const TAB_KEY = 'settings:lastTab';
+// Retro Pixels slider stops: pixels across the 3D view's shorter side (0 = off) — left to right
+// from off to the chunkiest
+const RETRO_PIXEL_STEPS = [0, 720, 540, 400, 320, 270, 220, 180, 140, 100];
+const retroPixelLabel = (rows) => (rows > 0 ? `${rows}p` : 'Off');
+const retroPixelStepIndex = (rows) => {
+  if (!(rows > 0)) return 0;
+  let best = 1;
+  for (let i = 1; i < RETRO_PIXEL_STEPS.length; i++) {
+    if (Math.abs(RETRO_PIXEL_STEPS[i] - rows) < Math.abs(RETRO_PIXEL_STEPS[best] - rows)) best = i;
+  }
+  return best;
+};
 
 const TABS = [
   { id: 'profile', label: 'Profile' },
@@ -425,6 +437,13 @@ function buildDisplayPanel() {
     return { field, input, valueLabel };
   };
 
+  // Retro Pixels: Off, then fewer and fewer pixels across the screen's shorter side (chunkier,
+  // and faster) — the stops of `displaySettings.retroPixels` (applied in bootstrapGameApp.js)
+  const retroField = createRangeField({ id: 'settings-display-retro', label: 'Retro Pixels', min: 0, max: RETRO_PIXEL_STEPS.length - 1, step: 1 });
+  const retroHint = createElement('div', 'settings-muted');
+  retroHint.textContent = 'Chunky low-res pixel look. Further right is chunkier, and faster on slow devices.';
+  retroField.field.append(retroHint);
+
   const audioSectionTitle = createElement('h3', 'settings-section-title', 'Audio');
   const musicVolumeField = createRangeField({ id: 'settings-audio-music', label: 'Music Volume', min: 0, max: 1, step: 0.05 });
   const sfxVolumeField = createRangeField({ id: 'settings-audio-sfx', label: 'SFX Volume', min: 0, max: 1, step: 0.05 });
@@ -477,6 +496,7 @@ function buildDisplayPanel() {
     gyroGroup,
     gyroRecalGroup,
     highContrastGroup,
+    retroField.field,
     hitFeelGroup,
     cameraSectionTitle,
     ...CAMERA_CONTROLS.map(({ key }) => cameraFields[key].field),
@@ -496,6 +516,8 @@ function buildDisplayPanel() {
     gyroRecalBtn,
     gyroRecalGroup,
     highContrastToggle,
+    retroSlider: retroField.input,
+    retroValue: retroField.valueLabel,
     cameraFields,
     cameraCopyButton
   };
@@ -1377,6 +1399,14 @@ function bindEvents() {
     });
   }
 
+  if (elements.displayFields?.retroSlider) {
+    elements.displayFields.retroSlider.addEventListener('input', (event) => {
+      const rows = RETRO_PIXEL_STEPS[Number(event.target.value)] ?? 0;
+      elements.displayFields.retroValue.textContent = retroPixelLabel(rows);
+      context.appState?.setDisplaySetting?.('retroPixels', rows);
+    });
+  }
+
   if (elements.displayFields?.highContrastToggle) {
     elements.displayFields.highContrastToggle.addEventListener('change', (event) => {
       context.appState?.setDisplaySetting?.('highContrastMode', event.target.checked);
@@ -1517,6 +1547,11 @@ export function updateUI() {
     }
     if (elements.displayFields.highContrastToggle) {
       elements.displayFields.highContrastToggle.checked = Boolean(displaySettings?.highContrastMode);
+    }
+    if (elements.displayFields.retroSlider) {
+      const rows = Number(displaySettings?.retroPixels) || 0;
+      elements.displayFields.retroSlider.value = `${retroPixelStepIndex(rows)}`;
+      elements.displayFields.retroValue.textContent = retroPixelLabel(rows);
     }
     if (elements.displayFields.gyroToggle && !elements.displayFields.gyroToggle.disabled) {
       const gyroActive = Boolean(window.playerControls?.gyroActive);
