@@ -83,7 +83,7 @@
 //   refreshButtons() (something grabbed / dropped: the Block bar is / stops being its mode — the hose's 💧 Water)
 //   getShip() → the map's pirate ship { holder, anchor, deck, model, box } | null, spawnBomber({ x, y, z, url,
 //   hearts, bombDamage }) → BombThrowerEnemy, setCanoeWeapon('sword' | 'oar' | 'rod'), spawnArcher({ x, y, z, url, hearts }) — the fisher's pirates (townPirates.js)
-//   getPlayerBlock() → { blocking, blade: [Vector3] }, blockFlash(), hurtPlayer(n), weaponBusy(), hasWeapon() — the night octopus (townOctopus.js)
+//   getPlayerBlock() → { blocking, blade: [Vector3], bubble, shield(attacker, damage) }, blockFlash(), hurtPlayer(n), weaponBusy(), hasWeapon() — the night octopus (townOctopus.js), the sea monster (townSeaMonster.js)
 //   net (townNet.js, or null): start(), stop(), isOn(), ready(), isHost(), id(), hostId(),
 //   peerIds(), send(to, data), broadcast(data), loadRoomState(), saveRoomState(state),
 //   roomId(), canSave(), playerCount(), sendBounty(to, coins)
@@ -124,6 +124,7 @@ import { installTownFarming } from './townFarming.js';
 import { installTownCanoe } from './townCanoe.js';
 import { installTownPirates } from './townPirates.js';
 import { installTownOctopus } from './townOctopus.js';
+import { installTownSeaMonster } from './townSeaMonster.js';
 import { installTownChickens } from './townChickens.js';
 import { installTownCart } from './townCart.js';
 import { installTownDrive } from './townDrive.js';
@@ -869,6 +870,7 @@ export function createTownMode(ctx) {
     T.resetCanoe(); // (out of it before the town's gear is put back: its oar goes away)
     T.resetPirates(); // (the pirate ship back at its anchor — the fisher's golden fish)
     T.resetOctopus(); // (the night octopus gone)
+    T.resetSeaMonster(); // (the night sea monster gone — townSeaMonster.js)
     T.resetChickens(); // (the flock taken down — townChickens.js)
     T.resetCart();
     T.resetDrive();
@@ -1008,6 +1010,7 @@ export function createTownMode(ctx) {
     T.updateAccount(dt); // (a guest asked to sign up and keep their town — townAccount.js)
     T.updatePirates(dt);
     T.updateOctopus(dt);
+    T.updateSeaMonster(dt);
     T.updateDrive(dt);
     T.updateCooking(dt);
     T.updateElixir(dt);
@@ -1039,6 +1042,9 @@ export function createTownMode(ctx) {
     // (the night octopus holding the canoe — townOctopus.js: only while it reels from a block)
     const octo = T.octopusSwordHit(tip, swingId);
     if (octo) return octo;
+    // (the night sea monster — townSeaMonster.js: only while it reels from a block)
+    const mon = T.seaMonsterSwordHit(tip, swingId);
+    if (mon) return mon;
     // (a chicken — townChickens.js: one hit and it's a drumstick)
     const hen = T.chickenSwordHit(tip, swingId);
     if (hen) return hen;
@@ -1105,6 +1111,7 @@ export function createTownMode(ctx) {
   installTownCanoe(T, ctx);
   installTownPirates(T, ctx);
   installTownOctopus(T, ctx);
+  installTownSeaMonster(T, ctx);
   installTownChickens(T, ctx);
   installTownCart(T, ctx);
   installTownDrive(T, ctx);
@@ -1246,6 +1253,8 @@ export function createTownMode(ctx) {
       for (const at of T.questThreats()) if (T.distToPlayer(at) < range) out.push(at);
       // (the night octopus at the canoe — townOctopus.js)
       for (const at of T.octopusThreats()) if (T.distToPlayer(at) < range) out.push(at);
+      // (the night sea monster after the player — townSeaMonster.js)
+      for (const at of T.seaMonsterThreats()) if (T.distToPlayer(at) < range) out.push(at);
       return out;
     },
     // Someone talking with the player in the talk box — the canoe / broom / cart halt meanwhile
@@ -1270,6 +1279,8 @@ export function createTownMode(ctx) {
     wantsLantern: () => !!(T.active && T.ready && T.lantern),
     // 0 day … 1 night (twilight in between)
     nightLevel: () => (T.active ? T.nightLevel : 0),
+    // The night sea monster is out (townSeaMonster.js): the eye fish stay away meanwhile
+    seaMonsterOut: () => !!(T.active && T.seaMonsterActive?.()),
     // A job under way (townQuests.js — not the first day's goals): songs play meanwhile
     jobActive: () => !!(T.active && T.ready && T.questJobActive?.()),
     jobSongs: () => !!(T.active && T.ready && (T.questSongs?.() || T.defenseFighting())),

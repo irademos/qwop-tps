@@ -9633,13 +9633,14 @@ async function initCore(runtimeContext) {
   };
 
   // Eye fish (src/environment/eyeFish.js): pairs peeking out of the water like eyes — Town at night
+  // (not while the sea monster is out in their place — townSeaMonster.js)
   const eyeFish = createEyeFish({
     scene,
     waterY: (x, z) => _activeMap?.water?.(x, z) ?? null,
     waterDepth: (x, z) => _waterDepthAt(x, z),
   });
   window.eyeFish = eyeFish; // (dev console)
-  const _eyeFishWanted = () => !!(town?.isActive() && !town.isIndoors() && town.nightLevel() >= 0.5);
+  const _eyeFishWanted = () => !!(town?.isActive() && !town.isIndoors() && town.nightLevel() >= 0.5 && !town.seaMonsterOut?.());
 
   // The giant troll of Tree Island (src/characters/giant.js): wanders the island while it's loaded
   // (the island town map), each footfall shaking the camera like a bomb by distance (hitFeel
@@ -12088,6 +12089,10 @@ async function initCore(runtimeContext) {
       blocking: !!window.phoneSwordGyro?.blocking && !window.isPlayerStaggered?.() && isInventoryItemEquipped(FOAM_SWORD_ITEM_ID)
         && !_wandActive && !_rodActive && !_oarActive,
       blade: window.phoneSwordBladePoints ?? null,
+      // (the sea monster — townSeaMonster.js: a bubble stops its arm; so does the shield facing it,
+      // which takes the wear — `attacker` { position })
+      bubble: isPlayerBubbleActive(),
+      shield: (attacker, damage) => window.tryBlockLocalPlayerHitWithShield?.({ attackerModel: attacker, damage }) ?? false,
     }),
     blockFlash: () => {
       window._pswShowBlockFlash?.('player');
