@@ -394,6 +394,15 @@ function buildDisplayPanel() {
   const highContrastHint = createElement('div', 'settings-muted');
   highContrastHint.textContent = 'Boosts object contrast and lighting for better daytime phone visibility.';
   highContrastGroup.append(highContrastLabel, highContrastToggle, highContrastHint);
+  const retroGroup = createElement('div', 'settings-field');
+  const retroLabel = createElement('label', 'settings-label', 'Retro Pixels');
+  retroLabel.setAttribute('for', 'settings-display-retro');
+  const retroToggle = createElement('input', 'settings-checkbox');
+  retroToggle.id = 'settings-display-retro';
+  retroToggle.type = 'checkbox';
+  const retroHint = createElement('div', 'settings-muted');
+  retroHint.textContent = 'Chunky low-res pixel look. Also much faster on slow devices.';
+  retroGroup.append(retroLabel, retroToggle, retroHint);
   // Hit shake & freeze (src/combat/hitFeel.js — saved straight to localStorage `sq:hitFeel`)
   const hitFeelGroup = createElement('div', 'settings-field');
   const hitFeelLabel = createElement('label', 'settings-label', 'Hit Shake & Freeze');
@@ -477,6 +486,7 @@ function buildDisplayPanel() {
     gyroGroup,
     gyroRecalGroup,
     highContrastGroup,
+    retroGroup,
     hitFeelGroup,
     cameraSectionTitle,
     ...CAMERA_CONTROLS.map(({ key }) => cameraFields[key].field),
@@ -496,6 +506,7 @@ function buildDisplayPanel() {
     gyroRecalBtn,
     gyroRecalGroup,
     highContrastToggle,
+    retroToggle,
     cameraFields,
     cameraCopyButton
   };
@@ -1377,6 +1388,12 @@ function bindEvents() {
     });
   }
 
+  if (elements.displayFields?.retroToggle) {
+    elements.displayFields.retroToggle.addEventListener('change', (event) => {
+      context.appState?.setDisplaySetting?.('retroPixels', event.target.checked);
+    });
+  }
+
   if (elements.displayFields?.highContrastToggle) {
     elements.displayFields.highContrastToggle.addEventListener('change', (event) => {
       context.appState?.setDisplaySetting?.('highContrastMode', event.target.checked);
@@ -1517,6 +1534,9 @@ export function updateUI() {
     }
     if (elements.displayFields.highContrastToggle) {
       elements.displayFields.highContrastToggle.checked = Boolean(displaySettings?.highContrastMode);
+    }
+    if (elements.displayFields.retroToggle) {
+      elements.displayFields.retroToggle.checked = Boolean(displaySettings?.retroPixels);
     }
     if (elements.displayFields.gyroToggle && !elements.displayFields.gyroToggle.disabled) {
       const gyroActive = Boolean(window.playerControls?.gyroActive);

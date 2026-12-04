@@ -323,6 +323,10 @@ const SUN_LOW_AMBIENT = 0.45; // ambient at the horizon (× the day's)
 const SUN_LOW_SKY = 0.4;      // sky brightness at the horizon
 // The sea / lakes' brightness at night (× the day's): mostly dark, not black
 const WATER_NIGHT_BRIGHTNESS = 0.22;
+// Retro pixels (Settings → Retro Pixels): the 3D view renders at about this many pixel rows
+// whatever the screen, and the canvas is scaled up with `image-rendering: pixelated` — chunky
+// pixels, and far fewer pixels to shade (a big saving on phones / TVs). The DOM HUD stays sharp
+const RETRO_PIXEL_ROWS = 270;
 const PERFORMANCE_PROFILE_CAPS = {
   low: 1.0,
   mid: 1.5,
@@ -1491,7 +1495,7 @@ async function initCore(runtimeContext) {
   };
 
   const loadDisplaySettings = () => {
-    const defaults = { mode: 'auto', performanceMode: 'auto', highContrastMode: false, ...DISPLAY_PRESETS.day };
+    const defaults = { mode: 'auto', performanceMode: 'auto', highContrastMode: false, retroPixels: false, ...DISPLAY_PRESETS.day };
     const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
     if (!raw) return defaults;
     try {
@@ -1524,6 +1528,9 @@ async function initCore(runtimeContext) {
   }
   if (typeof displaySettings.highContrastMode !== 'boolean') {
     displaySettings.highContrastMode = false;
+  }
+  if (typeof displaySettings.retroPixels !== 'boolean') {
+    displaySettings.retroPixels = false;
   }
   if (displaySettings.mode === 'auto') {
     lastAutoMode = getAutoMode();
@@ -1700,11 +1707,17 @@ async function initCore(runtimeContext) {
     currentPerformanceTier = nextTier;
     optionalShadowsEnabled = !isLowEndTier(nextTier);
     if (renderer) {
+      const retro = Boolean(displaySettings.retroPixels);
       const pixelRatioCap = getPixelRatioCapForTier(nextTier);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+      renderer.setPixelRatio(retro
+        ? Math.min(1, RETRO_PIXEL_ROWS / Math.max(1, window.innerHeight))
+        : Math.min(window.devicePixelRatio || 1, pixelRatioCap));
+      renderer.domElement.style.imageRendering = retro ? 'pixelated' : '';
       const lowEnd = isLowEndTier(nextTier);
       renderer.shadowMap.enabled = !lowEnd;
-      renderer.shadowMap.type = lowEnd ? THREE.BasicShadowMap : (nextTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap);
+      // (retro: hard-edged shadows suit the pixels and cost less)
+      renderer.shadowMap.type = (lowEnd || retro) ? THREE.BasicShadowMap
+        : (nextTier === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap);
     }
     if (dirLight) {
       const lowEnd = isLowEndTier(nextTier);
@@ -1734,6 +1747,16 @@ async function initCore(runtimeContext) {
       displaySettings.performanceMode = value;
       saveDisplaySettings();
       applyRendererPerformanceSettings();
+      updateSettingsUI();
+      return;
+    }
+    if (key === 'retroPixels') {
+      displaySettings.retroPixels = Boolean(value);
+      saveDisplaySettings();
+      applyRendererPerformanceSettings();
+      // (the pixel ratio only takes effect on a resize; the shadow type needs a recompile)
+      renderer?.setSize(window.innerWidth, window.innerHeight);
+      scene?.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
       updateSettingsUI();
       return;
     }
