@@ -2129,6 +2129,12 @@ async function initCore(runtimeContext) {
         styleReference: { lum: 0.322, lumStd: 0.151, sat: 0.234 },
       },
       home: { name: 'Brindlewick', at: { x: 0, z: 0 }, radius: 150 },
+      // TEMP (new house test — _placeTestProp): the new house model on open ground ≈ 28 m
+      // west of Town's start (clear of the map's trees), its door (the model's −Z side) toward it
+      testProps: [{
+        url: '/assets/props/test_house.glb?v=1', at: { x: -74.1, z: -46.6 }, yaw: -1.43,
+        tints: { tint_first_floor: '#b39b78', tint_second_floor: '#d9ccb0', tint_roof: '#8c4f3c' },
+      }],
       // Tree Island: south-west, out past the fishing spot (≈ 260 m of sea from its shore),
       // turned so its river's east mouth (pack ≈ (87.5, 20.3)) faces the town's piers
       // (the docks ≈ (−74, −99)) — the canoe paddles straight across into the river
@@ -2214,9 +2220,20 @@ async function initCore(runtimeContext) {
       // render. Without this, spawn heights sampled before the first frame hit the unscaled map
       // (too low) and stay cached for that cell — the player spawned underground until they moved.
       group.updateMatrixWorld(true);
+      // TEMP (new house test): MAPS `testProps` added before the meshes are collected, so
+      // they're solid / stood on like the map's own; set on the ground + their markers after
+      const testProps = [];
+      for (const prop of def.testProps ?? []) {
+        try {
+          testProps.push(await _placeTestProp(prop, group));
+        } catch (err) {
+          console.warn('[map] test prop failed to load:', prop.url, err);
+        }
+      }
       // Solid meshes (bullets / bombs stop at them) and the ones characters stand on.
       // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
       const { meshes, groundMeshes } = _collectMapMeshes(group, def.noGround);
+      testProps.forEach((place) => place.finish(groundMeshes));
       // Floating props with a deck to stand on (_floatingGroundHeight): their meshes and where
       // they are (world box, a little bigger: the swell moves them)
       const floatingGround = floating.filter((f) => Number.isFinite(f.deckMaxY)).map((f) => {
@@ -2250,6 +2267,54 @@ async function initCore(runtimeContext) {
     promise.catch(() => _loadedMaps.delete(key)); // let a later switch retry
     return promise;
   };
+
+  // TEMP (new house test): a MAPS `testProps` entry { url, at: { x, z } (world), yaw (rad),
+  // tints: { tint_<name>: '#rrggbb' } } — the GLB at `at` (the map's scale, like the editor's
+  // houses), its tint_* materials coloured; finish(), once the map's meshes are collected (their
+  // BVHs built — the terrain reads flat before that), sets it on the ground and puts a small box
+  // + facing stick at each prop_* / slot_* / shop_* Empty (glTF extras marker / kind —
+  // scripts/blender/prop_markers.py)
+  const TEST_MARKER_COLOURS = { prop: 0x4fc3f7, slot: 0xffd54f, shop: 0xff8a65 };
+  async function _placeTestProp(prop, group) {
+    const gltf = await new GLTFLoader().loadAsync(prop.url);
+    const model = gltf.scene;
+    const s = group.scale.x || 1;
+    const holder = new THREE.Group();
+    holder.name = 'testProp';
+    holder.position.set(prop.at.x / s, 0, prop.at.z / s);
+    holder.rotation.y = prop.yaw ?? 0;
+    holder.add(model);
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      const tint = prop.tints?.[o.material?.name];
+      if (tint) {
+        o.material = o.material.clone();
+        o.material.color.set(tint);
+      }
+    });
+    group.add(holder);
+    const finish = (groundMeshes) => {
+      const own = new Set();
+      holder.traverse((o) => own.add(o));
+      const ray = new THREE.Raycaster(new THREE.Vector3(prop.at.x, 500, prop.at.z), new THREE.Vector3(0, -1, 0));
+      const y = ray.intersectObjects(groundMeshes.filter((m) => !own.has(m)), false)[0]?.point.y ?? 0;
+      holder.position.y = y / s;
+      holder.updateMatrixWorld(true);
+      model.traverse((o) => {
+        const kind = o.userData?.marker;
+        if (!TEST_MARKER_COLOURS[kind]) return;
+        const mat = new THREE.MeshBasicMaterial({ color: TEST_MARKER_COLOURS[kind], transparent: true, opacity: 0.6, depthTest: false });
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), mat);
+        box.position.y = 0.15;
+        const stick = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.5), mat);
+        stick.position.set(0, 0.15, 0.4);   // (the Empty's +Z: the prop's front once exported)
+        box.renderOrder = stick.renderOrder = 10;
+        o.add(box, stick);
+      });
+      console.info('[map] test prop', prop.url, 'at', prop.at, 'ground', y.toFixed(2));
+    };
+    return { holder, finish };
+  }
 
   // A map's solid meshes (bullets / bombs stop at them) and the ones characters stand on.
   // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
