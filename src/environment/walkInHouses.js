@@ -39,7 +39,7 @@ export const WALK_IN_HOUSES = {
 };
 // The surfaces' textures (bump ?v= when one changes)
 const SURFACE_DIR = '/assets/props/house/textures/';
-const SURFACE_V = 1;
+const SURFACE_V = 2;
 const FRAME_OVER = 0.07;   // model units over the floor a split face reaches to be the door frame's
 const MARKER_TYPES = new Set(['prop', 'slot', 'shop']);
 const CAMERA_WALL_GAP = 0.35;   // m the follow camera keeps inside the walls
