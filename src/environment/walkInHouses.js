@@ -20,7 +20,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // upper storey's node and the door's marker (the doorway's middle, in the front wall)
 export const WALK_IN_HOUSES = {
   'house.glb': {
-    walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.2, doorTop: 2.1, doorHalfW: 0.42,
+    walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.231, doorTop: 2.98, doorHalfW: 0.62,
     cameraTop: 4.4, upper: 'home_upper', doorMarker: 'prop_door',
   },
 };
@@ -31,6 +31,7 @@ const WALL_KEEP = 0.25;         // m the player keeps off the walls and the furn
                                 // anywhere but the doorway puts them back — a long frame's step
                                 // can pass the thin walls and the eaves over them)
 const PROP_STEP_OVER = 0.15;   // m: a prop inside lower than this (a rug) is walked over, not round
+const DOOR_LEAF_OVERLAP = 0.07;   // model units the door's leaf reaches past the doorway's sides / top
 const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTeleported) — no wall check
 
 // Furniture's sizes till its model's in (metres, at a marker — its +X along the marker's local X):
@@ -267,9 +268,17 @@ export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
       prop.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       prepare?.(prop, h);
       h.root.add(prop);
-      // (stood on its marker: its box's bottom middle there, in the model's frame)
       prop.updateMatrixWorld(true);
       boxInFrame(prop, h.root, _box);
+      // The door's leaf fits the doorway (DOOR_LEAF_OVERLAP past its sides and top, into the frame)
+      if (m.kind === 'door') {
+        const { doorHalfW, doorTop } = h.spec;
+        prop.scale.x *= (doorHalfW * 2 + DOOR_LEAF_OVERLAP * 2) / Math.max(1e-3, _box.max.x - _box.min.x);
+        prop.scale.y *= (doorTop + DOOR_LEAF_OVERLAP - m.at.y) / Math.max(1e-3, _box.max.y - _box.min.y);
+        prop.updateMatrixWorld(true);
+        boxInFrame(prop, h.root, _box);
+      }
+      // (stood on its marker: its box's bottom middle there, in the model's frame)
       prop.position.x += m.at.x - (_box.min.x + _box.max.x) / 2;
       prop.position.y += m.at.y - _box.min.y;
       prop.position.z += m.at.z - (_box.min.z + _box.max.z) / 2;
