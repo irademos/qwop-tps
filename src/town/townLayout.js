@@ -68,9 +68,12 @@ export function installTownLayout(T, ctx) {
       return false;
     };
 
-    // The shop: the house nearest the middle whose model's front door is known (HOUSE_DOORS),
-    // the jail the nearest other house of the same model (nobody lives in either); the campfire
-    // a little way off the shop
+    // The market: the house nearest the middle whose model's front door is known (HOUSE_DOORS) —
+    // the market stalls by its door — the jail the nearest other house of the same model (nobody
+    // lives in it); the campfire a little way off the market. The shop: the walk-in house nearest
+    // the market (house.glb's shop tables — townRooms.js addPlaced(…, 'shop')); the market's house
+    // is a home then. No walk-in house to make one: the market's house is the shop (its room under
+    // the map), as before
     const offRoad = (i) => nav.kindAt(i) !== 2;
     // A house's front door: the spot just outside it, and the way out (null: model unknown, or
     // no walkable ground in front of it)
@@ -136,13 +139,13 @@ export function installTownLayout(T, ctx) {
       const doorway = { x: wall.x + normal.x * 0.08, z: wall.z + normal.z * 0.08 };
       return { door, doorway, out: d, exitYaw: Math.atan2(normal.x, normal.z), enterDist: spec.enter ?? null };
     };
-    const shopHouses = [];
+    const shopHouses = [];   // [the market's house, the jail]
     const byMiddle = [...buildings].sort((a, b2) => dist2(a.x, a.z, C.x, C.z) - dist2(b2.x, b2.z, C.x, C.z));
     const pickShopHouse = (want) => {
       for (const b of byMiddle) {
         if (buildings.length - shopHouses.length <= 1) return false;
         if (want && !want(b)) continue;
-        // (the walk-in houses are homes — the shop / jail keep their rooms under the map)
+        // (not a walk-in house — the market's / the jail's have rooms under the map)
         if (walkInOf(b)) continue;
         if (shopHouses.some((h) => h.building === b || dist2(h.building.x, h.building.z, b.x, b.z) < 6)) continue;
         const d = doorOf(b);
@@ -164,16 +167,28 @@ export function installTownLayout(T, ctx) {
       const exitYaw = dist2(door.x, door.z, C.x, C.z) > 0.1 ? Math.atan2(door.x - C.x, door.z - C.z) : 0;
       shopHouses.push({ building: null, door, exitYaw });
     }
+    // The shop: the walk-in house nearest the market's door that can be one (its door known)
+    const marketHouse = shopHouses[0];
+    let walkInShop = null;
+    const byMarket = buildings.filter((b) => walkInOf(b) && !shopHouses.some((h) => h.building === b))
+      .sort((a, b2) => dist2(a.x, a.z, marketHouse.door.x, marketHouse.door.z) - dist2(b2.x, b2.z, marketHouse.door.x, marketHouse.door.z));
+    for (const b of byMarket) {
+      const d = doorOf(b);
+      if (d && T.rooms.addPlaced('shop', walkInOf(b), 'shop')) { walkInShop = { building: b, placed: true, ...d }; break; }
+    }
     // Every room a door opens into (townRooms.js): the shop and the jail, then the homes below
     const rooms = {};
     const shops = {};
-    ['shop', 'jail'].forEach((key, k) => {
-      // (a door on an open spot: walked into within DOOR_ENTER_DIST of it)
-      const { building, door, doorway, out = 0, exitYaw, enterDist = DOOR_ENTER_DIST } = shopHouses[k];
-      shops[key] = { key, kind: key, building, door, doorway, out, exitYaw, enterDist };
+    [['shop', walkInShop ?? marketHouse], ['jail', shopHouses[1]]].forEach(([key, h]) => {
+      // (a door on an open spot: walked into within DOOR_ENTER_DIST of it; a walk-in house's
+      // doorway is walked through)
+      const { building, door, doorway, out = 0, exitYaw, enterDist = DOOR_ENTER_DIST, placed = false } = h;
+      shops[key] = { key, kind: key, building, door, doorway, out, exitYaw, enterDist: placed ? null : enterDist, placed };
       rooms[key] = shops[key];
     });
-    const market = shops.shop.door;
+    // (the houses that aren't homes)
+    const notHomes = [shops.shop.building, shops.jail.building].filter(Boolean);
+    const market = marketHouse.door;
     const jailDoor = shops.jail.door;
     const fireCell = best(nav.cellsWhere((i) => {
       const d = dist2(nav.cellX(i), nav.cellZ(i), market.x, market.z);
@@ -196,7 +211,7 @@ export function installTownLayout(T, ctx) {
     // opens into a room of its own ('home<i>' — its townsfolk sleep in there)
     const homes = [];
     for (const b of buildings) {
-      if (shopHouses.some((h) => h.building === b)) continue;
+      if (notHomes.includes(b)) continue;
       const i = nav.nearestWalkable(b.x, b.z);
       if (i < 0) continue;
       const d = dist2(nav.cellX(i), nav.cellZ(i), b.x, b.z);
@@ -223,11 +238,11 @@ export function installTownLayout(T, ctx) {
       rooms[home.room] = { key: home.room, kind: 'home', home: homes.length, building: b, ...door };
       homes.push(home);
     }
-    // The market stalls (townMarket.js): two, one either side of the shop's door, a little out
-    // from the house, facing the road in front of it (the way out of the door) — the stall
-    // itself off the road / trail (its customers stand at the road's edge), clear of the doors
-    const shopDoor = shops.shop.door;
-    const outYaw = shops.shop.exitYaw;
+    // The market stalls (townMarket.js): two, one either side of the market house's door, a
+    // little out from the house, facing the road in front of it (the way out of the door) — the
+    // stall itself off the road / trail (its customers stand at the road's edge), clear of the doors
+    const shopDoor = market;
+    const outYaw = marketHouse.exitYaw;
     const out = { x: Math.sin(outYaw), z: Math.cos(outYaw) };
     const side = { x: Math.cos(outYaw), z: -Math.sin(outYaw) };
     const at = (x, z, a, b) => ({ x: x + out.x * a + side.x * b, z: z + out.z * a + side.z * b });

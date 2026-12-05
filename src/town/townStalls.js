@@ -1,10 +1,11 @@
-// Town mode: the market — the shop (one of the town's houses: walking in through the door puts the
-// player inside its room — townRooms.js: shop.glb, under the map) and the wizard's stall out in
+// Town mode: the market — the shop (a walk-in house — walked into through its doorway, its tables
+// the counters: townRooms.js addPlaced(…, 'shop'); with none, the old room under the map — where
+// everything stands in it: townShopLayout.js, rooms.shopLayout()) and the wizard's stall out in
 // the woods (the Showdown village's market stall), shopped the Showdown village's way — the
 // things for sale sit on the counters, tap one (or swipe / ‹ › / arrow keys) for its buy card.
-//   • the shop: the weaponsmith's gear on the back counter (the merchant townsperson behind it)
-//     and the mystery chest — shown only while he's in (setAllHidden); along the side counters
-//     selling spots (SHOP_SELL_SPOTS, 3 a counter — townMarket.js) anyone can sell from
+//   • the shop: the weaponsmith's gear on his counter (the merchant townsperson at it) and the
+//     mystery chest — shown only while he's in (setAllHidden); at the other counters selling
+//     spots (the layout's sellSpots — townMarket.js) anyone can sell from
 //   • the wizard's stall: the magic wand, the potions and the flying broom (the wizard townsperson behind it)
 //   • the market stalls outside the shop (townMarket.js — buildMarket)
 // A selling spot / market stall shows whatever whoever's at it sells (setGoods), nothing else.
@@ -23,15 +24,9 @@ import {
 import { MARKET_WARES } from './townEconomy.js';
 import { createBombMesh, getBombGLTF } from '../characters/BombThrowerEnemy.js';
 import { createFishingRodModel } from '../items/fishingRod.js';
-import { COUNTERS } from './townRooms.js';
 
-// ── In the room (room-local metres: the middle of the floor at the origin, the doorway at +Z) ──
-const BEHIND_Z = -3.95;              // behind the back counter (the shopkeeper)
-export const SHOP_SPOTS = {
-  merchant: { x: -0.2, z: BEHIND_Z },
-  customer: { x: 0, z: -2.2 },
-  counter: { x: 0, z: -2.3 },        // in front of the back counter (the buttons / market panel)
-};
+// (in the shop — room-local metres: the middle of the floor at the origin, the doorway at +Z —
+// where things stand is its layout: townShopLayout.js, rooms.shopLayout())
 // The wizard's stall (stall-local metres: its front toward +Z)
 export const STALL_SPOTS = {
   merchant: { x: 0, z: -0.8 },
@@ -43,42 +38,25 @@ export const STALL_SPOTS = {
 // the counter + posts — the keeper stands just behind it, the customer in front)
 const STALL_FOOTPRINT = { x0: -1.0, x1: 0.88, z0: -0.55, z1: 0.45, h: 2.2 };
 
-// On the counters, in swipe order. counter / along (m along it: left / right = room z, back =
-// room x) / lift (m above its top); hang: floats over it, turning
-// (the weaponsmith's: all on the back counter — the side counters are the selling spots)
+// On the counters, in swipe order: the weaponsmith's things (on his counter in this order — the
+// layout's gear(n) says where), the mystery chest. lift (m above its top); hang: floats over it, turning
 const SHOP_ITEMS = [
-  { id: 'sword', counter: 'back', along: -1.75, lift: 0.4, build: 'sword', hang: true },
-  { id: 'gun', counter: 'back', along: -1.05, lift: 0.02, build: 'gun' },
-  { id: 'shield', counter: 'back', along: -0.3, lift: -0.06, build: 'shield' },
-  { id: 'lockpick', counter: 'back', along: 0.4, lift: 0.01, build: 'lockpick' },
-  { id: 'ammo', counter: 'back', along: 1.0, lift: 0.01, build: 'bullets' },
-  { id: 'bomb', counter: 'back', along: 1.6, lift: 0.07, build: 'bomb' },
+  { id: 'sword', lift: 0.4, build: 'sword', hang: true },
+  { id: 'gun', lift: 0.02, build: 'gun' },
+  { id: 'shield', lift: -0.06, build: 'shield' },
+  { id: 'lockpick', lift: 0.01, build: 'lockpick' },
+  { id: 'ammo', lift: 0.01, build: 'bullets' },
+  { id: 'bomb', lift: 0.07, build: 'bomb' },
   { id: 'chest', chest: true },
 ];
-// The shop's selling spots (room-local m): three along each side counter (counter: left / right,
-// along: room z of its middle); the seller stands just off the counter's front facing into the
-// room (keeper — the counters are against the walls, no room behind), a customer in front of them
-const SPOT_ALONG = [-1.0, 0.65, 2.3];
-const KEEPER_OFF = 0.38;             // m off the counter's front
-const CUSTOMER_OFF = 1.25;           // m further on, into the room
-export const SHOP_SELL_SPOTS = ['left', 'right'].flatMap((counter) => SPOT_ALONG.map((along, k) => {
-  const c = COUNTERS[counter];
-  const front = counter === 'left' ? c.x1 : c.x0;
-  const dir = counter === 'left' ? 1 : -1;
-  return {
-    key: `shop${counter === 'left' ? 'L' : 'R'}${k}`, counter, along,
-    keeper: { x: front + dir * KEEPER_OFF, z: along },
-    customer: { x: front + dir * (KEEPER_OFF + CUSTOMER_OFF), z: along },
-    center: { x: (c.x0 + c.x1) / 2, z: along },
-  };
-}));
+// (the shop's selling spots — the layout's sellSpots: { key, counter, along, dir, keeper, customer,
+// center, outside? } — townShopLayout.js)
 const SPOT_ITEM_GAP = 0.3;           // m between the things on a spot / a market stall's counter
 // The wizard's stall: what loadWizardStall puts on its counter
 const WIZARD_ITEMS = [{ id: 'life' }, { id: 'mana' }, { id: 'wand' }, { id: 'broom' }];
 export const STALL_ITEMS = { shop: SHOP_ITEMS, wizard: WIZARD_ITEMS };
 // What a selling spot's good looks like (townEconomy.js MARKET_WARES)
 const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', goldenFish: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod' };
-const CHEST_AT = { x: -2.45, z: 3.85, yaw: Math.PI / 2 - 0.25 };
 
 const SHOP_FOV = 55;
 const CAMERA_LERP = 4;               // 1/s
@@ -199,7 +177,14 @@ export function createTownStalls(ctx) {
     x: at.x + Math.sin(at.yaw) * p.z + Math.cos(at.yaw) * p.x,
     z: at.z + Math.cos(at.yaw) * p.z - Math.sin(at.yaw) * p.x,
   });
-  const spot = (key, name) => (outdoor[key] ? fromStall(outdoor[key], STALL_SPOTS[name]) : rooms.toWorld(key, SHOP_SPOTS[name]));
+  const spot = (key, name) => (outdoor[key] ? fromStall(outdoor[key], STALL_SPOTS[name]) : rooms.toWorld(key, rooms.shopLayout().spots[name]));
+  // Townsfolk browsing in the shop: where to stand and what to look at (world)
+  const browseSpot = () => {
+    const { browse } = rooms.shopLayout();
+    const c = rooms.toWorld('shop', browse.at);
+    const to = rooms.spotNear('shop', c.x, c.z, browse.r);
+    return { to, face: rooms.toWorld('shop', browse.face(rooms.toLocal('shop', to.x, to.z))) };
+  };
   // Near the back counter (the buttons)
   const atCounter = (key, x, z, dist) => {
     const c = spot(key, 'counter');
@@ -231,21 +216,28 @@ export function createTownStalls(ctx) {
     obj.traverse((o) => { o.userData.townStall = target; });
     clickables.push(obj);
   };
-  // A counter thing's place / turn (room-local)
+  // A counter thing's place / turn (room-local; d: { counter, along, lift })
   const placeOnCounter = (object, d) => {
-    const c = COUNTERS[d.counter];
+    const c = rooms.shopLayout().counters[d.counter];
     const y = c.top + (d.lift ?? 0);
-    if (d.counter === 'back') object.position.set(d.along, y, (c.z0 + c.z1) / 2);
+    if (c.alongX) object.position.set(d.along, y, (c.z0 + c.z1) / 2);
     else object.position.set((c.x0 + c.x1) / 2, y, d.along);
     object.rotation.y = c.yaw;
   };
-  const makeItemMesh = (build, bombGltf) => {
+  const makeItemMesh = (build, bombGltf, scale = 1) => {
     const mesh = build === 'bomb' && bombGltf ? createBombMesh(bombGltf)
       : build === 'rod' ? createFishingRodModel() : build === 'lockpick' ? makeLockpickMesh()
       : build === 'seeds' ? makeSeedsMesh() : build === 'stew' ? makeStewMesh() : buildItemMesh(build);
     if (build === 'bomb') { mesh.scale.multiplyScalar(0.8); mesh.position.y = 0.1; }
     // (the rod lies along the counter, tip toward the back of the shop)
     if (build === 'rod') { mesh.scale.setScalar(0.55); mesh.rotation.set(-0.08, Math.PI / 2, 0); mesh.position.y = 0.02; }
+    // (the shop's things sized to its counters — a walk-in house's tables are small)
+    if (scale !== 1) {
+      const g = new THREE.Group();
+      g.add(mesh);
+      g.scale.setScalar(scale);
+      return g;
+    }
     return mesh;
   };
 
@@ -277,9 +269,9 @@ export function createTownStalls(ctx) {
     const root = rooms.build(group, def.key);
     const stall = { key: def.key, root, items: [], labels: [] };
     stalls[def.key] = stall;
-    const back = COUNTERS.back;
-    const sign = makeTextSprite(def.label, { height: 0.3 });
-    sign.position.set(0, 2.0, (back.z0 + back.z1) / 2 - 0.3);
+    const layout = rooms.shopLayout();
+    const sign = makeTextSprite(def.label, { height: layout.sign.height });
+    sign.position.set(layout.sign.x, layout.sign.y, layout.sign.z);
     root.add(sign);
     stall.labels.push(sign);
     makeClickable(sign, { stall: def.key, item: -1 });
@@ -290,21 +282,32 @@ export function createTownStalls(ctx) {
       defs.some((d) => d.build === 'bomb') ? getBombGLTF().catch(() => null) : null,
     ];
     Promise.all(needs).then(([chest, bombGltf]) => {
+      const gear = layout.gear(defs.filter((d) => !d.chest).length);
+      let g = 0;
       stall.items = defs.map((d) => {
         let object;
+        let counter = null;
         if (d.chest) {
           object = chest;
-          object.position.set(CHEST_AT.x, 0, CHEST_AT.z);
-          object.rotation.y = CHEST_AT.yaw;
+          const at = layout.chest;
+          if (at.size) {
+            // (fitted to its corner: its footprint at most at.size across)
+            const size = new THREE.Box3().setFromObject(object).getSize(_v);
+            const most = Math.max(size.x, size.z);
+            if (most > at.size) object.scale.multiplyScalar(at.size / most);
+          }
+          object.position.set(at.x, 0, at.z);
+          object.rotation.y = at.yaw;
           root.add(object);
         } else {
           object = new THREE.Group();
-          object.add(makeItemMesh(d.build, bombGltf));
-          placeOnCounter(object, d);
+          object.add(makeItemMesh(d.build, bombGltf, layout.itemScale));
+          ({ counter } = gear[g]);
+          placeOnCounter(object, { ...gear[g++], lift: (d.lift ?? 0) * layout.itemScale });
           root.add(object);
         }
         object.traverse((m) => { if (m.isMesh) m.castShadow = true; });
-        return { def: d, object, baseY: object.position.y, baseRotY: object.rotation.y, hopUntil: 0 };
+        return { def: d, counter, object, baseY: object.position.y, baseRotY: object.rotation.y, hopUntil: 0 };
       });
       finishItems(stall);
       if (def.key === 'shop') buildSpots(root, bombGltf);
@@ -312,7 +315,7 @@ export function createTownStalls(ctx) {
       const chestEntry = stall.items.find((e) => e.def.chest);
       if (chestEntry) {
         const label = makeTextSprite('Mystery Chest', { height: 0.22 });
-        label.position.copy(chestEntry.object.position).add(_v.set(0, 0.95, 0));
+        label.position.copy(chestEntry.object.position).add(_v.set(0, layout.chest.size ? 0.75 : 0.95, 0));
         root.add(label);
         stall.labels.push(label);
         makeClickable(label, { stall: def.key, item: stall.items.indexOf(chestEntry) });
@@ -412,17 +415,20 @@ export function createTownStalls(ctx) {
   };
   // The shop's selling spots along its side counters (each its own stall key, in the shop's room)
   const buildSpots = (root, bombGltf) => {
-    for (const sp of SHOP_SELL_SPOTS) {
-      const c = COUNTERS[sp.counter];
+    const layout = rooms.shopLayout();
+    const gap = SPOT_ITEM_GAP * layout.itemScale;
+    for (const sp of layout.sellSpots) {
+      const c = layout.counters[sp.counter];
+      const at = c.alongX ? { x: sp.along, z: sp.center.z } : { x: sp.center.x, z: sp.along };
       const stall = {
         key: sp.key, root, items: [], labels: [], market: true, indoor: true, spot: sp, sign: null, selling: [],
-        signAt: new THREE.Vector3(sp.center.x, c.top + 1.05, sp.along),
-        place: (object, offset) => placeOnCounter(object, { counter: sp.counter, along: sp.along + offset * (sp.counter === 'left' ? 1 : -1) }),
+        signAt: new THREE.Vector3(at.x, c.top + (layout.itemScale < 1 ? 0.75 : 1.05), at.z),
+        place: (object, offset) => placeOnCounter(object, { counter: sp.counter, along: sp.along + offset * (gap / SPOT_ITEM_GAP) * sp.dir }),
       };
       stalls[sp.key] = stall;
       stall.items = MARKET_WARES.map((id) => {
         const object = new THREE.Group();
-        object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg', bombGltf));
+        object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg', bombGltf, layout.itemScale));
         placeOnCounter(object, { counter: sp.counter, along: sp.along });
         root.add(object);
         object.traverse((m) => { if (m.isMesh) m.castShadow = true; });
@@ -578,24 +584,34 @@ export function createTownStalls(ctx) {
       }
       return;
     }
+    // (in the shop: room-local places / ways, turned with it — a walk-in house's is)
+    const layout = rooms.shopLayout();
+    const small = layout.itemScale < 1;
+    const toWorldDir = (x, y, z) => _v.set(x, y, z).transformDirection(s.root.matrixWorld).clone();
     if (entry) {
       // (from the side of the counter the customers stand on — the chest from the middle of the room)
-      const c = COUNTERS[entry.def.counter];
+      const key = entry.counter ?? entry.def.counter;
+      const c = key ? layout.counters[key] : null;
       const p = itemCenter(entry, new THREE.Vector3());
       p.y += 0.05;
-      const dir = c ? _v2.set(c.facing[0], 0.45, c.facing[1]) : _v2.set(1, 0.6, -0.4);
-      setView(p, dir.clone(), compact ? 0.62 : 0.8, 0.5, compact ? 1.2 : 1.5, 2.6);
+      // (the chest: from in front of it — it faces into the room)
+      const ch = layout.chest;
+      const dir = c ? toWorldDir(c.facing[0], 0.45, c.facing[1]) : toWorldDir(Math.sin(ch.yaw), 0.6, Math.cos(ch.yaw));
+      setView(p, dir, compact ? 0.62 : 0.8, 0.5, small ? 0.7 : (compact ? 1.2 : 1.5), small ? 1.6 : 2.6);
     } else if (s.spot) {
-      // (a selling spot: its bit of the side counter, from the middle of the room)
-      const c = COUNTERS[s.spot.counter];
-      const target = _v2.set(s.root.position.x + s.spot.center.x, s.root.position.y + c.top + 0.2, s.root.position.z + s.spot.along);
-      setView(target.clone(), _v.set(c.facing[0], 0.5, c.facing[1]).clone(), compact ? 0.7 : 0.9, 0.5, 1.4, 3);
+      // (a selling spot: its bit of the counter, from its customers' side)
+      const c = layout.counters[s.spot.counter];
+      const local = c.alongX ? { x: s.spot.along, z: s.spot.center.z } : { x: s.spot.center.x, z: s.spot.along };
+      const target = s.root.localToWorld(_v2.set(local.x, c.top + 0.2, local.z)).clone();
+      setView(target, toWorldDir(c.facing[0], 0.5, c.facing[1]), compact ? 0.7 : 0.9, 0.5, small ? 0.9 : 1.4, small ? 2 : 3);
     } else {
-      // (the back counter, from the middle of the room)
-      const back = COUNTERS.back;
-      const target = _v2.set(s.root.position.x, s.root.position.y + back.top + 0.25, s.root.position.z + (back.z0 + back.z1) / 2);
-      setView(target.clone(), _v.set(0, 0.5, 1).clone(), compact ? 1.4 : 2.3, compact ? 0.6 : 0.9, 2.2, 6.4);
+      // (his counter, from the middle of the room)
+      const v = layout.view;
+      const target = s.root.localToWorld(_v2.set(v.target.x, v.target.y, v.target.z)).clone();
+      setView(target, toWorldDir(v.dir.x, v.dir.y, v.dir.z), v.halfW[compact ? 0 : 1], v.halfH[compact ? 0 : 1], v.min, v.max);
     }
+    // (inside a walk-in house: the camera stays within its walls — the storefront's outside, as is)
+    if (!s.spot?.outside) rooms.clampInside('shop', wantPos);
   };
 
   // After the player controls posed the camera this frame
@@ -786,6 +802,6 @@ export function createTownStalls(ctx) {
     get: (key) => stalls[key] ?? null,
     // While a counter is framed: where the shop camera is and what it looks at (else null)
     view: () => (focus && overriding ? { camera: camPos, stall: wantLook } : null),
-    spot, atCounter,
+    spot, atCounter, browseSpot,
   };
 }

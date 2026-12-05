@@ -277,7 +277,8 @@ export function installTownTrade(T, ctx) {
     ctx.setPositionConstraint(rooms.constrainPlayer);
     rooms.setInside(key);
     T.actsAt = 0;
-    T.feedLine(homeLine(key));
+    if (T.layout.places.rooms[key].kind === 'home') T.feedLine(homeLine(key));
+    else if (key === 'shop' && !stallOpen(key)) T.feedLine('The weaponsmith\'s not in.');
   };
   let keepOutNoteAt = -Infinity;
   const walkInKeepOut = (house) => {

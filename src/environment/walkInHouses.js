@@ -4,7 +4,8 @@
 // is hidden (unless its spec says `hideUpper: false`), the follow camera is kept within its walls and the player can't climb them; their
 // furniture stands at the model's markers (prop_ / slot_ Empties — scripts/blender/prop_markers.py):
 // a prop exported under its marker, shown as placed, else the kind's model from PROP_MODELS stood on
-// the marker; shop_ ones wait (no shops in walk-in houses yet). The door (door.glb at prop_door)
+// the marker; shop_ ones are put in hidden, shown when the house is made a shop (setWalkInShop —
+// Town's shop: its home furniture inside goes, its shop tables / counter / awning… come). The door (door.glb at prop_door)
 // shows only while shut — setWalkInDoorShut (Town: a home locked up for the night). Its surfaces
 // get textures (the spec's `surfaces`: box-mapped UVs — mapSurfaces, dressSurfaces).
 // Town makes them homes (townRooms.js — placed rooms) through `house`.
@@ -280,7 +281,7 @@ function makeHouse(object, spec, id) {
     let meshes = false;
     m.traverse((o) => { if (o.isMesh) meshes = true; });
     if (meshes && type === 'shop') {
-      // (a shop's prop: out of the house till it's a shop — not drawn, not solid)
+      // (a shop's prop: out of the house till it's a shop — not drawn, not solid: setWalkInShop)
       m.removeFromParent();
       shopProps.push({ kind, object: m, parent: root });
     } else if (meshes) {
@@ -289,7 +290,10 @@ function makeHouse(object, spec, id) {
       // updateWalkInHouses; outside (a bench by the door), map ground like the rest)
       if (own.inside) m.traverse((o) => { if (o.isMesh) o.userData.walkInProp = true; });
     }
-    markers.push({ marker: type, kind, ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name, own, at: m.position.clone() });
+    markers.push({
+      marker: type, kind, ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name, own, at: m.position.clone(),
+      object: meshes ? m : null,   // (its own prop: the marker itself)
+    });
   });
   // A prop's footprint (local box, its top over the floor where things lie on it)
   function measure(m) {
@@ -342,8 +346,12 @@ function makeHouse(object, spec, id) {
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
     markers, toWorld, toLocal, measure,
-    shopProps,         // (shop_ props taken out: { kind, object, parent } — for a shop later)
+    shopProps,         // (shop_ props exported with the house, taken out: { kind, object, parent } — setWalkInShop)
     furniture: null,   // furnishWalkInHouses(): the props it put in (under `root`)
+    shopFurniture: [], // (…the shop_ markers' among them: { marker, prop } — hidden till it's a shop)
+    shop: null,        // setWalkInShop(): { tables, counter, blocks } — made once, kept
+    shopOn: false,
+    homeLook: null,    // (its own pieces / blocks while it's a shop)
     doorLeaf: null,    // (door.glb in the doorway — shown while shut: setWalkInDoorShut)
     doorShut: false,
     blocks,            // more footprints kept off (local boxes — the other props inside, Town's chest: townRooms.js)
@@ -374,23 +382,23 @@ const loadPropModel = (kind) => {
 };
 
 /**
- * Puts each house's props in: at every prop_ / slot_ marker with no prop of its own, the kind's
+ * Puts each house's props in: at every marker with no prop of its own, the kind's
  * model (PROP_MODELS) under the house model's scene, in its frame — its box's bottom middle on the
- * marker; shop_ ones wait for shops. The bed / table / bench footprints are measured from them
+ * marker; shop_ ones hidden till the house is made a shop (setWalkInShop). The bed / table / bench footprints are measured from them
  * (`pieces`, the same objects Town's rooms hold), the other props inside walked round (`blocks`);
  * the door's leaf hidden till shut. `prepare(object, house)`: the game's look on each (colours,
  * art style). Async (the models); a house furnished already is skipped.
  */
 export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
   const wanted = new Set();
-  for (const h of houses) for (const m of h.markers) if (m.marker !== 'shop' && !m.own && PROP_MODELS[m.kind]) wanted.add(m.kind);
+  for (const h of houses) for (const m of h.markers) if (!m.own && !m.object && PROP_MODELS[m.kind]) wanted.add(m.kind);
   const models = new Map(await Promise.all([...wanted].map(async (k) => [k, await loadPropModel(k)])));
   await Promise.all(houses.map((h) => dressSurfaces(h, prepare)));
   for (const h of houses) {
     if (h.furniture) continue;
     h.furniture = [];
     for (const m of h.markers) {
-      const src = m.marker !== 'shop' && !m.own ? models.get(m.kind) : null;
+      const src = !m.own && !m.object ? models.get(m.kind) : null;
       if (!src) continue;
       const prop = src.clone(true);
       prop.name = `walkIn_${m.kind}`;
@@ -412,6 +420,13 @@ export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
       prop.position.y += m.at.y - _box.min.y;
       prop.position.z += m.at.z - (_box.min.z + _box.max.z) / 2;
       h.furniture.push(prop);
+      prop.userData.walkInMarker = m;
+      if (m.marker === 'shop') {
+        // (a shop's: hidden till the house is one — setWalkInShop measures it then)
+        prop.visible = h.shopOn;
+        h.shopFurniture.push({ marker: m, prop });
+        continue;
+      }
       if (m.kind === 'door') {
         prop.visible = h.doorShut;
         h.doorLeaf = prop;
@@ -423,6 +438,71 @@ export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
       else if (own.inside && own.top >= PROP_STEP_OVER) h.blocks.push(own);
     }
   }
+}
+
+// A house's home furniture inside (its bed, table… — not the door, nor what stands outside):
+// the objects (furnished, or exported with the house)
+const homeInside = (h) => {
+  const out = [];
+  for (const m of h.markers) if (m.marker !== 'shop' && m.object && m.own?.inside) out.push(m.object);
+  for (const prop of h.furniture ?? []) {
+    const m = prop.userData.walkInMarker;
+    if (!m || m.marker === 'shop' || m.kind === 'door') continue;
+    const own = h.measure(prop);
+    if (own.inside) out.push(prop);
+  }
+  return out;
+};
+
+/**
+ * Makes a walk-in house a shop (Town's — on) or a home again (off): as a shop its home furniture
+ * inside (the bed, the table…) is hidden and its shop_ props shown — exported with the house, or
+ * the kind's model (furnishWalkInHouses) — and walked round instead (`pieces` / `blocks`).
+ * → its shop: { tables: [footprint], counter: footprint | null, props: [{ kind, own }], blocks }
+ * (footprints local, as `measure` gives them; `blocks` the ones inside walked round — the same
+ * array while it's a shop, so what's pushed in (Town's mystery chest) stays). null: no shop_ props
+ * (or `h` none). Furnish the house first (its shop_ models).
+ */
+export function setWalkInShop(h, on) {
+  if (!h) return null;
+  if (on && !h.shopOn) {
+    const home = homeInside(h);
+    const objects = [
+      ...h.shopProps.map((s) => { if (!s.object.parent) s.parent.add(s.object); return { kind: s.kind, object: s.object }; }),
+      ...h.shopFurniture.map((f) => ({ kind: f.marker.kind, object: f.prop })),
+    ];
+    if (!objects.length) {
+      for (const s of h.shopProps) s.object.removeFromParent();
+      return null;
+    }
+    h.shopOn = true;
+    h.homeLook = { pieces: h.pieces, blocks: h.blocks, hidden: home };
+    for (const o of home) o.visible = false;
+    for (const { object } of objects) object.visible = true;
+    if (!h.shop) {
+      const props = objects.map(({ kind, object }) => ({ kind, own: h.measure(object) }));
+      h.shop = {
+        props,
+        tables: props.filter((p) => p.kind === 'table').map((p) => p.own),
+        counter: props.find((p) => p.kind === 'counter')?.own ?? null,
+        blocks: props.filter((p) => p.own.inside && p.own.top >= PROP_STEP_OVER).map((p) => p.own),
+      };
+    }
+    // (what's left of the home's to walk round: a bench outside — inside, it's gone)
+    const bench = h.pieces.bench;
+    const benchOut = bench && !(Math.abs(bench.cx) < h.halfW && Math.abs(bench.cz) < h.halfD);
+    h.pieces = { bed: null, table: null, bench: benchOut ? bench : null };
+    h.blocks = h.shop.blocks;
+  } else if (!on && h.shopOn) {
+    h.shopOn = false;
+    for (const o of h.homeLook.hidden) o.visible = true;
+    for (const s of h.shopProps) s.object.removeFromParent();
+    for (const f of h.shopFurniture) f.prop.visible = false;
+    h.pieces = h.homeLook.pieces;
+    h.blocks = h.homeLook.blocks;
+    h.homeLook = null;
+  }
+  return h.shopOn ? h.shop : null;
 }
 
 /** Shows / hides a walk-in house's door leaf (shut: a home locked up — Town). */
