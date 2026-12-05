@@ -57,8 +57,10 @@ const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTelepo
 const BED_SIZE = { length: 1.7, width: 1.35, top: 0.5 };
 const TABLE_SIZE = { length: 1.1, width: 0.6, top: 0.55 };
 const BENCH_SIZE = { length: 1.2, width: 0.35, top: 0.48 };
-// A marker kind → its model (in the house model's own frame, as placed there: stood on the marker —
-// its box's bottom middle — keeping its turn and size). Bump ?v= when a file changes.
+// A marker kind → its model. Exported by scripts/blender/prop_frames.py (node extra prop_frame =
+// "marker"): in its marker's frame — drawn under the marker as it is, the Empty giving its place,
+// turn and size. An older file (in the house model's own frame, as placed there): stood on the
+// marker — its box's bottom middle — keeping its own turn and size. Bump ?v= when a file changes.
 const PROP_DIR = '/assets/props/house/';
 const PROP_MODELS = {
   bed: 'bed.glb?v=1', table: 'table.glb?v=1', bench: 'bench.glb?v=1', door: 'door.glb?v=1',
@@ -293,6 +295,7 @@ function makeHouse(object, spec, id) {
     markers.push({
       marker: type, kind, ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name, own, at: m.position.clone(),
       object: meshes ? m : null,   // (its own prop: the marker itself)
+      node: m,                     // (the Empty: a kind's model in its frame goes under it)
     });
   });
   // A prop's footprint (local box, its top over the floor where things lie on it)
@@ -404,8 +407,25 @@ export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
       prop.name = `walkIn_${m.kind}`;
       prop.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       prepare?.(prop, h);
-      h.root.add(prop);
+      // (in its marker's frame: under the marker as it is — the door's leaf is fitted to the doorway instead)
+      const inMarkerFrame = m.kind !== 'door' && src.children.some((c) => c.userData?.prop_frame === 'marker');
+      (inMarkerFrame ? m.node : h.root).add(prop);
       prop.updateMatrixWorld(true);
+      if (inMarkerFrame) {
+        prop.userData.walkInMarker = m;
+        if (m.marker === 'shop') {
+          prop.visible = h.shopOn;
+          h.shopFurniture.push({ marker: m, prop });
+          h.furniture.push(prop);
+          continue;
+        }
+        h.furniture.push(prop);
+        const own = h.measure(prop);
+        const piece = h.pieces[m.kind];
+        if (piece?.marker === m) Object.assign(piece, own);
+        else if (own.inside && own.top >= PROP_STEP_OVER) h.blocks.push(own);
+        continue;
+      }
       boxInFrame(prop, h.root, _box);
       // The door's leaf fits the doorway (DOOR_LEAF_OVERLAP past its sides and top, into the frame)
       if (m.kind === 'door') {
