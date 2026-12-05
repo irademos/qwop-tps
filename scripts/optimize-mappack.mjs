@@ -54,8 +54,7 @@ async function optimizeGlb(bytes) {
   const doc = await io.readBinary(new Uint8Array(bytes));
   await doc.transform(
     dedup(),
-    // (keepExtras: Empties with custom properties stay — the house models' prop_ / slot_ /
-    // shop_ markers, scripts/blender/prop_markers.py)
+    // (keepExtras: Empties with custom properties stay)
     prune({ keepExtras: true }),
     weld(),
     resample(),

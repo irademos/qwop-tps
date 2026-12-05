@@ -2,11 +2,11 @@
 // walked into through the doorway like any other map ground (no room under the map). In every
 // mode: while the player's inside one, its upper storey (`upper` — the roof and the floor above)
 // is hidden (unless its spec says `hideUpper: false`), the follow camera is kept within its walls and the player can't climb them; their
-// furniture stands at the model's markers (prop_ / slot_ Empties — scripts/blender/prop_markers.py):
-// a prop exported under its marker, shown as placed, else the kind's model from PROP_MODELS stood on
-// the marker; shop_ ones are put in hidden, shown when the house is made a shop (setWalkInShop —
-// Town's shop: its home furniture inside goes, its shop tables / counter / awning… come). The door (door.glb at prop_door)
-// shows only while shut — setWalkInDoorShut (Town: a home locked up for the night). Its surfaces
+// furniture is the model's own: each prop is an object in the house file named prop_<kind> (or
+// slot_ / shop_ — a mesh, or an Empty with the prop under it), drawn where it sits there. shop_
+// ones are taken out till the house is made a shop (setWalkInShop — Town's shop: its home
+// furniture inside goes, its shop tables / counter / awning… come); prop_door is the door's leaf,
+// shown only while shut (setWalkInDoorShut — Town: a home locked up for the night). Its surfaces
 // get textures (the spec's `surfaces`: box-mapped UVs — mapSurfaces, dressSurfaces).
 // Town makes them homes (townRooms.js — placed rooms) through `house`.
 //
@@ -20,7 +20,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // Model file → its inside, in the GLB's own units / axes: the inside walls' box (x0…x1, z0…z1),
 // the floor, the doorway's top and half width, the camera's ceiling (under the roof), the
 // upper storey's node (`hideUpper`: hidden while the player's inside — for a model with a
-// ceiling between the storeys), the door's marker (the doorway's middle, in the front wall) and
+// ceiling between the storeys), the doorway's middle (`door`: a point in the front wall), its props
+// (`props`: a file in PROP_DIR — PROP_NAME's note; bump ?v= when it changes) and
 // its surfaces' looks (`surfaces`: material name → a texture in SURFACE_DIR, `tile` model units a
 // repeat, box-mapped — the model has no UVs; `roof`: the rows along the eaves. `split`: the
 // material's faces parted — its floor (flat at floorY), the door frame (over FRAME_OVER the floor)
@@ -28,7 +29,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 export const WALK_IN_HOUSES = {
   'house.glb': {
     walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.231, doorTop: 2.98, doorHalfW: 0.62,
-    cameraTop: 4.4, upper: 'home_upper', hideUpper: false, doorMarker: 'prop_door',
+    cameraTop: 4.4, upper: 'home_upper', hideUpper: false, door: [-1.078, 0.121, -2.567],
+    props: 'house_props.glb?v=1',
     surfaces: {
       tint_first_floor: { map: 'stone_wall.webp', tile: 0.71 },
       tint_second_floor: { map: 'plaster.webp', tile: 1.6 },
@@ -42,74 +44,57 @@ export const WALK_IN_HOUSES = {
 const SURFACE_DIR = '/assets/props/house/textures/';
 const SURFACE_V = 2;
 const FRAME_OVER = 0.07;   // model units over the floor a split face reaches to be the door frame's
-const MARKER_TYPES = new Set(['prop', 'slot', 'shop']);
+// A house's props: one file per house model, exported from the same Blender scene as the house
+// (so in its frame — no placing to do: each prop shows where it sits there). Each prop is an
+// object named prop_<kind> (furniture: bed, table, bench are the home's pieces; door the door's
+// leaf), slot_<kind> (decor) or shop_<kind> (only when the house is a shop) — a mesh, or an Empty
+// with the prop under it; ".001" endings are fine (shop_table.001).
+const PROP_DIR = '/assets/props/house/';
+// (three.js drops the dot: shop_table.001 loads as shop_table001)
+const PROP_NAME = /^(prop|slot|shop)_([a-z_]*[a-z])[._]?\d*$/i;   // prop_bed, shop_table.001 → type, kind
 const CAMERA_WALL_GAP = 0.35;   // m the follow camera keeps inside the walls
 const INSIDE_TOP = 1.6;         // m over the floor the player's feet may be and still be inside (not on the roof)
 const WALL_KEEP = 0.25;         // m the player keeps off the walls and the furniture (crossing a wall
                                 // anywhere but the doorway puts them back — a long frame's step
                                 // can pass the thin walls and the eaves over them)
 const PROP_STEP_OVER = 0.15;   // m: a prop inside lower than this (a rug) is walked over, not round
-const DOOR_LEAF_OVERLAP = 0.07;   // model units the door's leaf reaches past the doorway's sides / top
 const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTeleported) — no wall check
-
-// Furniture's sizes till its model's in (metres, at a marker — its +X along the marker's local X):
-// the bed's long side, its width and top; the table's; the bench's
-const BED_SIZE = { length: 1.7, width: 1.35, top: 0.5 };
-const TABLE_SIZE = { length: 1.1, width: 0.6, top: 0.55 };
-const BENCH_SIZE = { length: 1.2, width: 0.35, top: 0.48 };
-// A marker kind → its model, drawn under each marker of that kind the way it sits relative to the
-// marker it was exported at — so the Empty gives its place, turn and size:
-//   • exported as placed in the house (its node where the prop stood in the house model): that
-//     marker is the kind's one nearest the node (within SOURCE_NEAR model units);
-//   • exported by scripts/blender/prop_frames.py (node extra prop_frame = "marker"): already in
-//     its marker's frame.
-// Neither (no marker of the kind near it): stood on the marker — its box's bottom middle —
-// keeping its own turn and size. The door's leaf is fitted to the doorway instead. Bump ?v= when
-// a file changes.
-const PROP_DIR = '/assets/props/house/';
-const SOURCE_NEAR = 0.75;
-const PROP_MODELS = {
-  bed: 'bed.glb?v=2', table: 'table.glb?v=2', bench: 'bench.glb?v=2', door: 'door.glb?v=2',
-  awning: 'awning.glb?v=2', counter: 'counter.glb?v=2', crate: 'crate.glb?v=2', sign: 'sign.glb?v=2',
-};
 
 const _v = new THREE.Vector3();
 const _box = new THREE.Box3();
 const _ray = new THREE.Raycaster();
 const _down = new THREE.Vector3(0, -1, 0);
-const _q = new THREE.Quaternion();
-const _fwd = new THREE.Vector3();
 const fileOf = (o) => (o.userData?.mapObject?.modelFile ?? '').split('/').pop();
 
 /**
  * The walk-in houses of a loaded map (its group's matrices up to date): one per placed object
  * whose model is in WALK_IN_HOUSES.
  */
-export function collectWalkInHouses(mapGroup) {
-  const houses = [];
+export async function collectWalkInHouses(mapGroup, { prepare = null } = {}) {
+  const found = [];
   const visit = (o) => {
     const mo = o.userData?.mapObject;
     if (mo) {
       const spec = WALK_IN_HOUSES[fileOf(o)];
-      if (spec) {
-        const house = makeHouse(o, spec, mo.id);
-        if (house) houses.push(house);
-      }
+      if (spec) found.push([o, spec, mo.id]);
       return;
     }
     o.children.forEach(visit);
   };
   visit(mapGroup);
-  return houses;
+  const props = new Map(await Promise.all([...new Set(found.map(([, spec]) => spec.props).filter(Boolean))]
+    .map(async (file) => [file, await loadProps(file)])));
+  return found.map(([o, spec, id]) => makeHouse(o, spec, id, props.get(spec.props), prepare)).filter(Boolean);
 }
 
-// A box footprint (local, axis-aligned — the markers turn in quarter turns) for a piece at a
-// marker: its long side along the marker's X
-const footprint = (m, length, width, top) => {
-  const along = Math.abs(Math.cos(m.yaw)) > 0.7;   // (its X along the house's X)
-  const hx = (along ? length : width) / 2;
-  const hz = (along ? width : length) / 2;
-  return { x0: m.x - hx, x1: m.x + hx, z0: m.z - hz, z1: m.z + hz, top, cx: m.x, cz: m.z, alongX: along };
+// A props file's scene, loaded once (null: it failed — the houses stand empty)
+const _props = new Map();
+const loadProps = (file) => {
+  if (!_props.has(file)) {
+    _props.set(file, new GLTFLoader().loadAsync(PROP_DIR + file).then((g) => g.scene)
+      .catch((e) => { console.warn(`[walkInHouses] ${file} failed to load:`, e); return null; }));
+  }
+  return _props.get(file);
 };
 
 // The box round an object's meshes in `frame`'s axes (the meshes' matrices up to date)
@@ -237,18 +222,17 @@ async function dressSurfaces(h, prepare) {
   }
 }
 
-function makeHouse(object, spec, id) {
-  const door = object.getObjectByName(spec.doorMarker);
-  // (the GLB's scene: the door marker's parent — its frame is the spec's)
-  const root = door?.parent;
+function makeHouse(object, spec, id, propsScene, prepare) {
+  // (the GLB's scene: the upper storey's parent — its frame is the spec's)
+  const root = object.getObjectByName(spec.upper)?.parent;
   if (!root) return null;
   root.updateMatrixWorld(true);
   const M = root.matrixWorld;
   if (spec.surfaces) mapSurfaces(root, spec);
   const { x0, x1, z0, z1 } = spec.walls;
   const mid = new THREE.Vector3((x0 + x1) / 2, spec.floorY, (z0 + z1) / 2);
-  // Out through the door: the wall it's in (the nearest of the four to the marker)
-  const d = door.position;
+  // Out through the door: the wall it's in (the nearest of the four to it)
+  const d = new THREE.Vector3(...spec.door);
   const sides = [[d.x - x0, -1, 0], [x1 - d.x, 1, 0], [d.z - z0, 0, -1], [z1 - d.z, 0, 1]];
   sides.sort((a, b) => Math.abs(a[0]) - Math.abs(b[0]));
   const [, nx, nz] = sides[0];
@@ -273,37 +257,47 @@ function makeHouse(object, spec, id) {
   const halfW = Math.abs(corner.x);
   const halfD = Math.abs(corner.z);
   const doorLocal = local(d);
-  // The markers in the house's frame (yaw: their +Z's turn there); `own`: the prop exported under
-  // it (its footprint — local box, top over the floor)
+  // The props: objects named prop_ / slot_ / shop_<kind> (extras `marker` / `kind` also do), each
+  // measured where it sits (`own` — its footprint: local box, top over the floor). Inside, its
+  // meshes are solid, not ground (walked round: updateWalkInHouses); outside (a bench by the door)
+  // map ground like the rest. shop_ ones are out of the house till it's a shop (setWalkInShop);
+  // the door's leaf is hidden till shut, never solid.
   const markers = [];
   const shopProps = [];
-  [...root.children].forEach((m) => {
-    const type = m.userData?.marker;
-    if (!MARKER_TYPES.has(type)) return;
-    m.getWorldPosition(_v);
-    const at = { ...toLocal(_v.x, _v.z), y: _v.y - origin.y };
-    m.getWorldQuaternion(_q);
-    _fwd.set(0, 0, 1).applyQuaternion(_q);
-    const kind = m.userData.kind ?? m.name.replace(/^(prop|slot|shop)_/, '').replace(/\.\d+$/, '');
-    let own = null;
+  let doorLeaf = null;
+  // (the props file's copy in the house's frame, coloured in its scheme and art-styled)
+  const props = propsScene?.clone(true) ?? null;
+  if (props) {
+    props.name = 'walkIn_props';
+    root.add(props);
+    prepare?.(props, { object });
+    props.updateMatrixWorld(true);
+  }
+  const visit = (m) => {
+    const named = PROP_NAME.exec(m.name);
+    const type = m.userData?.marker ?? named?.[1];
+    if (!type) { [...m.children].forEach(visit); return; }
+    const kind = m.userData.kind ?? named?.[2] ?? 'prop';
     let meshes = false;
     m.traverse((o) => { if (o.isMesh) meshes = true; });
-    if (meshes && type === 'shop') {
-      // (a shop's prop: out of the house till it's a shop — not drawn, not solid: setWalkInShop)
+    if (!meshes) return;
+    m.updateMatrixWorld(true);
+    if (type === 'shop') {
       m.removeFromParent();
-      shopProps.push({ kind, object: m, parent: root });
-    } else if (meshes) {
-      own = measure(m);
-      // (inside: its meshes solid, not ground — walked round like the loaded ones:
-      // updateWalkInHouses; outside (a bench by the door), map ground like the rest)
-      if (own.inside) m.traverse((o) => { if (o.isMesh) o.userData.walkInProp = true; });
+      shopProps.push({ kind, object: m, parent: props });
+      return;
     }
-    markers.push({
-      marker: type, kind, ...at, yaw: Math.atan2(_fwd.x, _fwd.z) - yaw, name: m.name, own, at: m.position.clone(),
-      object: meshes ? m : null,   // (its own prop: the marker itself)
-      node: m,                     // (the Empty: a kind's model in its frame goes under it)
-    });
-  });
+    if (kind === 'door') {
+      m.traverse((o) => { if (o.isMesh) o.userData.walkInProp = true; });
+      m.visible = false;
+      doorLeaf = m;
+      return;
+    }
+    const own = measure(m);
+    if (own.inside) m.traverse((o) => { if (o.isMesh) o.userData.walkInProp = true; });
+    markers.push({ marker: type, kind, name: m.name, own, object: m });
+  };
+  if (props) [...props.children].forEach(visit);
   // A prop's footprint (local box, its top over the floor where things lie on it)
   function measure(m) {
     // (its box in the model's own axes — the house's, give or take quarter turns — so a
@@ -336,17 +330,12 @@ function makeHouse(object, spec, id) {
     own.inside = Math.abs(own.cx) < halfW && Math.abs(own.cz) < halfD;
     return own;
   }
-  // The furniture's footprints (local): at the first prop_ marker of each kind — its own prop's,
-  // or till its model's in (furnishWalkInHouses measures it then — the same objects) a guess
+  // The furniture's footprints (local): the first prop_ of each kind's; the rest inside walked
+  // round too (not a rug — under PROP_STEP_OVER)
   const pieces = { bed: null, table: null, bench: null };
-  for (const m of markers) {
-    if (m.marker !== 'prop' || !(m.kind in pieces) || pieces[m.kind]) continue;
-    const size = m.kind === 'bed' ? BED_SIZE : m.kind === 'table' ? TABLE_SIZE : BENCH_SIZE;
-    pieces[m.kind] = { ...(m.own ?? footprint(m, size.length, size.width, size.top)), marker: m };
-  }
-  // The rest of the props inside, walked round too (not a rug — under PROP_STEP_OVER)
+  for (const m of markers) if (m.marker === 'prop' && m.kind in pieces && !pieces[m.kind]) pieces[m.kind] = { ...m.own, marker: m };
   const blocks = markers
-    .filter((m) => m.own?.inside && m.own.top >= PROP_STEP_OVER && !Object.values(pieces).some((p) => p?.marker === m))
+    .filter((m) => m.own.inside && m.own.top >= PROP_STEP_OVER && !Object.values(pieces).some((p) => p?.marker === m))
     .map((m) => m.own);
   return {
     id, object, root, file: fileOf(object), spec, pieces,
@@ -354,14 +343,12 @@ function makeHouse(object, spec, id) {
     origin: { x: origin.x, y: origin.y, z: origin.z }, yaw, scale, halfW, halfD,
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
-    markers, toWorld, toLocal, measure,
-    shopProps,         // (shop_ props exported with the house, taken out: { kind, object, parent } — setWalkInShop)
-    furniture: null,   // furnishWalkInHouses(): the props it put in (under `root`)
-    shopFurniture: [], // (…the shop_ markers' among them: { marker, prop } — hidden till it's a shop)
+    markers, toWorld, toLocal, measure,   // (markers: the props in the house — { marker, kind, name, own, object })
+    shopProps,         // (the shop_ props, taken out: { kind, object, parent } — setWalkInShop)
     shop: null,        // setWalkInShop(): { tables, counter, blocks } — made once, kept
     shopOn: false,
     homeLook: null,    // (its own pieces / blocks while it's a shop)
-    doorLeaf: null,    // (door.glb in the doorway — shown while shut: setWalkInDoorShut)
+    doorLeaf,          // (prop_door — shown while shut: setWalkInDoorShut)
     doorShut: false,
     blocks,            // more footprints kept off (local boxes — the other props inside, Town's chest: townRooms.js)
     hidden: false,     // (the upper storey, while the player's inside)
@@ -379,158 +366,36 @@ export function walkInHouseAt(houses, x, z, margin = 0) {
   return null;
 }
 
-// The props' models, loaded once each (a kind's model → its scene, or null)
-const propModels = new Map();
-const loadPropModel = (kind) => {
-  if (!PROP_MODELS[kind]) return Promise.resolve(null);
-  if (!propModels.has(kind)) {
-    propModels.set(kind, new GLTFLoader().loadAsync(PROP_DIR + PROP_MODELS[kind]).then((gltf) => gltf.scene)
-      .catch((e) => { console.warn(`[walkInHouses] ${kind} model failed to load:`, e); return null; }));
-  }
-  return propModels.get(kind);
-};
-
-// A kind's model (its scene) into a marker's frame: the matrix that takes it from where it was
-// exported to under a marker (PROP_MODELS' note), or null (stand it on the marker instead)
-const _frame = new THREE.Matrix4();
-function markerFrame(h, kind, src) {
-  if (src.children.some((c) => c.userData?.prop_frame === 'marker')) return _frame.identity();
-  const at = src.children[0]?.position;
-  if (!at) return null;
-  let source = null;
-  let best = SOURCE_NEAR;
-  for (const m of h.markers) {
-    if (m.kind !== kind || !m.node) continue;
-    const d = m.node.position.distanceTo(at);
-    if (d < best) { best = d; source = m.node; }
-  }
-  if (!source) return null;
-  source.updateMatrix();
-  return _frame.copy(source.matrix).invert();
-}
-
 /**
- * Puts each house's props in: at every marker with no prop of its own, the kind's
- * model (PROP_MODELS) under the house model's scene, in its frame — its box's bottom middle on the
- * marker; shop_ ones hidden till the house is made a shop (setWalkInShop). The bed / table / bench footprints are measured from them
- * (`pieces`, the same objects Town's rooms hold), the other props inside walked round (`blocks`);
- * the door's leaf hidden till shut. `prepare(object, house)`: the game's look on each (colours,
- * art style). Async (the models); a house furnished already is skipped.
+ * Dresses each house's surfaces in their textures (the spec's `surfaces`); `prepare(mesh, house)`
+ * gives them the game's look (the art style). Async (the textures).
  */
-export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
-  const wanted = new Set();
-  for (const h of houses) for (const m of h.markers) if (!m.own && !m.object && PROP_MODELS[m.kind]) wanted.add(m.kind);
-  const models = new Map(await Promise.all([...wanted].map(async (k) => [k, await loadPropModel(k)])));
+export async function dressWalkInHouses(houses, { prepare = null } = {}) {
   await Promise.all(houses.map((h) => dressSurfaces(h, prepare)));
-  for (const h of houses) {
-    if (h.furniture) continue;
-    h.furniture = [];
-    for (const m of h.markers) {
-      const src = !m.own && !m.object ? models.get(m.kind) : null;
-      if (!src) continue;
-      // (relative to its marker: under the marker — the door's leaf is fitted to the doorway instead)
-      const rel = m.kind !== 'door' ? markerFrame(h, m.kind, src) : null;
-      let prop = src.clone(true);
-      if (rel) {
-        const wrap = new THREE.Group();
-        wrap.matrixAutoUpdate = false;
-        wrap.matrix.copy(rel);
-        wrap.add(prop);
-        prop = wrap;
-      }
-      prop.name = `walkIn_${m.kind}`;
-      prop.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-      prepare?.(prop, h);
-      (rel ? m.node : h.root).add(prop);
-      prop.updateMatrixWorld(true);
-      if (rel) {
-        prop.userData.walkInMarker = m;
-        if (m.marker === 'shop') {
-          prop.visible = h.shopOn;
-          h.shopFurniture.push({ marker: m, prop });
-          h.furniture.push(prop);
-          continue;
-        }
-        h.furniture.push(prop);
-        const own = h.measure(prop);
-        const piece = h.pieces[m.kind];
-        if (piece?.marker === m) Object.assign(piece, own);
-        else if (own.inside && own.top >= PROP_STEP_OVER) h.blocks.push(own);
-        continue;
-      }
-      boxInFrame(prop, h.root, _box);
-      // The door's leaf fits the doorway (DOOR_LEAF_OVERLAP past its sides and top, into the frame)
-      if (m.kind === 'door') {
-        const { doorHalfW, doorTop } = h.spec;
-        prop.scale.x *= (doorHalfW * 2 + DOOR_LEAF_OVERLAP * 2) / Math.max(1e-3, _box.max.x - _box.min.x);
-        prop.scale.y *= (doorTop + DOOR_LEAF_OVERLAP - m.at.y) / Math.max(1e-3, _box.max.y - _box.min.y);
-        prop.updateMatrixWorld(true);
-        boxInFrame(prop, h.root, _box);
-      }
-      // (stood on its marker: its box's bottom middle there, in the model's frame)
-      prop.position.x += m.at.x - (_box.min.x + _box.max.x) / 2;
-      prop.position.y += m.at.y - _box.min.y;
-      prop.position.z += m.at.z - (_box.min.z + _box.max.z) / 2;
-      h.furniture.push(prop);
-      prop.userData.walkInMarker = m;
-      if (m.marker === 'shop') {
-        // (a shop's: hidden till the house is one — setWalkInShop measures it then)
-        prop.visible = h.shopOn;
-        h.shopFurniture.push({ marker: m, prop });
-        continue;
-      }
-      if (m.kind === 'door') {
-        prop.visible = h.doorShut;
-        h.doorLeaf = prop;
-        continue;
-      }
-      const own = h.measure(prop);
-      const piece = h.pieces[m.kind];
-      if (piece?.marker === m) Object.assign(piece, own);
-      else if (own.inside && own.top >= PROP_STEP_OVER) h.blocks.push(own);
-    }
-  }
 }
 
-// A house's home furniture inside (its bed, table… — not the door, nor what stands outside):
-// the objects (furnished, or exported with the house)
-const homeInside = (h) => {
-  const out = [];
-  for (const m of h.markers) if (m.marker !== 'shop' && m.object && m.own?.inside) out.push(m.object);
-  for (const prop of h.furniture ?? []) {
-    const m = prop.userData.walkInMarker;
-    if (!m || m.marker === 'shop' || m.kind === 'door') continue;
-    const own = h.measure(prop);
-    if (own.inside) out.push(prop);
-  }
-  return out;
-};
+// A house's home furniture inside (its bed, table… — not what stands outside)
+const homeInside = (h) => h.markers.filter((m) => m.marker !== 'shop' && m.own.inside).map((m) => m.object);
 
 /**
  * Makes a walk-in house a shop (Town's — on) or a home again (off): as a shop its home furniture
- * inside (the bed, the table…) is hidden and its shop_ props shown — exported with the house, or
- * the kind's model (furnishWalkInHouses) — and walked round instead (`pieces` / `blocks`).
+ * inside (the bed, the table…) is hidden and its shop_ props put in, walked round instead
+ * (`pieces` / `blocks`).
  * → its shop: { tables: [footprint], counter: footprint | null, props: [{ kind, own }], blocks }
  * (footprints local, as `measure` gives them; `blocks` the ones inside walked round — the same
  * array while it's a shop, so what's pushed in (Town's mystery chest) stays). null: no shop_ props
- * (or `h` none). Furnish the house first (its shop_ models).
+ * (or `h` none).
  */
 export function setWalkInShop(h, on) {
   if (!h) return null;
   if (on && !h.shopOn) {
     const home = homeInside(h);
-    const objects = [
-      ...h.shopProps.map((s) => { if (!s.object.parent) s.parent.add(s.object); return { kind: s.kind, object: s.object }; }),
-      ...h.shopFurniture.map((f) => ({ kind: f.marker.kind, object: f.prop })),
-    ];
-    if (!objects.length) {
-      for (const s of h.shopProps) s.object.removeFromParent();
-      return null;
-    }
+    if (!h.shopProps.length) return null;
+    for (const s of h.shopProps) s.parent.add(s.object);
+    const objects = h.shopProps;
     h.shopOn = true;
     h.homeLook = { pieces: h.pieces, blocks: h.blocks, hidden: home };
     for (const o of home) o.visible = false;
-    for (const { object } of objects) object.visible = true;
     if (!h.shop) {
       const props = objects.map(({ kind, object }) => ({ kind, own: h.measure(object) }));
       h.shop = {
@@ -549,7 +414,6 @@ export function setWalkInShop(h, on) {
     h.shopOn = false;
     for (const o of h.homeLook.hidden) o.visible = true;
     for (const s of h.shopProps) s.object.removeFromParent();
-    for (const f of h.shopFurniture) f.prop.visible = false;
     h.pieces = h.homeLook.pieces;
     h.blocks = h.homeLook.blocks;
     h.homeLook = null;
