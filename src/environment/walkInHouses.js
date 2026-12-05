@@ -57,14 +57,20 @@ const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTelepo
 const BED_SIZE = { length: 1.7, width: 1.35, top: 0.5 };
 const TABLE_SIZE = { length: 1.1, width: 0.6, top: 0.55 };
 const BENCH_SIZE = { length: 1.2, width: 0.35, top: 0.48 };
-// A marker kind → its model. Exported by scripts/blender/prop_frames.py (node extra prop_frame =
-// "marker"): in its marker's frame — drawn under the marker as it is, the Empty giving its place,
-// turn and size. An older file (in the house model's own frame, as placed there): stood on the
-// marker — its box's bottom middle — keeping its own turn and size. Bump ?v= when a file changes.
+// A marker kind → its model, drawn under each marker of that kind the way it sits relative to the
+// marker it was exported at — so the Empty gives its place, turn and size:
+//   • exported as placed in the house (its node where the prop stood in the house model): that
+//     marker is the kind's one nearest the node (within SOURCE_NEAR model units);
+//   • exported by scripts/blender/prop_frames.py (node extra prop_frame = "marker"): already in
+//     its marker's frame.
+// Neither (no marker of the kind near it): stood on the marker — its box's bottom middle —
+// keeping its own turn and size. The door's leaf is fitted to the doorway instead. Bump ?v= when
+// a file changes.
 const PROP_DIR = '/assets/props/house/';
+const SOURCE_NEAR = 0.75;
 const PROP_MODELS = {
-  bed: 'bed.glb?v=1', table: 'table.glb?v=1', bench: 'bench.glb?v=1', door: 'door.glb?v=1',
-  awning: 'awning.glb?v=1', counter: 'counter.glb?v=1', crate: 'crate.glb?v=1', sign: 'sign.glb?v=1',
+  bed: 'bed.glb?v=2', table: 'table.glb?v=2', bench: 'bench.glb?v=2', door: 'door.glb?v=2',
+  awning: 'awning.glb?v=2', counter: 'counter.glb?v=2', crate: 'crate.glb?v=2', sign: 'sign.glb?v=2',
 };
 
 const _v = new THREE.Vector3();
@@ -384,6 +390,25 @@ const loadPropModel = (kind) => {
   return propModels.get(kind);
 };
 
+// A kind's model (its scene) into a marker's frame: the matrix that takes it from where it was
+// exported to under a marker (PROP_MODELS' note), or null (stand it on the marker instead)
+const _frame = new THREE.Matrix4();
+function markerFrame(h, kind, src) {
+  if (src.children.some((c) => c.userData?.prop_frame === 'marker')) return _frame.identity();
+  const at = src.children[0]?.position;
+  if (!at) return null;
+  let source = null;
+  let best = SOURCE_NEAR;
+  for (const m of h.markers) {
+    if (m.kind !== kind || !m.node) continue;
+    const d = m.node.position.distanceTo(at);
+    if (d < best) { best = d; source = m.node; }
+  }
+  if (!source) return null;
+  source.updateMatrix();
+  return _frame.copy(source.matrix).invert();
+}
+
 /**
  * Puts each house's props in: at every marker with no prop of its own, the kind's
  * model (PROP_MODELS) under the house model's scene, in its frame — its box's bottom middle on the
@@ -403,15 +428,22 @@ export async function furnishWalkInHouses(houses, { prepare = null } = {}) {
     for (const m of h.markers) {
       const src = !m.own && !m.object ? models.get(m.kind) : null;
       if (!src) continue;
-      const prop = src.clone(true);
+      // (relative to its marker: under the marker — the door's leaf is fitted to the doorway instead)
+      const rel = m.kind !== 'door' ? markerFrame(h, m.kind, src) : null;
+      let prop = src.clone(true);
+      if (rel) {
+        const wrap = new THREE.Group();
+        wrap.matrixAutoUpdate = false;
+        wrap.matrix.copy(rel);
+        wrap.add(prop);
+        prop = wrap;
+      }
       prop.name = `walkIn_${m.kind}`;
       prop.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
       prepare?.(prop, h);
-      // (in its marker's frame: under the marker as it is — the door's leaf is fitted to the doorway instead)
-      const inMarkerFrame = m.kind !== 'door' && src.children.some((c) => c.userData?.prop_frame === 'marker');
-      (inMarkerFrame ? m.node : h.root).add(prop);
+      (rel ? m.node : h.root).add(prop);
       prop.updateMatrixWorld(true);
-      if (inMarkerFrame) {
+      if (rel) {
         prop.userData.walkInMarker = m;
         if (m.marker === 'shop') {
           prop.visible = h.shopOn;

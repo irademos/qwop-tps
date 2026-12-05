@@ -126,29 +126,41 @@ export function placedShopLayout(house, shop) {
 
   // Standing spots: off a counter's front at `along`, clear of the walls, the tables and `taken`
   const solid = [...tables, ...(shop.counter && Math.abs((shop.counter.x0 + shop.counter.x1) / 2) < halfW && Math.abs((shop.counter.z0 + shop.counter.z1) / 2) < halfD ? [shop.counter] : [])];
-  const inWalls = (p) => Math.abs(p.x) < halfW - CLEAR && Math.abs(p.z) < halfD - CLEAR;
-  const clear = (p, taken) => inWalls(p) && solid.every((b) => boxDist(b, p) >= CLEAR - 1e-6) && taken.every((q) => Math.hypot(q.x - p.x, q.z - p.z) >= SPOT_APART);
   const front = (box, facing, along, alongX, off) => {
     const edge = facing[0] > 0 ? box.x1 : facing[0] < 0 ? box.x0 : facing[1] > 0 ? box.z1 : box.z0;
     return alongX ? { x: along, z: edge + facing[1] * off } : { x: edge + facing[0] * off, z: along };
   };
   const clampIn = (p) => ({ x: Math.max(-halfW + CLEAR, Math.min(halfW - CLEAR, p.x)), z: Math.max(-halfD + CLEAR, Math.min(halfD - CLEAR, p.z)) });
   const taken = [];
-  // (the place nearest the middle of [a0, a1] where both the seller and their customer fit)
+  // How far a spot is from trouble (walls, tables, others' spots): ≥ 0 when it's clear
+  const room = (p) => Math.min(
+    Math.min(halfW - Math.abs(p.x), halfD - Math.abs(p.z)) - CLEAR,
+    ...solid.map((b) => boxDist(b, p) - CLEAR),
+    ...taken.map((q) => Math.hypot(q.x - p.x, q.z - p.z) - SPOT_APART),
+  );
+  // (the place nearest the middle of [a0, a1] where both the seller and their customer fit — the
+  // customer a little nearer if they must; in a cramped room, the roomiest place)
   const standAt = (box, facing, alongX, a0, a1) => {
     const mid = (a0 + a1) / 2;
     const half = Math.max(0, (a1 - a0) / 2);
     let best = null;
-    for (let k = 0; k <= 20 && !best; k++) {
-      for (const s of k ? [1, -1] : [1]) {
-        const along = mid + s * k * 0.05;
-        if (Math.abs(along - mid) > half + 1e-6) continue;
-        const keeper = front(box, facing, along, alongX, KEEPER_OFF);
-        const customer = clampIn(front(box, facing, along, alongX, KEEPER_OFF + CUSTOMER_OFF));
-        if (clear(keeper, taken) && clear(customer, taken)) { best = { along, keeper, customer }; break; }
+    let roomiest = null;
+    for (const off of [CUSTOMER_OFF, 0.6, 0.5]) {
+      for (let k = 0; k <= 20 && !best; k++) {
+        for (const s of k ? [1, -1] : [1]) {
+          const along = mid + s * k * 0.05;
+          if (Math.abs(along - mid) > half + 1e-6) continue;
+          const keeper = front(box, facing, along, alongX, KEEPER_OFF);
+          const customer = clampIn(front(box, facing, along, alongX, KEEPER_OFF + off));
+          const score = Math.min(room(keeper), room(customer));
+          if (score >= -1e-6) { best = { along, keeper, customer }; break; }
+          if (!roomiest || score > roomiest.score) roomiest = { score, along, keeper, customer };
+        }
       }
+      if (best) break;
     }
-    best ??= { along: mid, keeper: front(box, facing, mid, alongX, KEEPER_OFF), customer: clampIn(front(box, facing, mid, alongX, KEEPER_OFF + CUSTOMER_OFF)) };
+    best ??= roomiest;
+    best = { along: best.along, keeper: best.keeper, customer: best.customer };
     taken.push(best.keeper, best.customer);
     return best;
   };
