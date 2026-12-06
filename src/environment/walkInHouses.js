@@ -1,9 +1,10 @@
 // Walk-in houses: the map's houses whose model has a real inside (WALK_IN_HOUSES — house.glb),
 // walked into through the doorway like any other map ground (no room under the map). In every
-// mode: while the player's inside one, its upper storey (`upper` — the roof and the floor above)
-// is hidden (unless its spec says `hideUpper: false`), the follow camera is kept within its walls and the player can't climb them; their
-// furniture is the model's own: each prop is an object in the house file named prop_<kind> (or
-// slot_ / shop_ — a mesh, or an Empty with the prop under it), drawn where it sits there. shop_
+// mode: while the player's inside one, its upper storey (the spec's `upper` node, if it has one —
+// the roof and the floor above) is hidden (unless `hideUpper: false`), the follow camera is kept
+// within its walls and the player can't climb them; their furniture comes from the house model's
+// props file (PROP_NAME's note: objects named prop_<kind> or slot_ / shop_, in the house's frame),
+// drawn where it sits there. shop_
 // ones are taken out till the house is made a shop (setWalkInShop — Town's shop: its home
 // furniture inside goes, its shop tables / counter / awning… come); prop_door is the door's leaf,
 // shown only while shut (setWalkInDoorShut — Town: a home locked up for the night). Its surfaces
@@ -29,14 +30,15 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 export const WALK_IN_HOUSES = {
   'house.glb': {
     walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.231, doorTop: 2.98, doorHalfW: 0.62,
-    cameraTop: 4.4, upper: 'home_upper', hideUpper: false, door: [-1.078, 0.121, -2.567],
-    props: 'house_props.glb?v=1',
+    cameraTop: 4.4, door: [-1.078, 0.121, -2.567],
+    props: 'house_props.glb?v=2',
     surfaces: {
       tint_first_floor: { map: 'stone_wall.webp', tile: 0.71 },
       tint_second_floor: { map: 'plaster.webp', tile: 1.6 },
       tint_roof: { map: 'roof_tiles.webp', tile: 1.1, roof: true },
-      'wood.001': { map: 'wood.webp', tile: 1.6 },
-      stone: { tile: 1.6, split: { floor: { map: 'planks.webp', tile: 1.6 }, frame: 'wood.001', rest: { color: 0x606466 } } },
+      wood: { map: 'wood.webp', tile: 1.6 },
+      tint_floor: { map: 'planks.webp', tile: 1.6 },
+      tint_stone: { tile: 1.6, split: { floor: { map: 'planks.webp', tile: 1.6 }, frame: 'wood', rest: { color: 0x606466 } } },
     },
   },
 };
@@ -223,8 +225,8 @@ async function dressSurfaces(h, prepare) {
 }
 
 function makeHouse(object, spec, id, propsScene, prepare) {
-  // (the GLB's scene: the upper storey's parent — its frame is the spec's)
-  const root = object.getObjectByName(spec.upper)?.parent;
+  // (the GLB's scene — the map's copy of it, under the placement: its frame is the spec's)
+  const root = object.children[0];
   if (!root) return null;
   root.updateMatrixWorld(true);
   const M = root.matrixWorld;
@@ -339,7 +341,7 @@ function makeHouse(object, spec, id, propsScene, prepare) {
     .map((m) => m.own);
   return {
     id, object, root, file: fileOf(object), spec, pieces,
-    upper: object.getObjectByName(spec.upper) ?? null,
+    upper: spec.upper ? object.getObjectByName(spec.upper) ?? null : null,
     origin: { x: origin.x, y: origin.y, z: origin.z }, yaw, scale, halfW, halfD,
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
