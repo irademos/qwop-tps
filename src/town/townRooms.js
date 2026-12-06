@@ -1,4 +1,5 @@
-// Town mode: the rooms the town's houses open into — the shop (shop.glb: walls on three sides,
+// Town mode: the rooms the town's houses open into — the shop (a walk-in house made one —
+// addPlaced(…, 'shop'); only with none to spare the old room: shop.glb, walls on three sides,
 // three counters; a front wall with the doorway and a ceiling added here), the jail
 // (home_interior.glb with a cell of iron bars round the bed and the sheriff's desk) and every
 // other house with a known door a home (home_interior.glb: the same room with its own front
@@ -14,27 +15,24 @@
 // A walk-in house (src/environment/walkInHouses.js — house.glb, a real inside walked into through its
 // doorway) is a *placed* home (addPlaced): its room is the house itself, in its own frame (the
 // same local axes: the doorway at +Z), no jump through the door, no pane, its floor the map's;
-// the bed / table its model's markers say, a chest at the bed's foot.
+// the bed / table its model's markers say, a chest at the bed's foot. The shop can be one too: the
+// house's shop_ props in, its home furniture out (walkInHouses.js setWalkInShop, while Town's on),
+// what stands where from its tables (townShopLayout.js placedShopLayout — shopLayout()).
 //
 // Geometry, the rooms' shells, lights and day / night only: who goes in and out is townTrade.js
 // (the player) / townFolk.js (townsfolk); what's on a shop's counters is townStalls.js.
 
 import * as THREE from 'three';
-import { setWalkInDoorShut } from '../environment/walkInHouses.js';
+import { setWalkInDoorShut, setWalkInShop } from '../environment/walkInHouses.js';
 import { loadHomeInterior, loadShopInterior } from '../village/villageMode.js';
 import { registerTerrainHeightOverride } from '../environment/terrainHeight.js';
 import { ROOMS_ORIGIN, ROOM_COLUMNS, ROOM_SPACING } from './townConfig.js';
 import { PORTAL_LAYER, createCubeCapture, createInteriorMaterial, createOutsideMaterial, renderCubeFaces, useCapture } from './townPortals.js';
+import { COUNTERS, ROOM_SHOP_LAYOUT, placedShopLayout } from './townShopLayout.js';
 
 // ── Room types (room-local metres: the middle of the floor at the origin, the doorway at +Z) ──
 const MODEL_FLOOR_Y = -2.977;        // both models' floor (their units = metres)
-// The shop's counters as boxes (from shop.glb): the side the customers stand on (facing), the
-// yaw that turns a thing's front that way, the top
-export const COUNTERS = {
-  left: { x0: -2.528, x1: -1.701, z0: -1.801, z1: 3.028, top: 0.633, facing: [1, 0], yaw: Math.PI / 2 },
-  right: { x0: 1.543, x1: 2.370, z0: -1.738, z1: 3.091, top: 0.624, facing: [-1, 0], yaw: -Math.PI / 2 },
-  back: { x0: -2.202, x1: 1.969, z0: -3.543, z1: -2.717, top: 0.678, facing: [0, 1], yaw: 0 },
-};
+// (the old shop room's counters: townShopLayout.js COUNTERS)
 const BEHIND_Z = -3.95;              // behind the back counter (the shopkeeper)
 const SIDE_GAP_X = -2.72;            // the way round the back counter (left end)
 // The home's bed (from home_interior.glb), along x, its head by the left wall
@@ -283,11 +281,13 @@ export function createTownRooms(ctx) {
   const get = (key) => rooms[roomIndex(key)] ?? null;
 
   // A walk-in house as a home: its room is the house (src/environment/walkInHouses.js), its type
-  // its own (the size, the doorway, the bed / table / chest as blocks)
+  // its own (the size, the doorway, the bed / table / chest as blocks); as the shop (typeName
+  // 'shop'): its shop_ props in, the layout from its tables (null: it has none — no shop)
   const placedRooms = [];
-  const addPlaced = (key, house) => {
+  const addPlaced = (key, house, typeName = 'home') => {
     const index = roomIndex(key);
     if (index < 0) throw new Error(`[Town] bad room key ${key}`);
+    if (typeName === 'shop') return addPlacedShop(key, index, house);
     if (rooms[index]) return rooms[index];
     const bed = house.pieces.bed;
     const chest = bed ? placedChest(house, bed) : null;
@@ -308,6 +308,35 @@ export function createTownRooms(ctx) {
     placedRooms.push(room);
     return room;
   };
+  const addPlacedShop = (key, index, house) => {
+    if (rooms[index]?.type.placed) return rooms[index];
+    if (rooms[index]?.root) return null;   // (the old room's built already)
+    const shop = setWalkInShop(house, true);
+    const layout = shop ? placedShopLayout(house, shop) : null;
+    if (!layout) { setWalkInShop(house, false); return null; }
+    // (the mystery chest walked round too — kept in the house's shop blocks)
+    if (!shop.blocks.includes(shop.chestBlock)) {
+      shop.chestBlock = layout.chestBlock;
+      shop.blocks.push(shop.chestBlock);
+    }
+    const type = {
+      placed: true, shop: layout,
+      halfW: house.halfW, halfD: house.halfD, height: house.cameraTop,
+      door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
+      blocks: shop.blocks,
+      chest: null, bed: null,
+      route: (from, to) => [to],
+    };
+    const room = {
+      key, type, typeName: 'shop', origin: { ...house.origin }, house, root: null, doorway: null, windows: [],
+      loaded: true, outMat: null, portal: null, panes: [], cube: null, capturedAt: -Infinity, capturedNight: null,
+    };
+    rooms[index] = room;
+    placedRooms.push(room);
+    return room;
+  };
+  // Where things are in the shop (townShopLayout.js): the walk-in house's, else the old room's
+  const shopLayout = () => get('shop')?.type.shop ?? ROOM_SHOP_LAYOUT;
   // The chest at the foot of a placed home's bed (local box; CHEST_FRONT's like: `front`)
   const placedChest = (house, bed) => {
     const { foot } = bedAxes(bed);
@@ -771,6 +800,8 @@ export function createTownRooms(ctx) {
     night = !!on;
   };
   const setActive = (on) => {
+    // (a walk-in house that's the shop: a shop only while Town's on)
+    for (const r of placedRooms) if (r.typeName === 'shop') setWalkInShop(r.house, on);
     if (on) {
       unregisterHeight ??= registerTerrainHeightOverride(floorHeight);
       scene?.add(lightRig);
@@ -805,11 +836,26 @@ export function createTownRooms(ctx) {
     const l = r.house.toLocal(x, z);
     return Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD;
   };
+  // A world point (a Vector3 — the shop's camera) kept within a placed room's walls and under its
+  // roof (`margin` m in); a room under the map: as is
+  const clampInside = (key, v, margin = 0.2) => {
+    const r = get(key);
+    if (!r?.type.placed) return v;
+    const l = r.house.toLocal(v.x, v.z);
+    const w = r.house.toWorld(
+      THREE.MathUtils.clamp(l.x, -r.type.halfW + margin, r.type.halfW - margin),
+      THREE.MathUtils.clamp(l.z, -r.type.halfD + margin, r.type.halfD - margin),
+    );
+    v.x = w.x;
+    v.z = w.z;
+    v.y = Math.min(v.y, r.origin.y + r.type.height - margin);
+    return v;
+  };
   // The placed home a walk-in house is (its key), or null
   const placedKeyOf = (house) => placedRooms.find((r) => r.house === house)?.key ?? null;
 
   return {
-    PLACED_DOOR_OPEN_DIST, add, addPlaced, isPlaced, placedKeyOf, placedFloorAt, syncPlaced, updatePlacedDoors, withinWalls, build, get, toWorld, toLocal,
+    PLACED_DOOR_OPEN_DIST, add, addPlaced, isPlaced, placedKeyOf, shopLayout, clampInside, placedFloorAt, syncPlaced, updatePlacedDoors, withinWalls, build, get, toWorld, toLocal,
     roomAt, kindAt, isFree, doorInside, roomPath, spotNear, bedside, somewhereIn, sleepPose, chestSpot,
     jailSpots, constrainToCell, outsideCell, cellDoor,
     constrainPlayer, leftThroughDoor, clampCamera,

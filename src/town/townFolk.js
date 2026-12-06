@@ -323,10 +323,9 @@ export function installTownFolk(T, ctx) {
       if (src) setTask(n, { type, to: randomNear(src.stall.customer.x, src.stall.customer.z, 0.35), dur: 3.5, face: src.stall.keeper, stall: src.stall.key, g: src.g });
       else setTask(n, { type: 'wander', to: randomNear(n.x, n.z, 10), dur: rand(2, 6) });
     } else if (type === 'browse') {
-      // (somewhere in the shop, looking at the side counters)
-      const c = T.stalls.spot('shop', 'counter');
-      const to = randomNear(c.x, c.z + 1.6, 1.8);
-      setTask(n, { type, to, dur: rand(6, 14), face: { x: to.x + (to.x < c.x ? -3 : 3), z: to.z } });
+      // (somewhere in the shop, looking at the counters — townShopLayout.js browse)
+      const { to, face } = T.stalls.browseSpot();
+      setTask(n, { type, to, dur: rand(6, 14), face });
     } else if (type === 'social') {
       const seat = fireSlot(n);
       setTask(n, { type, to: seat, dur: rand(25, 45), face: P.fire });

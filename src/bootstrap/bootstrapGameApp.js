@@ -19,7 +19,7 @@ import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollisio
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
 import { presetStyleReference, setStyleReference, stylizeObject } from '../environment/artStyle.js';
 import { paintTints, tintMapHouses } from '../environment/houseTints.js';
-import { clampWalkInCamera, collectWalkInHouses, furnishWalkInHouses, resetWalkInHouses, updateWalkInHouses, walkInHouseAt, walkInTeleported } from '../environment/walkInHouses.js';
+import { clampWalkInCamera, collectWalkInHouses, dressWalkInHouses, resetWalkInHouses, updateWalkInHouses, walkInHouseAt, walkInTeleported } from '../environment/walkInHouses.js';
 import { setBlobShadowsEnabled, setBlobShadowWater } from '../environment/blobShadows.js';
 import { createBirds } from '../environment/birds.js';
 import { createEyeFish } from '../environment/eyeFish.js';
@@ -2220,9 +2220,13 @@ async function initCore(runtimeContext) {
       // (too low) and stay cached for that cell — the player spawned underground until they moved.
       group.updateMatrixWorld(true);
       // The houses walked into through their doorways (src/environment/walkInHouses.js — before
-      // the meshes below: a shop_ prop's taken out, the props aren't ground), their props'
-      // models put in once loaded (below)
-      const walkIn = collectWalkInHouses(group);
+      // the meshes below: a shop_ prop's taken out, the props inside aren't ground)
+      // (each with its props — its model's props file, in its house's colours and the art style)
+      const prepareWalkIn = (o, house) => { paintTints(o, house.object.userData.houseScheme); stylizeObject(o); };
+      const walkIn = await collectWalkInHouses(group, { prepare: prepareWalkIn }).catch((err) => {
+        console.warn('[map] walk-in houses failed:', err);
+        return [];
+      });
       // Solid meshes (bullets / bombs stop at them) and the ones characters stand on.
       // Instanced grass / scatter is neither; water stops bullets but isn't stood on.
       const { meshes, groundMeshes } = _collectMapMeshes(group, def.noGround);
@@ -2253,11 +2257,9 @@ async function initCore(runtimeContext) {
           return ownWater(x, z);
         };
       }
-      // (their props in before the map's ready: Town's homes are laid out from their sizes — each
-      // in its house's colours and the art style)
-      await furnishWalkInHouses(walkIn, {
-        prepare: (prop, house) => { paintTints(prop, house.object.userData.houseScheme); stylizeObject(prop); },
-      }).catch((err) => console.warn('[map] walk-in furniture failed:', err));
+      // (their surfaces' textures, in the art style)
+      await dressWalkInHouses(walkIn, { prepare: prepareWalkIn })
+        .catch((err) => console.warn('[map] walk-in surfaces failed:', err));
       return { group, meshes, groundMeshes, floor, water, paths, animate, floatingGround, ship, islands, islandLoads: new Map(), walkIn };
     })();
     _loadedMaps.set(key, promise);

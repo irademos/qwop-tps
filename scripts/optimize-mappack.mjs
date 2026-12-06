@@ -53,9 +53,10 @@ const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
 async function optimizeGlb(bytes) {
   const doc = await io.readBinary(new Uint8Array(bytes));
   await doc.transform(
-    dedup(),
-    // (keepExtras: Empties with custom properties stay — the house models' prop_ / slot_ /
-    // shop_ markers, scripts/blender/prop_markers.py)
+    // (keepUniqueNames: materials that look alike but are named apart stay apart — the game
+    // goes by their names: tint_ colours, a walk-in house's surfaces)
+    dedup({ keepUniqueNames: true }),
+    // (keepExtras: Empties with custom properties stay)
     prune({ keepExtras: true }),
     weld(),
     resample(),

@@ -1,7 +1,7 @@
-// Town: the market — selling spots open to whoever stands at one: two market stalls outside the
-// shop, either side of its door (townLayout.js places.marketStalls, built by townStalls.js
-// buildMarket), and three along each of the shop's side counters (townStalls.js SHOP_SELL_SPOTS,
-// inside its room). A spot shows only what whoever's at it sells; an empty one shows nothing.
+// Town: the market — selling spots open to whoever stands at one: two market stalls by the market
+// house's door (townLayout.js places.marketStalls, built by townStalls.js buildMarket), and the
+// shop's (its layout's sellSpots — townShopLayout.js: a walk-in house's other tables and its
+// storefront counter outside; the old room's side counters, three each). A spot shows only what whoever's at it sells; an empty one shows nothing.
 //   • Sellers: each producer sells their own good (townEconomy.js SELLER_GOOD — the fisher fish,
 //     the farmer veg, the woodcutter wood) out of what they carry (n.carry), and the gear of their
 //     trade (SELLER_GEAR — the fisher rods, the farmer seeds), at set prices, in their selling
@@ -20,7 +20,6 @@
 
 import { GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SELLER_GOOD, SHOP_GEAR, buyBackPrice, goodPrice } from './townEconomy.js';
 import { firstName } from './townPeople.js';
-import { SHOP_SELL_SPOTS } from './townStalls.js';
 import {
   CARRY_MAX, DECLINED_S, FRIEND_ATTITUDE, FRIEND_DISCOUNT, GRUDGE_ATTITUDE, OFFER_WAIT_S, STALL_BUY_DIST,
   STALL_KEEPER_DIST, STAND_ACT_DIST, STAND_LEAVE_DIST, dist2, inHours, pickOf,
@@ -44,7 +43,7 @@ export function installTownMarket(T, ctx) {
   const offers = [];          // customers waiting to ask the player: { n, g, price, t?, remote?, expires }
   let offerOpen = null;
 
-  // ── The spots: { key, indoor, room, x, z (its middle), keeper, customer } (world) ──
+  // ── The spots: { key, indoor (the shop's), room, x, z (its middle), keeper, customer } (world) ──
   // (the shop torn down — townRebuild.js: nobody sells in it, only out at the market stalls)
   const spots = () => {
     const all = allSpots();
@@ -53,10 +52,11 @@ export function installTownMarket(T, ctx) {
   const allSpots = () => {
     if (spotsCache || !T.layout) return spotsCache ?? [];
     const out = (T.layout.places.marketStalls ?? []).map((st) => ({ ...st, indoor: false, room: null }));
-    for (const sp of SHOP_SELL_SPOTS) {
+    for (const sp of T.rooms.shopLayout().sellSpots) {
       const c = T.rooms.toWorld('shop', sp.center);
       out.push({
-        key: sp.key, indoor: true, room: 'shop', x: c.x, z: c.z,
+        // (the storefront counter's outside the house: in no room)
+        key: sp.key, indoor: true, room: sp.outside ? null : 'shop', x: c.x, z: c.z,
         keeper: T.rooms.toWorld('shop', sp.keeper), customer: T.rooms.toWorld('shop', sp.customer),
       });
     }
@@ -64,7 +64,7 @@ export function installTownMarket(T, ctx) {
     return out;
   };
   const spotByKey = (key) => spots().find((s) => s.key === key) ?? null;
-  const isMarketKey = (key) => typeof key === 'string' && (key.startsWith('mkt') || SHOP_SELL_SPOTS.some((s) => s.key === key));
+  const isMarketKey = (key) => typeof key === 'string' && (key.startsWith('mkt') || T.rooms.shopLayout().sellSpots.some((s) => s.key === key));
   const sellerGood = (n) => SELLER_GOOD[n.role] ?? null;
   const sellerGear = (n) => SELLER_GEAR[n.role] ?? [];
   const sameRoom = (sp) => (sp.room ?? null) === (T.inRoom ?? null);
