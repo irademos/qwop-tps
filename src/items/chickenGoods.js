@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { stylizeObject } from '../environment/artStyle.js';
 
-export const CHICKEN_MEAT_MODEL_URL = '/assets/props/chicken_meat.glb?v=1';
+export const CHICKEN_MEAT_MODEL_URL = '/assets/props/chicken_meat.glb?v=2';
 
 // An egg's outline (x = radius, y = height, an egg 1 tall): fuller at the bottom, pointier on top
 let eggGeo = null;

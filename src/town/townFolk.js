@@ -3,7 +3,7 @@
 
 import { FOLLOW_LINES, ROLES, firstName, livesOut } from './townPeople.js';
 import { FOOD_IDS, SELLER_GOOD } from './townEconomy.js';
-import { createGLBCharacterInstance, glbCharacterConfig } from '../models/glbCharacterModel.js';
+import { createGLBCharacterInstance, currentCharacterUrl, glbCharacterConfig } from '../models/glbCharacterModel.js';
 import { raycastMapSegment } from '../environment/mapCollision.js';
 import {
   BODY_DIST, BODY_RELEASE_DIST, MERCHANT_START_CASH, SELLER_START_CASH, SPEECH_DIST, SPEECH_SHOUT_DIST, WOOD_BUY_CHANCE,
@@ -22,7 +22,8 @@ export function installTownFolk(T, ctx) {
         : Math.floor(Math.random() * homes.filter((h) => !h.extra).length);
     const homeSpot = def.outlaw ? T.layout.places.camp : def.hermit ? T.layout.places.wizard.hut : homes[homeIndex];
     return {
-      id, name, role, url, def,
+      // (a save's / a peer's url may carry an older ?v=: the same model's current one)
+      id, name, role, url: currentCharacterUrl(url), def,
       homeIndex,
       home: homeSpot,
       work: null,

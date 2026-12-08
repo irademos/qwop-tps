@@ -7,7 +7,7 @@ import { stylizeObject } from '../environment/artStyle.js';
 // gunwale amidships, the ends rising to +0.14), seats across it at the gunwale. It is scaled to
 // CANOE_LENGTH and lifted so the group's origin sits on the water: the keel just under it, the
 // floor inside (where the player stands — CANOE_FLOOR_Y) just over it. Bow = +Z.
-export const CANOE_MODEL_URL = '/assets/props/canoe.glb';
+export const CANOE_MODEL_URL = '/assets/props/canoe.glb?v=2';
 export const CANOE_LENGTH = 4.2;                 // m
 const MODEL_LENGTH = 2;
 const SCALE = CANOE_LENGTH / MODEL_LENGTH;

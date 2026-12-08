@@ -47,13 +47,13 @@ import { createBroomModel, BROOM_SEAT_TO_END } from '../items/broom.js';
 import { createVeg } from '../items/vegModels.js';
 
 // ── Props ───────────────────────────────────────────────────────────────────
-const MARKET_STALL_MODEL = '/assets/props/market_stall.glb';
+const MARKET_STALL_MODEL = '/assets/props/market_stall.glb?v=2';
 const LIFE_POTION_MODEL = '/assets/props/life_potion.glb';
 const MANA_POTION_MODEL = '/assets/props/mana_potion.glb';
 // (?v= busts browser caches — vercel.json marks .glb immutable; bump it when the GLB changes)
-export const TREASURE_CHEST_MODEL = '/assets/props/treasure_chest.glb?v=2';
-const SHOP_INTERIOR_MODEL = '/assets/props/shop.glb';
-const HOME_INTERIOR_MODEL = '/assets/props/home_interior.glb';
+export const TREASURE_CHEST_MODEL = '/assets/props/treasure_chest.glb?v=3';
+const SHOP_INTERIOR_MODEL = '/assets/props/shop.glb?v=2';
+const HOME_INTERIOR_MODEL = '/assets/props/home_interior.glb?v=2';
 // The stall / potion / chest numbers come from a game with ~1.8 m characters; ours are
 // 1 m tall, so the whole set is shrunk by this
 const VILLAGE_PROP_SCALE = 0.55;

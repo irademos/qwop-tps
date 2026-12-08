@@ -33,7 +33,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { stylizeObject } from '../environment/artStyle.js';
 import { swingCrossesBlade, PLAYER_BLOCK_MIN_ANGLE_DEG } from '../characters/EnemyPlayer.js';
 
-export const SEA_MONSTER_MODEL_URL = '/assets/props/sea_monster.glb?v=2';
+export const SEA_MONSTER_MODEL_URL = '/assets/props/sea_monster.glb?v=3';
 const SM_SCALE = 1.5;              // the model is ~1.6 m tall: ~2.4 m, arms ~4.5 m each side
 const SM_EYE_Y = 1.3;              // model units: the water line here leaves just its eyes out (peeking)
 const SM_SWIM_Y = 0.95;            // model units: the water line here, chasing (head and shoulders out)

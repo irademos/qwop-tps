@@ -94,7 +94,7 @@ const _gltfLoader = new GLTFLoader();
 export function getBombGLTF() {
   if (!_bombGltfPromise) {
     _bombGltfPromise = new Promise((resolve, reject) =>
-      _gltfLoader.load('/assets/props/bomb.glb', (gltf) => { stylizeObject(gltf.scene); resolve(gltf); }, undefined, reject)
+      _gltfLoader.load('/assets/props/bomb.glb?v=2', (gltf) => { stylizeObject(gltf.scene); resolve(gltf); }, undefined, reject)
     );
   }
   return _bombGltfPromise;

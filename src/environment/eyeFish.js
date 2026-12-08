@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { stylizeObject } from './artStyle.js';
 
-export const EYE_FISH_MODEL_URL = '/assets/props/eye_fish.glb?v=1';
+export const EYE_FISH_MODEL_URL = '/assets/props/eye_fish.glb?v=2';
 const FISH_SCALE = 0.85;          // the GLB is 1 m long
 const EYE_Y = 0.33;               // model units: the eyes' middle over the model's origin
 const BODY_H = 0.76;              // model units: belly to the top of the fin

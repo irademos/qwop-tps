@@ -72,22 +72,24 @@ const ANIM = '/models/animations/animations.glb?v=2#';
 let _netClipSeq = 0;
 
 export const glbCharacterConfig = {
-  url: '/models/glb_characters/gemhorn_rigged.glb',       // default character (enemies, bomber)
-  villageBoyUrl: '/models/glb_characters/village_boy.glb', // default player character (unlocked from the start)
-  villageGirlUrl: '/models/glb_characters/village_girl.glb', // playable from the start (never a Showdown boss); Town townsfolk
-  frogManUrl: '/models/glb_characters/frog_man.glb',       // Showdown's base enemy; Showdown boss unlock
-  antlerGuyUrl: '/models/glb_characters/antler_guy.glb',   // a quarter of the EnemyPlayers
-  pumpkinUrl: '/models/glb_characters/pumpkin.glb',        // Multiplayer roster / Showdown unlock
-  wizardUrl: '/models/glb_characters/wizard.glb',          // Multiplayer roster / Showdown unlock
-  treeCreatureUrl: '/models/glb_characters/tree_creature.glb', // Multiplayer roster / Showdown unlock
-  mii1Url: '/models/glb_characters/mii1.glb',              // Mii (no arms, see isMiiCharacterUrl); Classic only
-  frogMomUrl: '/models/glb_characters/frog_mom.glb?v=2',       // Story: sitting on Tree Island (src/story/frogMom.js); roster / Showdown + Endless unlock; Town townsfolk
-  oldGuyUrl: '/models/glb_characters/old_guy.glb',         // Old guy: roster / Showdown + Endless unlock; wand caster like the wizard; Town townsfolk
-  pandaUrl: '/models/glb_characters/panda.glb?v=1',        // Panda: roster / Showdown + Endless unlock; Town townsfolk
-  giantUrl: '/models/glb_characters/giant.glb?v=1',       // Tree Island's giant (src/characters/giant.js); bump ?v= here and in keepTextureUrls
-  villagerUrl: '/models/glb_characters/villager.glb',      // Showdown village quest giver; roster (story unlock). Unrigged for now (StaticRig)
+  url: '/models/glb_characters/gemhorn_rigged.glb?v=2',       // default character (enemies, bomber)
+  villageBoyUrl: '/models/glb_characters/village_boy.glb?v=2', // default player character (unlocked from the start)
+  villageGirlUrl: '/models/glb_characters/village_girl.glb?v=2', // playable from the start (never a Showdown boss); Town townsfolk
+  frogManUrl: '/models/glb_characters/frog_man.glb?v=2',       // Showdown's base enemy; Showdown boss unlock
+  antlerGuyUrl: '/models/glb_characters/antler_guy.glb?v=2',   // a quarter of the EnemyPlayers
+  pumpkinUrl: '/models/glb_characters/pumpkin.glb?v=2',        // Multiplayer roster / Showdown unlock
+  wizardUrl: '/models/glb_characters/wizard.glb?v=2',          // Multiplayer roster / Showdown unlock
+  treeCreatureUrl: '/models/glb_characters/tree_creature.glb?v=2', // Multiplayer roster / Showdown unlock
+  mii1Url: '/models/glb_characters/mii1.glb?v=2',              // Mii (no arms, see isMiiCharacterUrl); Classic only
+  frogMomUrl: '/models/glb_characters/frog_mom.glb?v=3',       // Story: sitting on Tree Island (src/story/frogMom.js); roster / Showdown + Endless unlock; Town townsfolk
+  oldGuyUrl: '/models/glb_characters/old_guy.glb?v=2',         // Old guy: roster / Showdown + Endless unlock; wand caster like the wizard; Town townsfolk
+  pandaUrl: '/models/glb_characters/panda.glb?v=2',        // Panda: roster / Showdown + Endless unlock; Town townsfolk
+  giantUrl: '/models/glb_characters/giant.glb?v=2',       // Tree Island's giant (src/characters/giant.js)
+  villagerUrl: '/models/glb_characters/villager.glb?v=2',      // Showdown village quest giver; roster (story unlock). Unrigged for now (StaticRig)
   walkClip: ANIM + 'Walking', // the default walk (characterWalkClip — walkClipByUrl overrides it)
-  // Per-model walk clip, keyed by url without its ?v= query
+  // (bump a url's ?v= when its GLB changes — see ANIM above. The per-model tables below are
+  // keyed by the url without its ?v= query: characterUrlKey)
+  // Per-model walk clip
   walkClipByUrl: {
     '/models/glb_characters/old_guy.glb': ANIM + 'Old Man Walk',
     '/models/glb_characters/wizard.glb': ANIM + 'Old Man Walk',
@@ -149,7 +151,7 @@ export const glbCharacterConfig = {
   },
   // Models whose textures skip the art-style pass (artStyle.js caps character textures at
   // 384 px and posterizes them) — the giant's, seen up close as it's climbed
-  keepTextureUrls: ['/models/glb_characters/giant.glb?v=1'], // (= giantUrl)
+  keepTextureUrls: ['/models/glb_characters/giant.glb'],
   // Per-model overrides of `fluffy`, keyed by url (e.g. { shells: 8 } for shell fur)
   fluffyByUrl: {},
   // Mii characters (miiN.glb) get these fluffy overrides
@@ -195,22 +197,39 @@ export function blockedStaggerHand(t, side, out, duration = BLOCKED_STAGGER_S) {
   return Math.min(1, t / STAGGER_IN_S, (duration - t) / STAGGER_OUT_S);
 }
 
+/** A character url without its ?v= query: the key of the per-model tables (…ByUrl). */
+export function characterUrlKey(url) {
+  return url ? String(url).split('?')[0] : '';
+}
+
+/**
+ * The current url (with today's ?v=) of the character `url` names, which may carry an old
+ * ?v= or none (a saved Town's townsfolk, a peer on an older build); other urls as they are.
+ */
+export function currentCharacterUrl(url) {
+  if (!url) return url;
+  const key = characterUrlKey(url);
+  for (const [k, v] of Object.entries(glbCharacterConfig)) {
+    if ((k === 'url' || k.endsWith('Url')) && typeof v === 'string' && characterUrlKey(v) === key) return v;
+  }
+  return url;
+}
+
 const DEFAULT_HOLD = Object.freeze({ grip: 1, sword: 1 });
 /** How a character holds weapons: { grip, sword } scales (glbCharacterConfig.holdByUrl). */
 export function characterHold(url) {
-  const hold = url && glbCharacterConfig.holdByUrl[url];
+  const hold = url && glbCharacterConfig.holdByUrl[characterUrlKey(url)];
   return hold ? { ...DEFAULT_HOLD, ...hold } : DEFAULT_HOLD;
 }
 
 /** The walk clip a character plays (glbCharacterConfig.walkClipByUrl, else walkClip). */
 export function characterWalkClip(url) {
-  const key = url ? String(url).split('?')[0] : '';
-  return glbCharacterConfig.walkClipByUrl[key] ?? glbCharacterConfig.walkClip;
+  return glbCharacterConfig.walkClipByUrl[characterUrlKey(url)] ?? glbCharacterConfig.walkClip;
 }
 
 /** Player camera height multiplier for a character (glbCharacterConfig.cameraHeightByUrl). */
 export function characterCameraHeight(url) {
-  return (url && glbCharacterConfig.cameraHeightByUrl[url]) ?? 1;
+  return (url && glbCharacterConfig.cameraHeightByUrl[characterUrlKey(url)]) ?? 1;
 }
 
 const _gltfLoader = new GLTFLoader();
@@ -222,7 +241,7 @@ function getCharacterGLTF(url = glbCharacterConfig.url) {
   if (!promise) {
     // Textures are matched to the map's art style once, on the cached scene (clones share them)
     // (a model in `keepTextureUrls` keeps its own texture as it is: no downscale / posterize)
-    const keep = glbCharacterConfig.keepTextureUrls.includes(url);
+    const keep = glbCharacterConfig.keepTextureUrls.includes(characterUrlKey(url));
     promise = Promise.all([_gltfLoader.loadAsync(url), keep ? null : whenStyleReferenceReady()])
       .then(([gltf]) => { if (!keep) stylizeObject(gltf.scene, { character: true }); return gltf; });
     promise.then(() => _gltfSettled.add(url), () => { _gltfPromises.delete(url); _gltfSettled.add(url); });
@@ -842,7 +861,7 @@ export async function createGLBCharacterInstance(opts = {}) {
   const url = opts.url ?? glbCharacterConfig.url;
   preloadReactionClips();
   const targetHeight = (opts.targetHeight ?? glbCharacterConfig.targetHeight)
-    * (glbCharacterConfig.heightScaleByUrl[url] ?? 1);
+    * (glbCharacterConfig.heightScaleByUrl[characterUrlKey(url)] ?? 1);
   const gltf = await getCharacterGLTF(url);
 
   const scene = SkeletonUtils.clone(gltf.scene);
@@ -875,7 +894,7 @@ export async function createGLBCharacterInstance(opts = {}) {
   const fluffy = {
     ...glbCharacterConfig.fluffy,
     ...(isMiiCharacterUrl(url) ? glbCharacterConfig.miiFluffy : null),
-    ...glbCharacterConfig.fluffyByUrl[url],
+    ...glbCharacterConfig.fluffyByUrl[characterUrlKey(url)],
   };
   // Where the hands would be on a rig without arms (scene-local, bind pose): beside the
   // body at mid height, a little forward. 'right' is the game's +X hand (see header).

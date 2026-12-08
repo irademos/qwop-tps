@@ -33,7 +33,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { stylizeObject } from '../environment/artStyle.js';
 import { swingCrossesBlade, PLAYER_BLOCK_MIN_ANGLE_DEG } from '../characters/EnemyPlayer.js';
 
-export const OCTOPUS_MODEL_URL = '/assets/props/octopus.glb?v=1';
+export const OCTOPUS_MODEL_URL = '/assets/props/octopus.glb?v=2';
 const OCTO_SCALE = 3.2;            // the model is ~0.86 m across: ~2.75 m
 const OCTO_CHECK_S = 15;           // s between the dice rolls…
 const OCTO_CHANCE = 0.35;          // …this likely each

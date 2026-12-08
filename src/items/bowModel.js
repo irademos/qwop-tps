@@ -18,7 +18,7 @@ import { stylizeObject } from '../environment/artStyle.js';
 // createArrowMesh(): a group whose origin is the arrow's TIP, the shaft along −Z (so a flying
 // arrow's position is where it hits).
 export const BOW_MODEL_URL = '/assets/props/bow.glb?v=1';
-export const ARROW_MODEL_URL = '/assets/props/arrow.glb?v=1';
+export const ARROW_MODEL_URL = '/assets/props/arrow.glb?v=2';
 export const BOW_LENGTH = 0.78;            // m, tip to tip
 export const ARROW_LENGTH = 0.52;          // m, tip to nock
 const MODEL_BOW_LENGTH = 2002;

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { stylizeObject } from '../environment/artStyle.js';
 
-export const VEG_MODEL_URL = '/assets/props/vegetables.glb?v=1';
+export const VEG_MODEL_URL = '/assets/props/vegetables.glb?v=2';
 export const VEG_KINDS = ['Carrot', 'Tomato', 'Cucumber', 'Corn', 'Broccoli', 'Pepper'];
 
 let models = null;      // kind → { object (origin at its bottom centre), longest (m) }

@@ -99,7 +99,7 @@ Find a feature fast: `grep -n "<keyword>" docs/areas/*.md` — each row names th
 - Import Rapier from `src/physics/rapier.js`, never from `@dimforge/rapier3d` directly.
 - Guard profile writes on `profileNameKey` (guests save nothing).
 - New UI uses the `ui-*` classes and tokens in `styles.css`, not new colours / fonts.
-- Bump `?v=` on a GLB's URL when the file changes (they're cached for a year); run `npm run optimize:mappack` / `optimize:animations` after editor / Blender exports.
+- Bump `?v=` on a GLB's URL when the file changes (they're cached for a year); run `npm run optimize:mappack` / `optimize:animations` / `optimize:glbs` (character / prop GLBs) after editor / Blender exports.
 - Don't modify `public/service-worker.js`'s caching without checking `src/core/offlineCache.js` and the offline manifest in `vite.config.js`.
 
 ## Build & Dev

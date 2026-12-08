@@ -41,7 +41,7 @@ import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 // live gyro): the phone is busy with it, so the broom holds its place and height (no drift, no
 // sinking, no boost) and turns to face the way the camera looks (HOLD_TURN_RATE); put away, the
 // phone's pose then is the new rest (ctx.onHoldEnd). Empty hands don't use the gyro: it flies on.
-export const BROOM_MODEL_URL = '/assets/props/broom.glb';
+export const BROOM_MODEL_URL = '/assets/props/broom.glb?v=2';
 export const BROOM_LENGTH = 1.25;          // m (the characters are ~1 m tall)
 const SEAT_AHEAD = 0.12;                   // × length: the seat ahead of the model's middle (toward the handle)
 export const BROOM_SEAT_TO_END = 0.5 + SEAT_AHEAD; // × length: the seat to the bristles' end

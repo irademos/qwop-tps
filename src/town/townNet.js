@@ -21,6 +21,7 @@
 
 import * as THREE from 'three';
 import { applyRemoteClip } from '../models/playerModel.js';
+import { currentCharacterUrl } from '../models/glbCharacterModel.js';
 import { ref, get, set, update, remove, runTransaction } from 'firebase/database';
 import { db } from '../core/firebase-init.js';
 
@@ -264,8 +265,10 @@ export function createTownNet(ctx) {
         p.coins = num(data.co);
         p.hp = num(data.hp);
         p.maxHp = num(data.mh);
-        if (typeof data.c === 'string' && data.c !== p.url) {
-          p.url = data.c;
+        // (a peer on another build may name the model with another ?v=)
+        const url = typeof data.c === 'string' ? currentCharacterUrl(data.c) : null;
+        if (url && url !== p.url) {
+          p.url = url;
           ctx.setRemoteCharacter(from, p.url);
           if (p.sword) { p.sword.parent?.remove(p.sword); p.sword = null; }
         }

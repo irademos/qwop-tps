@@ -268,5 +268,6 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 └── scripts/
     ├── generate-asset-report.mjs  # Reports dist/ file sizes with gzip/brotli
     ├── optimize-animations.mjs # Shrinks animations.glb after a Blender export (resample, prune, meshopt; ~1.4 MB → 0.9 MB, 0.2 MB gzipped) — `npm run optimize:animations`
+    ├── optimize-glbs.mjs       # Re-encodes the character / prop GLBs' textures as WebP (characters ≤ 512 px; geometry untouched; only when ≥ 5% smaller) — `npm run optimize:glbs` after adding / re-exporting one, then bump its `?v=`
     └── optimize-mappack.mjs    # Shrinks a .mappack's GLBs (WebP textures ≤ 512 px, meshopt geometry; no simplification) — `npm run optimize:mappack -- public/mappacks/<pack>.mappack` after every editor export
 ```

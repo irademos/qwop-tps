@@ -10,7 +10,7 @@ import { stylizeObject } from '../environment/artStyle.js';
 // Mii characters — its instances carry two brown ball "hands" on the handle).
 // ?v= busts browser caches: vercel.json marks /assets/* immutable, so a 404 served
 // before the file existed would otherwise stick. Bump it when a sword GLB changes.
-export const SWORD_MODEL_URL = '/assets/props/sword.glb?v=4';
+export const SWORD_MODEL_URL = '/assets/props/sword.glb?v=5';
 export const WII_SWORD_MODEL_URL = '/assets/props/wii_sword.glb?v=1';
 
 // The GLB's blade is fully metallic (metalness texture) and the scene has no

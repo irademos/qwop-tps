@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-export const CROW_MODEL_URL = '/assets/props/crow.glb?v=1';
+export const CROW_MODEL_URL = '/assets/props/crow.glb?v=2';
 const CROW_MODEL_TURN = 0;        // the model faces +Z, the game's forward
 const CROW_CLIP = 'root|TakeOff';
 const CROW_HEIGHT = 0.42;         // m: standing, feet to the top of its head

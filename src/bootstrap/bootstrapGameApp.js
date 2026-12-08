@@ -8,7 +8,7 @@ import { spawnBloodBurst, updateBloodEffects, setBloodEnabled } from "../combat/
 import { updateExplosionEffects, setExplosionListener } from "../combat/explosionEffect.js";
 import { PlayerCharacter } from "../characters/PlayerCharacter.js";
 import { updateRemotePlayerRig, localClipState, setPlayerCharacterUrl, startBlockedStagger, isBlockedStaggered, playHitReaction } from "../models/playerModel.js";
-import { glbCharacterConfig, characterHold, preloadCharacterModel, isCharacterModelSettled } from "../models/glbCharacterModel.js";
+import { glbCharacterConfig, characterHold, characterUrlKey, preloadCharacterModel, isCharacterModelSettled } from "../models/glbCharacterModel.js";
 import { preloadAnimation } from '../models/fluffyCharacter.ts';
 import { createWaterSplash } from '../items/waterSplash.js';
 import { createSwordModelInstance } from "../items/swordModel.js";
@@ -218,7 +218,7 @@ const ROAD_LIGHT_GRID_SIZE = 3;
 const ROAD_LIGHT_GRID_SPACING_METERS = 40;
 const ROAD_LIGHT_SHIFT_DISTANCE_METERS = ROAD_LIGHT_GRID_SPACING_METERS * 1.25;
 const ROAD_LIGHT_REPOSITION_INTERVAL_MS = 7000;
-const ROAD_LIGHT_MODEL_URL = '/assets/props/road_light.glb';
+const ROAD_LIGHT_MODEL_URL = '/assets/props/road_light.glb?v=2';
 // road_light.glb is 1 unit tall; the island mappack places it at ×1.307 and the map is ×1.4
 // (MAPS.islandTown.scale) — the night lights match those (≈ 1.83 m)
 const ROAD_LIGHT_SCALE = 1.307 * 1.4;
@@ -2116,7 +2116,7 @@ async function initCore(runtimeContext) {
       // (world ≈ (69, −108) — in sight of stage 7's road)
       // (deck ≈ 0.5, quarterdeck / forecastle ≈ 1.2, yards from ≈ 1.9 model units up)
       floating: [{
-        url: '/assets/props/pirate_ship.glb', at: [49, -77], yaw: 1.8, size: 1.3, deckMaxY: 1.5,
+        url: '/assets/props/pirate_ship.glb?v=2', at: [49, -77], yaw: 1.8, size: 1.3, deckMaxY: 1.5,
         deck: { minX: -0.9, maxX: 4.4, halfWidth: 1.3 },
       }],
       // The guest's sea start (src/town/seaStart.js) runs before this map is in, so what it needs
@@ -11633,7 +11633,7 @@ async function initCore(runtimeContext) {
     const pulse = 0.85 + Math.sin(performance.now() * 0.004) * 0.15;
     const under = !!_townDive?.isUnder();
     if (under) _townDive.headPos(_elixirHead);
-    else _elixirHead.set(p.x, p.y + 1.0 * (glbCharacterConfig.heightScaleByUrl[playerModel?.userData?.qwopRig?.characterUrl] ?? 1), p.z);
+    else _elixirHead.set(p.x, p.y + 1.0 * (glbCharacterConfig.heightScaleByUrl[characterUrlKey(playerModel?.userData?.qwopRig?.characterUrl)] ?? 1), p.z);
     g.light.position.copy(_elixirHead);
     g.light.intensity = g.k * 5 * pulse;
     g.halo.position.copy(_elixirHead);
