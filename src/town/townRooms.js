@@ -23,7 +23,7 @@
 // (the player) / townFolk.js (townsfolk); what's on a shop's counters is townStalls.js.
 
 import * as THREE from 'three';
-import { setWalkInDoorShut, setWalkInShop } from '../environment/walkInHouses.js';
+import { clampToShape, inShape, setWalkInDoorShut, setWalkInShop, shapeRoute } from '../environment/walkInHouses.js';
 import { loadHomeInterior, loadShopInterior } from '../village/villageMode.js';
 import { registerTerrainHeightOverride } from '../environment/terrainHeight.js';
 import { ROOMS_ORIGIN, ROOM_COLUMNS, ROOM_SPACING } from './townConfig.js';
@@ -125,13 +125,12 @@ const _v = new THREE.Vector3();
 
 // ── Room geometry (room-local) ──
 const inBlock = (type, x, z, m = 0) => type.blocks.some((c) => x > c.x0 - m && x < c.x1 + m && z > c.z0 - m && z < c.z1 + m);
-// Free floor (walls / counters / the bed kept off by m)
-const freeLocal = (type, x, z, m = WALL_MARGIN) => Math.abs(x) < type.halfW - m && Math.abs(z) < type.halfD - m && !inBlock(type, x, z, m);
+// Free floor (walls / counters / the bed kept off by m; a placed room's notches — walkInHouses.js inShape)
+const freeLocal = (type, x, z, m = WALL_MARGIN) => inShape(type, x, z, m) && !inBlock(type, x, z, m);
 // Pulled back onto the free floor
 const clampLocal = (type, x, z) => {
   const m = WALL_MARGIN;
-  x = THREE.MathUtils.clamp(x, -type.halfW + m, type.halfW - m);
-  z = THREE.MathUtils.clamp(z, -type.halfD + m, type.halfD - m);
+  ({ x, z } = clampToShape(type, x, z, m));
   for (const c of type.blocks) {
     if (!(x > c.x0 - m && x < c.x1 + m && z > c.z0 - m && z < c.z1 + m)) continue;
     // (out the nearest side)
@@ -294,11 +293,11 @@ export function createTownRooms(ctx) {
     if (chest) house.blocks.push(chest);
     const type = {
       placed: true,
-      halfW: house.halfW, halfD: house.halfD, height: house.cameraTop,
+      halfW: house.halfW, halfD: house.halfD, notches: house.notches, height: house.cameraTop,
       door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
       blocks: [bed, house.pieces.table, ...house.blocks].filter(Boolean),   // (house.blocks: its other props, the chest)
       chest, bed,
-      route: (from, to) => [to],
+      route: (from, to) => shapeRoute(house, from, to, WALL_MARGIN),   // (round a T's corners)
     };
     const room = {
       key, type, typeName: 'home', origin: { ...house.origin }, house, root: null, doorway: null, windows: [],
@@ -321,11 +320,11 @@ export function createTownRooms(ctx) {
     }
     const type = {
       placed: true, shop: layout,
-      halfW: house.halfW, halfD: house.halfD, height: house.cameraTop,
+      halfW: house.halfW, halfD: house.halfD, notches: house.notches, height: house.cameraTop,
       door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
       blocks: shop.blocks,
       chest: null, bed: null,
-      route: (from, to) => [to],
+      route: (from, to) => shapeRoute(house, from, to, WALL_MARGIN),
     };
     const room = {
       key, type, typeName: 'shop', origin: { ...house.origin }, house, root: null, doorway: null, windows: [],
@@ -347,6 +346,7 @@ export function createTownRooms(ctx) {
     // (in from the walls)
     c.x = THREE.MathUtils.clamp(c.x, -house.halfW + hx + 0.05, house.halfW - hx - 0.05);
     c.z = THREE.MathUtils.clamp(c.z, -house.halfD + hz + 0.05, house.halfD - hz - 0.05);
+    if (house.notches?.length) Object.assign(c, clampToShape(house, c.x, c.z, Math.max(hx, hz) + 0.05));
     // (in front of it, on the side away from the bed)
     const out = PLACED_CHEST.d / 2 + 0.5;
     const front = { x: c.x + foot.x * out, z: c.z + foot.z * out };
@@ -386,7 +386,7 @@ export function createTownRooms(ctx) {
       if (r.house.gone) continue;
       if (Number.isFinite(y) && y > r.origin.y + PLACED_INSIDE_TOP) continue;
       const l = r.house.toLocal(x, z);
-      if (Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD) return r;
+      if (inShape(r.type, l.x, l.z)) return r;
     }
     return null;
   };
@@ -834,7 +834,7 @@ export function createTownRooms(ctx) {
     const r = get(key);
     if (!r?.type.placed) return false;
     const l = r.house.toLocal(x, z);
-    return Math.abs(l.x) < r.type.halfW && Math.abs(l.z) < r.type.halfD;
+    return inShape(r.type, l.x, l.z);
   };
   // A world point (a Vector3 — the shop's camera) kept within a placed room's walls and under its
   // roof (`margin` m in); a room under the map: as is
@@ -842,10 +842,8 @@ export function createTownRooms(ctx) {
     const r = get(key);
     if (!r?.type.placed) return v;
     const l = r.house.toLocal(v.x, v.z);
-    const w = r.house.toWorld(
-      THREE.MathUtils.clamp(l.x, -r.type.halfW + margin, r.type.halfW - margin),
-      THREE.MathUtils.clamp(l.z, -r.type.halfD + margin, r.type.halfD - margin),
-    );
+    const c = clampToShape(r.type, l.x, l.z, margin);
+    const w = r.house.toWorld(c.x, c.z);
     v.x = w.x;
     v.z = w.z;
     v.y = Math.min(v.y, r.origin.y + r.type.height - margin);

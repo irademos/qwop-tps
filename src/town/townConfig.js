@@ -34,7 +34,7 @@ export const HOUSE_DOORS = {
   'medieval_building_005.glb': { side: '+x', at: 0.36, inset: 0.55 },
   // (the door in the back corner wall — the front one's up a flight of stairs)
   'fantasy_house.glb': { point: [0.53, -0.5], normal: [1, -1] },
-  'fantasy_house (1).glb': { side: '+z', at: 0, inset: 0.48, pane: { w: 0.9, h: 1.15, arch: true } },
+  'fantasy_house_(1)_with_interior.glb': { side: '+z', at: 0, inset: 0.06, pane: { w: 0.9, h: 1.7, arch: true } },   // (a walk-in house now — its doorway: walkInHouses.js)
   // (the door in the trunk, under the mossy roof — the base mound sticks out past it)
   'tree_trunk_house.glb': { side: '+z', at: 0.08, inset: 0.75, pane: { w: 1, h: 1.9, arch: true } },
 };
@@ -178,7 +178,8 @@ export const VEG_WET_S = 40;                // s while its soil is wet
 export const VEG_MAX = 90;                  // seeds planted at once
 export const VEG_PICK_DIST = 1.9;           // m — 🥕 Pick your veg
 export const SEEDS_MAX = 30;
-export const TREE_SEEDS = 2;                // seeds a felled tree drops by its crown (walk over them: +1 seed each)
+export const TREE_SEEDS = 1;                // seeds a felled tree drops by its crown (walk over them: +1 seed each)…
+export const TREE_SEED_CHANCE = 1 / 3;      // …this often (the rest drop none)
 export const SEED_PICKUP_DIST = 1.2;        // m
 export const SOIL_DRY_S = 60;               // s a soaked dirt pile stays wet
 export const WATER_SOAK_S = 1.2;            // s of hose on a pile to soak it
