@@ -337,6 +337,22 @@ const PERFORMANCE_PROFILE_CAPS = {
   high: 2.0
 };
 
+// The loading circle (#mode-loading in index.html): up from a mode's pick on the start screen
+// until it has started (its map and lazy code in — the mode handler in bootstrapGameApp)
+const _modeLoadingEl = () => document.getElementById('mode-loading');
+function showModeLoading() {
+  const el = _modeLoadingEl();
+  if (!el) return;
+  el.classList.remove('hidden');
+  el.setAttribute('aria-hidden', 'false');
+}
+function hideModeLoading() {
+  const el = _modeLoadingEl();
+  if (!el) return;
+  el.classList.add('hidden');
+  el.setAttribute('aria-hidden', 'true');
+}
+
 function createArcadeOverlay(startOverlay) {
   const message = startOverlay.querySelector('[data-arcade-message]');
   const welcomeSection = startOverlay.querySelector('[data-arcade-welcome]');
@@ -714,6 +730,7 @@ function createArcadeOverlay(startOverlay) {
   const chooseMode = (gameMode) => {
     if (startHandler) startHandler();
     hideOverlay();
+    if (gameMode !== 'sea') showModeLoading(); // (hidden once the mode's started)
     if (modeHandler) modeHandler(gameMode);
     else pendingGameMode = gameMode; // started by setModeHandler once the game is ready
   };
@@ -12763,6 +12780,7 @@ async function initCore(runtimeContext) {
   };
   const _modeLoadFailed = (gameMode, err) => {
     console.error(`[modes] couldn't load ${gameMode}:`, err);
+    hideModeLoading();
     _resetForMenu();
     arcadeOverlay.showStartScreen();
     window.alert?.("Couldn't load that mode — check the connection and try again.");
@@ -12823,6 +12841,7 @@ async function initCore(runtimeContext) {
     town?.exit();
     // The guest's sea start: right away, the map or not (it waits on nothing but its code)
     if (gameMode === 'sea') {
+      hideModeLoading();
       const token = ++_modeStartToken;
       _loadModeModules('sea')
         .then(() => { if (token === _modeStartToken) startSeaMode(); })
@@ -12844,7 +12863,14 @@ async function initCore(runtimeContext) {
           _teleportPlayer(spawn.x, spawn.z);
           devRoam.refresh(); // routes drawn for the new map
         }
-        _startMode(gameMode);
+        try {
+          _startMode(gameMode);
+        } finally {
+          // the loading circle off once the started mode has drawn a frame or two
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (token === _modeStartToken) hideModeLoading();
+          }));
+        }
       }, (err) => { if (token === _modeStartToken) _modeLoadFailed(gameMode, err); });
   });
 

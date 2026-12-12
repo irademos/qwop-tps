@@ -17,7 +17,7 @@
 // • Rebuilding: a job (townMissions.js kind 'rebuild') from its owner — the resident, the
 //   weaponsmith (the shop), the sheriff (the jail) — who comes up to the player by day to ask
 //   (the `seek` task — townBandits.js updateSeek). Taken: REBUILD_WOOD wood brought to the rubble
-//   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 15, so a few trips or
+//   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 15, so one trip or
 //   the cart), then the owner walks over and works at it REBUILD_S in a cloud of smoke, it stands
 //   again (T.rebuildBuilding(key, { now })) and they come over with the reward (REBUILD_REWARD).
 //   Jobs are the player's own (saved); a shared town's ruins are everyone's (townRuins.js 'ruin'
