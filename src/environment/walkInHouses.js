@@ -79,6 +79,8 @@ const INSIDE_TOP = 1.6;         // m over the floor the player's feet may be and
 const WALL_KEEP = 0.25;         // m the player keeps off the walls and the furniture (crossing a wall
                                 // anywhere but the doorway puts them back — a long frame's step
                                 // can pass the thin walls and the eaves over them)
+const PROP_OVERHEAD = 1.6;     // m: a shop_ piece starting higher than this (an awning, a lamp) is overhead, not in the way
+const DOORWAY_CLEAR = 0.7;     // m in from the doorway a shop_ piece never blocks (the way in and out)
 const PROP_STEP_OVER = 0.15;   // m: a prop inside lower than this (a rug) is walked over, not round
 const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTeleported) — no wall check
 
@@ -466,6 +468,56 @@ function makeHouse(object, spec, id, propsScene, prepare, donorScene = null) {
     own.inside = inShape(shape, own.cx, own.cz);
     return own;
   }
+  // A prop's separate pieces' footprints (local boxes, `bottom` / `top` over the floor): its meshes'
+  // triangles joined where they touch — one shop_ object can be a counter, a crate, posts and an
+  // awning all in one (shop_items), walked round piece by piece, not as one box
+  function measureParts(m) {
+    m.updateMatrixWorld(true);
+    const pts = [];
+    const parent = [];
+    const find = (i) => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const join = (a, b) => { const ra = find(a); const rb = find(b); if (ra !== rb) parent[ra] = rb; };
+    const weld = new Map();
+    m.traverse((o) => {
+      if (!o.isMesh) return;
+      const pos = o.geometry.attributes.position;
+      const base = pts.length;
+      for (let i = 0; i < pos.count; i++) {
+        _v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        const l = toLocal(_v.x, _v.z);
+        const k = pts.length;
+        pts.push({ x: l.x, y: _v.y - origin.y, z: l.z });
+        parent.push(k);
+        // (the same corner in two places — split normals / UVs — one point)
+        const key = `${Math.round(l.x * 500)},${Math.round(_v.y * 500)},${Math.round(l.z * 500)}`;
+        const at = weld.get(key);
+        if (at === undefined) weld.set(key, k); else join(k, at);
+      }
+      const idx = o.geometry.index;
+      const n = idx ? idx.count : pos.count;
+      for (let t = 0; t + 2 < n; t += 3) {
+        const a = base + (idx ? idx.getX(t) : t);
+        join(a, base + (idx ? idx.getX(t + 1) : t + 1));
+        join(a, base + (idx ? idx.getX(t + 2) : t + 2));
+      }
+    });
+    const parts = new Map();
+    pts.forEach((q, i) => {
+      const r = find(i);
+      let b = parts.get(r);
+      if (!b) parts.set(r, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, bottom: Infinity, top: -Infinity });
+      b.x0 = Math.min(b.x0, q.x); b.x1 = Math.max(b.x1, q.x);
+      b.z0 = Math.min(b.z0, q.z); b.z1 = Math.max(b.z1, q.z);
+      b.bottom = Math.min(b.bottom, q.y); b.top = Math.max(b.top, q.y);
+    });
+    return [...parts.values()].map((b) => {
+      b.cx = (b.x0 + b.x1) / 2;
+      b.cz = (b.z0 + b.z1) / 2;
+      b.alongX = b.x1 - b.x0 >= b.z1 - b.z0;
+      b.inside = inShape(shape, b.cx, b.cz);
+      return b;
+    });
+  }
   // The furniture's footprints (local): the first prop_ of each kind's; the rest inside walked
   // round too (not a rug — under PROP_STEP_OVER)
   const pieces = { bed: null, table: null, bench: null };
@@ -480,7 +532,7 @@ function makeHouse(object, spec, id, propsScene, prepare, donorScene = null) {
     notches,           // (local boxes of the walls' box that are outside — inShape / clampToShape)
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
-    markers, toWorld, toLocal, measure,   // (markers: the props in the house — { marker, kind, name, own, object })
+    markers, toWorld, toLocal, measure, measureParts,   // (markers: the props in the house — { marker, kind, name, own, object })
     shopProps,         // (the shop_ props, taken out: { kind, object, parent } — setWalkInShop)
     shop: null,        // setWalkInShop(): { tables, counter, blocks } — made once, kept
     shopOn: false,
@@ -535,11 +587,22 @@ export function setWalkInShop(h, on) {
     for (const o of home) o.visible = false;
     if (!h.shop) {
       const props = objects.map(({ kind, object }) => ({ kind, own: h.measure(object) }));
+      // (walked round: the tables / the counter whole; anything else — shop_items — piece by
+      // piece: the ones inside, from the floor up — not an awning or a lamp overhead — and never
+      // across the way in from the door)
+      const d = h.door;
+      const inDoorway = (b) => b.x1 > d.x - d.halfW - 0.1 && b.x0 < d.x + d.halfW + 0.1 && Math.abs((b.z0 + b.z1) / 2 - h.halfD) < DOORWAY_CLEAR + (b.z1 - b.z0) / 2;
+      const solid = (b) => b.inside && b.top >= PROP_STEP_OVER && !inDoorway(b);
+      const blocks = [];
+      objects.forEach(({ kind, object }, i) => {
+        if (kind === 'table' || kind === 'counter') { if (solid(props[i].own)) blocks.push(props[i].own); return; }
+        for (const b of h.measureParts(object)) if (b.bottom < PROP_OVERHEAD && solid(b)) blocks.push(b);
+      });
       h.shop = {
         props,
         tables: props.filter((p) => p.kind === 'table').map((p) => p.own),
         counter: props.find((p) => p.kind === 'counter')?.own ?? null,
-        blocks: props.filter((p) => p.own.inside && p.own.top >= PROP_STEP_OVER).map((p) => p.own),
+        blocks,
       };
     }
     // (what's left of the home's to walk round: a bench outside — inside, it's gone)
