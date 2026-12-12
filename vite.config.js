@@ -24,7 +24,7 @@ const OFFLINE_SKIP = [
   /^glb_map\//,
   /^mappacks\/tree_island/,
   /^models\/glb_characters\/giant\.glb$/, // (Tree Island's giant — the island isn't offline either)
-  /^assets\/audio\/Songs\//,
+  /^assets\/audio\/Songs\/(?!song1\.ogg$)/, // (song1 = the background loop, heard everywhere — kept offline)
   /^service-worker\.js$/,
   /\.map$/,
   /(^|\/)\./,

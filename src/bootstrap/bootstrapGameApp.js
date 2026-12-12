@@ -6215,8 +6215,7 @@ async function initCore(runtimeContext) {
   const _psStopSong = () => {
     if (_psSongAudio) {
       _psSongAudio.onended = null;
-      audioManager.stopMusic();
-      _psSongAudio.currentTime = 0;
+      audioManager.stopMusic(); // (the background loop comes back on the element)
     }
     _psSongPool = [];
   };
@@ -12399,7 +12398,7 @@ async function initCore(runtimeContext) {
     const J = _townJobSong;
     J.on = false; J.fade = 0;
     // (only while the element still plays ours — a Showdown stage may have taken it over since)
-    if (J.el && J.last && J.el.src.endsWith(J.last)) { J.el.onended = null; audioManager.stopMusic(); J.el.volume = audioManager.musicLevel; }
+    if (J.el && J.last && J.el.src.endsWith(J.last)) { J.el.onended = null; audioManager.stopMusic(); }
   };
   const _updateTownJobSongs = (dt) => {
     const J = _townJobSong;
