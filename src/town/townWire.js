@@ -33,11 +33,13 @@ export function installTownWire(T, ctx) {
     // (selling at a market stall — townMarket.js — and how many of their good they've left)
     if (own && t?.type === 'sell' && t.phase === 'do') f |= 512;
     const g = T.sellerGood(n);
-    return [n.id, r2(n.x), r2(n.z), r2(n.yaw), f, n.hp, n.ctrl || 0, Math.round(n.money), g ? n.carry[g] : 0];
+    // (a shopkeeper's other goods after it)
+    const more = n.def.keeper ? T.sellerGoods(n).slice(1).map((x) => n.carry[x] || 0) : null;
+    return [n.id, r2(n.x), r2(n.z), r2(n.yaw), f, n.hp, n.ctrl || 0, Math.round(n.money), g ? n.carry[g] : 0, ...(more ? [more] : [])];
   };
   // (withMoney: the host's word — the host keeps everyone's purse)
   const applyDyn = (n, a, withMoney = true) => {
-    const [, x, z, yaw, f, hp, , money, stock] = a;
+    const [, x, z, yaw, f, hp, , money, stock, more] = a;
     if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(f)) return;
     n.net = { x, z, yaw: Number.isFinite(yaw) ? yaw : n.yaw };
     n.moving = !!(f & 1);
@@ -54,6 +56,7 @@ export function installTownWire(T, ctx) {
     n.netSelling = !!(f & 512);
     const g = T.sellerGood(n);
     if (withMoney && g && Number.isFinite(stock)) n.carry[g] = Math.max(0, stock);
+    if (withMoney && Array.isArray(more)) T.sellerGoods(n).slice(1).forEach((x, i) => { if (Number.isFinite(more[i])) n.carry[x] = Math.max(0, more[i]); });
     if (Number.isFinite(hp)) n.hp = hp;
     if (withMoney && Number.isFinite(money)) n.money = money;
   };

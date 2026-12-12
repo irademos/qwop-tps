@@ -89,7 +89,7 @@
 //   roomId(), canSave(), playerCount(), sendBounty(to, coins)
 
 import { FOUNDING_ROLES, ROLES, TOWN_NAME, characterForRole, firstName, livesOut, randomName, speciesOf } from './townPeople.js';
-import { GOODS, GOOD_IDS, shownWhenHeld } from './townEconomy.js';
+import { GOODS, GOOD_IDS, TRADE_SHOPS, shownWhenHeld } from './townEconomy.js';
 import * as THREE from 'three';
 import { createJobTalk, createQuestTracker } from './townJobs.js';
 import { createLockpick } from './townLockpick.js';
@@ -712,6 +712,15 @@ export function createTownMode(ctx) {
     T.npcs.push(T.makeNpc({ id: T.nextId++, name: randomName('wizard', usedNames()), role: 'wizard', url: characterForRole('wizard') }));
   };
 
+  // Every trade shop the town has (townEconomy.js TRADE_SHOPS) has its keeper — an old save's town too
+  const ensureKeepers = () => {
+    for (const def of TRADE_SHOPS) {
+      if (!T.layout.places.shops[def.key]) continue;
+      if (T.npcs.some((n) => n.alive && n.role === def.role) || T.arrivals.some((a) => a.role === def.role)) continue;
+      T.npcs.push(T.makeNpc({ id: T.nextId++, name: randomName(def.role, usedNames()), role: def.role, url: characterForRole(def.role, residentUrls()) }));
+    }
+  };
+
   // ── Lifecycle ──
   // state: the town (a save of your own, or a shared town's world); own: the player's things
   // (the same save for a town of your own)
@@ -767,7 +776,7 @@ export function createTownMode(ctx) {
     }
     // (one to a house — old saves had families sharing — and the player's house kept)
     T.settleAfterSpawn();
-    if (T.isHost()) { T.ensureGang(); ensureWizard(); }
+    if (T.isHost()) { T.ensureGang(); ensureWizard(); ensureKeepers(); }
     T.assignWork();
     if (T.mp()) applyOwn(own);
     for (const n of T.npcs) n.memBias = T.memBiasOf(n);
@@ -1123,7 +1132,7 @@ export function createTownMode(ctx) {
 
   // ── The town book's Town page (townBook.js): everyone in town, their coins and a few stats ──
   const TASK_STATUS = {
-    work: 'Working', eat: 'Eating', sell: 'Selling at the market', buyWood: 'Buying firewood', browse: 'Shopping', social: 'By the fire',
+    work: 'Working', eat: 'Eating', sell: 'Selling at the market', deliver: 'Taking goods to the shop', buyWood: 'Buying firewood', browse: 'Shopping', social: 'By the fire',
     sleep: 'Sleeping', wander: 'Out and about', chat: 'Chatting', talk: 'Talking', follow: 'Following you',
     jailed: 'In jail', lost: 'Lost', flee: 'Running away', hide: 'Hiding', fight: 'Fighting', brawl: 'Brawling',
     mug: 'Up to no good', raid: 'Raiding', raidHome: 'Raiding', camp: 'At camp', respond: 'On duty',

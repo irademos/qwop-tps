@@ -4,7 +4,7 @@
 import { SHOUT_CAMP_LEAVE, chatLines, talkLine } from './townPeople.js';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 import {
-  ATTITUDE_FADE, CAMP_CHASE_DIST, DISENGAGE_DIST, HOSTILE_CALM_S, NEEDS, PLAYER_PUSH_DIST, PRODUCE,
+  ATTITUDE_FADE, CAMP_CHASE_DIST, DISENGAGE_DIST, HOSTILE_CALM_S, NEEDS, PLAYER_PUSH_DIST, PRODUCE, PRODUCE_EXTRA,
   RUN_SPEED, TALK_RANGE, WALK_SPEED, WORK_PAY, dist2, inHours, pickOf, rand,
 } from './townConfig.js';
 
@@ -157,6 +157,7 @@ export function installTownLife(T, ctx) {
     }
     if (t.type === 'eat') T.buyFood(n, t);
     if (t.type === 'buyWood') T.buyWood(n, t);
+    if (t.type === 'deliver') T.deliverTo(n, t);
     if (t.type === 'raid') T.raidField(n, t);
     if (t.type === 'raidHome') { n.loot = 0; T.onRaidHome(n); T.decide(n); return; }
     if (t.type === 'wander' && Math.random() < 0.35) tryStartChat(n);
@@ -188,6 +189,8 @@ export function installTownLife(T, ctx) {
   const finishTask = (n, t) => {
     if (t.type === 'work') {
       const made = PRODUCE[n.role];
+      const extra = PRODUCE_EXTRA[n.role];
+      if (extra) T.addMade(n, extra[0], Math.round(rand(extra[1], extra[2])));
       if (made) T.addMade(n, made[0], Math.round(rand(made[1], made[2])));
       else if (n.def.law) n.money += WORK_PAY; // (the town pays its guards)
     }

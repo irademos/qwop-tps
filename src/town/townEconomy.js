@@ -39,7 +39,24 @@ export const FOOD_IDS = GOOD_IDS.filter((g) => GOODS[g].food && !GOODS[g].elixir
 // Who sells what: their own good (made at work — townConfig.js PRODUCE) and the gear of their
 // trade (SHOP_GEAR ids — always in stock: they make their own)
 export const SELLER_GOOD = { fisher: 'fish', farmer: 'crops', woodcutter: 'wood' };
-export const SELLER_GEAR = { fisher: ['rod'], farmer: ['seeds'] };
+export const SELLER_GEAR = { fisher: ['rod'], farmer: ['seeds'], grocer: ['seeds'], fishmonger: ['rod'] };
+// The trade shops — each in a walk-in house with shop tables after the weaponsmith's (townLayout.js;
+// the fantasy houses for now), each with its own shopkeeper (`role` — ROLES `keeper`, out of a
+// house of the town's: they live over the shop) behind its counter all day: their `goods` (out of
+// what they carry — n.carry, up to KEEPER_STOCK_MAX each) and the `gear` of the trade (always in
+// stock). The `supplier` role brings what it makes there and sells it to them (townMarket.js
+// deliverTo); with the keeper out, suppliers sell at the market stalls as before.
+export const TRADE_SHOPS = [
+  { key: 'shopFarm', role: 'grocer', label: 'Farm Shop', goods: ['crops', 'egg', 'chicken'], gear: ['seeds'], supplier: 'farmer' },
+  { key: 'shopFish', role: 'fishmonger', label: 'Fishmonger', goods: ['fish'], gear: ['rod'], supplier: 'fisher' },
+  { key: 'shopWood', role: 'woodSeller', label: 'Wood Shop', goods: ['wood'], gear: [], supplier: 'woodcutter' },
+];
+export const TRADE_SHOP_KEYS = TRADE_SHOPS.map((s) => s.key);
+export const tradeShopOf = (key) => TRADE_SHOPS.find((s) => s.key === key) ?? null;
+export const keeperShop = (role) => TRADE_SHOPS.find((s) => s.role === role) ?? null;
+export const supplierShop = (role) => TRADE_SHOPS.find((s) => s.supplier === role) ?? null;
+// Everything a seller sells of the goods (a producer their one; a shopkeeper their shop's)
+export const sellerGoodsOf = (role) => keeperShop(role)?.goods ?? (SELLER_GOOD[role] ? [SELLER_GOOD[role]] : []);
 // Goods a seller buys from the player besides their own (at buyBackPrice, like their own): the
 // farmer takes chicken and eggs off the player's hands
 export const SELLER_BUYS = { farmer: ['chicken', 'egg'] };

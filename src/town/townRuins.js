@@ -21,6 +21,7 @@
 
 import { createRuin, disposeRuin, ruinSeed } from '../environment/ruins.js';
 import { WAKE_HOUR, dist2 } from './townConfig.js';
+import { TRADE_SHOP_KEYS } from './townEconomy.js';
 
 const UNSEEN_DIST = 45;   // m from the building the player is before it changes (unless indoors)
 const CHECK_S = 1;
@@ -32,7 +33,7 @@ export function installTownRuins(T, ctx) {
   const shown = new Map();  // key → { group, target } — a ruin standing in the world now
   let checkAt = 0;
 
-  const HOUSE_KEY = /^(shop|jail|home\d+)$/;
+  const HOUSE_KEY = new RegExp(`^(shop|jail|home\\d+|${TRADE_SHOP_KEYS.join('|')})$`);
   const isTarget = (key) => key === 'wizardCabin' || HOUSE_KEY.test(key);
   const targetOf = (key) => {
     if (key === 'wizardCabin') {

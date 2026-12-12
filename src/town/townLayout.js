@@ -11,6 +11,7 @@ import { createTownNav } from './townNav.js';
 import { createDriveGrid } from './townDrive.js';
 import { createVeg } from '../items/vegModels.js';
 import { createPlanterBox, planterSoilY } from '../items/planterBox.js';
+import { TRADE_SHOPS, tradeShopOf } from './townEconomy.js';
 
 const VEG_CROP_LENGTH = 0.24; // m, the longest side of a field crop's vegetable
 import {
@@ -176,18 +177,29 @@ export function installTownLayout(T, ctx) {
       const d = doorOf(b);
       if (d && T.rooms.addPlaced('shop', walkInOf(b), 'shop')) { walkInShop = { building: b, placed: true, ...d }; break; }
     }
-    // Every room a door opens into (townRooms.js): the shop and the jail, then the homes below
+    // The trade shops (townEconomy.js TRADE_SHOPS — the farm shop, the fishmonger, the wood shop,
+    // each with its keeper): the next walk-in houses nearest the market that can be shops (their
+    // shop tables); one without a house to spare isn't there
+    const tradeShops = [];
+    for (const def of TRADE_SHOPS) {
+      for (const b of byMarket) {
+        if (b === walkInShop?.building || tradeShops.some((x) => x.building === b)) continue;
+        const d = doorOf(b);
+        if (d && T.rooms.addPlaced(def.key, walkInOf(b), 'shop')) { tradeShops.push({ key: def.key, building: b, placed: true, ...d }); break; }
+      }
+    }
+    // Every room a door opens into (townRooms.js): the shop and the jail (the trade shops), then the homes below
     const rooms = {};
     const shops = {};
-    [['shop', walkInShop ?? marketHouse], ['jail', shopHouses[1]]].forEach(([key, h]) => {
+    [['shop', walkInShop ?? marketHouse], ['jail', shopHouses[1]], ...tradeShops.map((h) => [h.key, h])].forEach(([key, h]) => {
       // (a door on an open spot: walked into within DOOR_ENTER_DIST of it; a walk-in house's
       // doorway is walked through)
       const { building, door, doorway, out = 0, exitYaw, enterDist = DOOR_ENTER_DIST, placed = false } = h;
-      shops[key] = { key, kind: key, building, door, doorway, out, exitYaw, enterDist: placed ? null : enterDist, placed };
+      shops[key] = { key, kind: tradeShopOf(key) ? 'trade' : key, building, door, doorway, out, exitYaw, enterDist: placed ? null : enterDist, placed };
       rooms[key] = shops[key];
     });
     // (the houses that aren't homes)
-    const notHomes = [shops.shop.building, shops.jail.building].filter(Boolean);
+    const notHomes = Object.values(shops).map((h) => h.building).filter(Boolean);
     const market = marketHouse.door;
     const jailDoor = shops.jail.door;
     const fireCell = best(nav.cellsWhere((i) => {
@@ -505,7 +517,9 @@ export function installTownLayout(T, ctx) {
     for (const key of Object.keys(places.rooms)) if (places.rooms[key].kind === 'home') T.rooms.build(group, key);
     T.rooms.build(group, 'jail');
     T.stalls.build(group, { key: 'shop', label: 'Shop' });
-    for (const [key, text] of [['shop', 'Shop'], ['jail', 'Sheriff · Jail']]) {
+    const trades = TRADE_SHOPS.filter((d) => places.shops[d.key]);
+    for (const d of trades) T.stalls.buildTradeShop(group, { key: d.key, label: d.label });
+    for (const [key, text] of [['shop', trades.length ? 'Weapons' : 'Shop'], ['jail', 'Sheriff · Jail'], ...trades.map((d) => [d.key, d.label])]) {
       const { door, exitYaw } = places.shops[key];
       // (a little out from the door, away from the house)
       const signSprite = makeTextSprite(text, { height: 0.34 });

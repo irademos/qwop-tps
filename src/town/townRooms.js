@@ -27,6 +27,7 @@ import { clampToShape, inShape, setWalkInDoorShut, setWalkInShop, shapeRoute } f
 import { loadHomeInterior, loadShopInterior } from '../village/villageMode.js';
 import { registerTerrainHeightOverride } from '../environment/terrainHeight.js';
 import { ROOMS_ORIGIN, ROOM_COLUMNS, ROOM_SPACING } from './townConfig.js';
+import { TRADE_SHOP_KEYS } from './townEconomy.js';
 import { PORTAL_LAYER, createCubeCapture, createInteriorMaterial, createOutsideMaterial, renderCubeFaces, useCapture } from './townPortals.js';
 import { COUNTERS, ROOM_SHOP_LAYOUT, placedShopLayout } from './townShopLayout.js';
 
@@ -225,7 +226,10 @@ const wallBox = (w, h, d, material) => {
 
 // Room keys: the shop, the jail, then a home per house ('home<i>' = places.homes[i]) — each its
 // own place in the grid
-const roomIndex = (key) => (key === 'shop' ? 0 : key === 'jail' ? 1 : /^home\d+$/.test(key) ? 2 + Number(key.slice(4)) : -1);
+// (the trade shops — townEconomy.js TRADE_SHOPS — far past any home's)
+const roomIndex = (key) => (key === 'shop' ? 0 : key === 'jail' ? 1 : /^home\d+$/.test(key) ? 2 + Number(key.slice(4))
+  : TRADE_SHOP_KEYS.includes(key) ? TRADE_ROOM_INDEX + TRADE_SHOP_KEYS.indexOf(key) : -1);
+const TRADE_ROOM_INDEX = 900;
 const originOf = (index) => ({
   x: ROOMS_ORIGIN.x - (index % ROOM_COLUMNS) * ROOM_SPACING,
   y: ROOMS_ORIGIN.y,
@@ -313,8 +317,8 @@ export function createTownRooms(ctx) {
     const shop = setWalkInShop(house, true);
     const layout = shop ? placedShopLayout(house, shop) : null;
     if (!layout) { setWalkInShop(house, false); return null; }
-    // (the mystery chest walked round too — kept in the house's shop blocks)
-    if (!shop.blocks.includes(shop.chestBlock)) {
+    // (the mystery chest walked round too — kept in the house's shop blocks; the weaponsmith's only)
+    if (key === 'shop' && !shop.blocks.includes(shop.chestBlock)) {
       shop.chestBlock = layout.chestBlock;
       shop.blocks.push(shop.chestBlock);
     }
@@ -334,8 +338,9 @@ export function createTownRooms(ctx) {
     placedRooms.push(room);
     return room;
   };
-  // Where things are in the shop (townShopLayout.js): the walk-in house's, else the old room's
-  const shopLayout = () => get('shop')?.type.shop ?? ROOM_SHOP_LAYOUT;
+  // Where things are in a shop (townShopLayout.js): the walk-in house's, else the old room's
+  // (a trade shop's — townEconomy.js TRADE_SHOPS: null till it's one)
+  const shopLayout = (key = 'shop') => get(key)?.type.shop ?? (key === 'shop' ? ROOM_SHOP_LAYOUT : null);
   // The chest at the foot of a placed home's bed (local box; CHEST_FRONT's like: `front`)
   const placedChest = (house, bed) => {
     const { foot } = bedAxes(bed);
@@ -479,6 +484,11 @@ export function createTownRooms(ctx) {
       const w = toWorld(key, l);
       const yaw = Math.atan2(-foot.x, -foot.z) + Math.PI + house.yaw;
       return { x: w.x, y: origin.y + (onBed ? bed.top + 0.13 : 0.13), z: w.z, yaw };
+    }
+    if (type.placed) {
+      // (no bed — a shopkeeper over their shop: on the floor in the middle, side by side)
+      const w = toWorld(key, { x: ((k % 3) - 1) * 0.7, z: 0 });
+      return { x: w.x, y: origin.y + 0.13, z: w.z, yaw: house.yaw };
     }
     const s = SLEEP_SLOTS[k % SLEEP_SLOTS.length];
     const w = toWorld(key, s);

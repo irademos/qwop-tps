@@ -106,9 +106,14 @@ export const KO_COIN_SHARE = 0.1;           // share of coins lost when knocked 
 // ── Economy ──
 // What a stint of work makes: [good, min, max] — kept to sell (n.carry, up to CARRY_MAX)
 export const PRODUCE = { woodcutter: ['wood', 2, 3], farmer: ['crops', 2, 4], fisher: ['fish', 2, 4] };
+// …and besides, now and then (the farmers' hens' eggs — for the farm shop: townEconomy.js TRADE_SHOPS)
+export const PRODUCE_EXTRA = { farmer: ['egg', 0, 2] };
 export const CARRY_MAX = 14;                // goods a seller keeps on hand (no more made past it)
 export const MERCHANT_START_CASH = 60;      // coins the weaponsmith starts out with
 export const SELLER_START_CASH = 25;        // coins a seller starts out with (to buy the player's goods)
+export const KEEPER_START_CASH = 80;        // coins a shopkeeper starts out with (to buy the suppliers' and the player's goods)
+export const KEEPER_STOCK_MAX = 30;         // of each good a shopkeeper keeps (buys no more past it)
+export const DELIVER_GAP_S = 60;            // s after taking goods to their shop before a supplier goes again (meanwhile: the market stalls)
 // The market (townMarket.js): selling spots open to anyone who stands at one — two stalls
 // outside the shop (either side of its door) and three along each of its side counters — the
 // sellers in their selling hours (ROLES sellHours — fish in the morning, veg in the afternoon,

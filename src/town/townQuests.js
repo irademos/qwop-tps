@@ -64,7 +64,7 @@ const LINGER_HOME_DIST = 30;  // m the player is away before a lingering townspe
 const GUIDE_REACH = 22;       // m — a guide this close says their done line aloud (else the feed does)
 // What someone's busy with that they'd drop to come and find the player (anything else — a fight,
 // fleeing, the law's work, sleep — comes first)
-const GUIDE_OVER = new Set(['work', 'sell', 'buyWood', 'eat', 'browse', 'social', 'wander', 'chat', 'guide', 'quest', 'talk']);
+const GUIDE_OVER = new Set(['work', 'sell', 'deliver', 'buyWood', 'eat', 'browse', 'social', 'wander', 'chat', 'guide', 'quest', 'talk']);
 // The sword's shop price (the first day's merchant lets it go for less)
 const SWORD_PRICE = SHOP_GEAR.find((g) => g.id === 'sword')?.price ?? 30;
 // A townsperson's words in a job's lines ({wizard.dad}…): [his, hers]

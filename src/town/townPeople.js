@@ -11,10 +11,15 @@ export const TOWN_NAME = 'Brindlewick';
 // law: guards / the sheriff (they answer crimes and arrest); unhurt: a sword swing only scares them;
 // outlaw: bandits (live at the camp outside town, raid at night, attack the player on sight —
 // hurting them is no crime); hermit: lives out of town in a place of their own (the wizard, by
-// his stall in the woods) — no town house; gear: what they fight with (createBossFighter) — law gear grows
+// his stall in the woods) — no town house; keeper: a trade shop's keeper (its room key) — lives
+// over the shop, no town house either; gear: what they fight with (createBossFighter) — law gear grows
 // with the stars (townMode fighterGear)
 export const ROLES = {
   merchant:   { label: 'Weaponsmith', emoji: '⚒️', work: 'market', hours: [7, 20], hp: 3, brave: 0.2 },
+  // (the trade shops' keepers — townEconomy.js TRADE_SHOPS: behind the counter all day, living over the shop)
+  grocer:     { label: 'Grocer',     emoji: '🧺', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.25, keeper: 'shopFarm' },
+  fishmonger: { label: 'Fishmonger', emoji: '🐟', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.3, keeper: 'shopFish' },
+  woodSeller: { label: 'Wood Seller', emoji: '🪵', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.4, keeper: 'shopWood' },
   guard:      { label: 'Guard',      emoji: '🛡️', work: 'patrol', hours: [6, 20], hp: 4, brave: 1, law: true },
   nightGuard: { label: 'Night Watch', emoji: '🏮', work: 'patrol', hours: [19, 7], hp: 4, brave: 1, law: true },
   sheriff:    { label: 'Sheriff',    emoji: '⭐', work: 'office', hours: [7, 21], hp: 6, brave: 1, law: true },
@@ -30,8 +35,8 @@ export const ROLES = {
 };
 // The bandit camp's gang (outside the town's roster — they come back after a while)
 export const BANDIT_ROLES = ['banditBoss', 'bandit', 'bandit', 'bandit'];
-// Out of town (the bandits, the wizard): no house of the town's (townHomes.js)
-export const livesOut = (def) => !!(def?.outlaw || def?.hermit);
+// Out of town (the bandits, the wizard) or over their shop (the shopkeepers): no house of the town's (townHomes.js)
+export const livesOut = (def) => !!(def?.outlaw || def?.hermit || def?.keeper);
 
 // Who lives here when the town is first founded, in the order the town needs them: one to a
 // house, so a town with fewer free houses takes the first ones, and a player moving into a full
@@ -130,6 +135,21 @@ const TASK_LINES = {
       'Everything\'s on sale. Not cheaper, mind. Just on sale.',
       'Don\'t lean on the counter. It\'s held together by optimism.',
       'If it\'s not nailed down, it\'s for sale. If it is nailed down, make me an offer.',
+    ],
+    grocer: [
+      'Veg, eggs, chicken, seeds. If it grew or it clucked, it\'s here.',
+      'The farmers bring it in, I sell it on. I\'m the middle. Of the vegetables.',
+      'Got eggs? Got chicken? I\'ll buy them off you. Not the live ones.',
+    ],
+    fishmonger: [
+      'Fresh this morning! Well. This morning-ish.',
+      'The fishers bring it in, I sell it on. And I buy yours, if you\'ve caught any.',
+      'Rods too. Point the thin end at the water.',
+    ],
+    woodSeller: [
+      'Firewood! Dry, split and stacked. The woodcutters do the chopping, I do the selling.',
+      'Got wood? I\'ll buy it. Got a fire? You\'ll need wood.',
+      'Every log hand-picked. Mostly by hand. Some by foot.',
     ],
     guard: [
       'Sword stays in the sheath in town. The sheath has feelings too.',
@@ -436,7 +456,8 @@ export function talkLine(npc, { playerName = 'friend', taskType = null, market =
   if (npc.needs.hunger > 0.75) return flavoured(npc, 'hungry', HUNGRY_LINES, 0.75);
   if (npc.needs.energy < 0.2) return flavoured(npc, 'tired', TIRED_LINES, 0.6);
   const own = sp(npc);
-  const t = taskType ?? 'wander';
+  // (a shopkeeper behind their counter is at work)
+  const t = taskType === 'sell' && npc.def?.keeper ? 'work' : (taskType ?? 'wander');
   if (own && Math.random() < 0.5) {
     const list = t === 'work' ? (own.work?.[npc.role] ?? own.work?.any) : own[t];
     if (list?.length) return fill(pick(list));

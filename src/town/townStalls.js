@@ -177,7 +177,7 @@ export function createTownStalls(ctx) {
     x: at.x + Math.sin(at.yaw) * p.z + Math.cos(at.yaw) * p.x,
     z: at.z + Math.cos(at.yaw) * p.z - Math.sin(at.yaw) * p.x,
   });
-  const spot = (key, name) => (outdoor[key] ? fromStall(outdoor[key], STALL_SPOTS[name]) : rooms.toWorld(key, rooms.shopLayout().spots[name]));
+  const spot = (key, name) => (outdoor[key] ? fromStall(outdoor[key], STALL_SPOTS[name]) : rooms.toWorld(key, rooms.shopLayout(key).spots[name]));
   // Townsfolk browsing in the shop: where to stand and what to look at (world)
   const browseSpot = () => {
     const { browse } = rooms.shopLayout();
@@ -217,8 +217,8 @@ export function createTownStalls(ctx) {
     clickables.push(obj);
   };
   // A counter thing's place / turn (room-local; d: { counter, along, lift })
-  const placeOnCounter = (object, d) => {
-    const c = rooms.shopLayout().counters[d.counter];
+  const placeOnCounter = (object, d, layout = rooms.shopLayout()) => {
+    const c = layout.counters[d.counter];
     const y = c.top + (d.lift ?? 0);
     if (c.alongX) object.position.set(d.along, y, (c.z0 + c.z1) / 2);
     else object.position.set((c.x0 + c.x1) / 2, y, d.along);
@@ -408,9 +408,11 @@ export function createTownStalls(ctx) {
       e.hidden = !shown.includes(e);
       e.object.visible = !e.hidden;
     }
-    // (what's on sale side by side, in the middle of the counter / the spot)
-    shown.forEach((e, i) => stall.place?.(e.object, (i - (shown.length - 1) / 2) * SPOT_ITEM_GAP));
+    // (what's on sale side by side, in the middle of the counter / the spot — a trade shop's round its tables)
+    if (stall.placeAll) stall.placeAll(shown);
+    else shown.forEach((e, i) => stall.place?.(e.object, (i - (shown.length - 1) / 2) * SPOT_ITEM_GAP));
     if (stall.sign) stall.sign.userData.off = !!stall.indoor && !shown.length && stall.labelText === 'Free spot';
+    if (stall.trade && focus === stall.key && !shown.length) unfocus();
     if (focus === stall.key && current()?.hidden) select(-1);
   };
   // The shop's selling spots along its side counters (each its own stall key, in the shop's room)
@@ -438,6 +440,50 @@ export function createTownStalls(ctx) {
       setLabel(sp.key, 'Free spot');
       applyGoods(stall);
     }
+  };
+  // def: { key, label } — a trade shop (townEconomy.js TRADE_SHOPS) in its walk-in house: one
+  // selling spot, its keeper's (`<key>K` — townMarket.js), behind the longest run of tables, what
+  // they sell spread round all the tables
+  const buildTradeShop = (group, def) => {
+    const root = rooms.build(group, def.key);
+    const layout = rooms.shopLayout(def.key);
+    if (!root || !layout) return null;
+    const gap = SPOT_ITEM_GAP * layout.itemScale;
+    const key = `${def.key}K`;
+    const main = layout.counters[layout.tableIds[0]];
+    const stall = {
+      key, root, items: [], labels: [], market: true, indoor: true, trade: true, room: def.key, layout, sign: null, selling: [],
+      signAt: new THREE.Vector3(layout.sign.x, layout.sign.y, layout.sign.z),
+      // (shared out over the tables, his counter's first — each table's evenly along it)
+      placeAll: (shown) => {
+        const ids = layout.tableIds;
+        const per = Math.max(1, Math.ceil(shown.length / ids.length));
+        shown.forEach((e, i) => {
+          const id = ids[Math.floor(i / per) % ids.length];
+          const c = layout.counters[id];
+          const onIt = shown.slice(Math.floor(i / per) * per, Math.floor(i / per) * per + per).length;
+          const k = i % per;
+          const mid = c.alongX ? (c.x0 + c.x1) / 2 : (c.z0 + c.z1) / 2;
+          e.def.counter = id;
+          placeOnCounter(e.object, { counter: id, along: mid + (k - (onIt - 1) / 2) * gap }, layout);
+          e.baseY = e.object.position.y;
+          e.baseRotY = e.object.rotation.y;
+        });
+      },
+    };
+    stalls[key] = stall;
+    stall.items = MARKET_WARES.map((id) => {
+      const object = new THREE.Group();
+      object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg', null, layout.itemScale));
+      placeOnCounter(object, { counter: layout.tableIds[0], along: main.alongX ? (main.x0 + main.x1) / 2 : (main.z0 + main.z1) / 2 }, layout);
+      root.add(object);
+      object.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+      return { def: { id, counter: layout.tableIds[0] }, object, baseY: object.position.y, baseRotY: object.rotation.y, hopUntil: 0, hidden: true };
+    });
+    finishItems(stall);
+    setLabel(key, def.label);
+    applyGoods(stall);
+    return stall;
   };
   // The shop's own things (the weaponsmith's gear, the chest): hidden while he's out
   const applyAllHidden = (stall) => {
@@ -584,8 +630,8 @@ export function createTownStalls(ctx) {
       }
       return;
     }
-    // (in the shop: room-local places / ways, turned with it — a walk-in house's is)
-    const layout = rooms.shopLayout();
+    // (in the shop: room-local places / ways, turned with it — a walk-in house's is; a trade shop's its own)
+    const layout = s.layout ?? rooms.shopLayout();
     const small = layout.itemScale < 1;
     const toWorldDir = (x, y, z) => _v.set(x, y, z).transformDirection(s.root.matrixWorld).clone();
     if (entry) {
@@ -598,7 +644,7 @@ export function createTownStalls(ctx) {
       const ch = layout.chest;
       const dir = c ? toWorldDir(c.facing[0], 0.45, c.facing[1]) : toWorldDir(Math.sin(ch.yaw), 0.6, Math.cos(ch.yaw));
       setView(p, dir, compact ? 0.62 : 0.8, 0.5, small ? 0.7 : (compact ? 1.2 : 1.5), small ? 1.6 : 2.6);
-    } else if (s.spot) {
+    } else if (s.spot && !s.trade) {
       // (a selling spot: its bit of the counter, from its customers' side)
       const c = layout.counters[s.spot.counter];
       const local = c.alongX ? { x: s.spot.along, z: s.spot.center.z } : { x: s.spot.center.x, z: s.spot.along };
@@ -611,7 +657,7 @@ export function createTownStalls(ctx) {
       setView(target, toWorldDir(v.dir.x, v.dir.y, v.dir.z), v.halfW[compact ? 0 : 1], v.halfH[compact ? 0 : 1], v.min, v.max);
     }
     // (inside a walk-in house: the camera stays within its walls — the storefront's outside, as is)
-    if (!s.spot?.outside) rooms.clampInside('shop', wantPos);
+    if (!s.spot?.outside) rooms.clampInside(s.room ?? 'shop', wantPos);
   };
 
   // After the player controls posed the camera this frame
@@ -785,6 +831,7 @@ export function createTownStalls(ctx) {
     build,
     buildOutdoor,
     buildMarket,
+    buildTradeShop,
     setGoods,
     setLabel,
     setAllHidden,

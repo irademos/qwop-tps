@@ -36,7 +36,7 @@
 //   - Gear (weapons, bombs…) kept in the chest too, and a bigger bag to buy.
 
 import { FOUNDING_ROLES, firstName, livesOut } from './townPeople.js';
-import { GOODS, GOOD_IDS, shownWhenHeld } from './townEconomy.js';
+import { GOODS, GOOD_IDS, shownWhenHeld, tradeShopOf } from './townEconomy.js';
 import { makeTextSprite } from '../village/villageMode.js';
 import { createStoragePanel } from './townStoragePanel.js';
 import {
@@ -335,7 +335,7 @@ export function installTownHomes(T, ctx) {
   const doorAccess = (key) => {
     // (a heap of rubble — townRebuild.js)
     if (T.isRuined?.(key)) return { open: false, why: 'ruined' };
-    if (key === 'shop' && T.isNight) return { open: false, why: 'closed' };
+    if ((key === 'shop' || tradeShopOf(key)) && T.isNight) return { open: false, why: 'closed' };
     const i = homeOfRoom(key);
     if (i < 0) return { open: true };
     const h = T.houses[i];
