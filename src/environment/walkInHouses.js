@@ -26,7 +26,14 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // its surfaces' looks (`surfaces`: material name → a texture in SURFACE_DIR, `tile` model units a
 // repeat, box-mapped — the model has no UVs; `roof`: the rows along the eaves. `split`: the
 // material's faces parted — its floor (flat at floorY), the door frame (over FRAME_OVER the floor)
-// and the rest — each a look: a texture, another surface's, or a plain colour)
+// and the rest — each a look: a texture, another surface's, or a plain colour).
+// An inside that isn't a plain box (an L, a T): `notches` — boxes of the walls' box that are
+// outside (the corners round a narrower front room), in the same units / axes.
+// A house with no props file yet (or one missing a piece): `fallbackProps` — pieces borrowed
+// from another house's props file (`from`; `unit`: metres per unit of that file — its house's
+// size on the map), each set down on the floor at its `place` [x, z, turn in degrees] (this
+// model's units / axes: the piece's middle there), or 'doorway' (the door's leaf: fitted to the
+// doorway). Only the pieces the house's own props file lacks (prop_<kind>) are borrowed.
 export const WALK_IN_HOUSES = {
   'house.glb': {
     walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.231, doorTop: 2.98, doorHalfW: 0.62,
@@ -39,6 +46,17 @@ export const WALK_IN_HOUSES = {
       wood: { map: 'wood.webp', tile: 1.6 },
       tint_floor: { map: 'planks.webp', tile: 1.6 },
       tint_stone: { tile: 1.6, split: { floor: { map: 'planks.webp', tile: 1.6 }, frame: 'wood', rest: { color: 0x606466 } } },
+    },
+  },
+  // (a T: the wide back room, the narrower front room the door opens into — no upper storey,
+  // the roof open above. No props file of its own yet: house.glb's bed / table / door leaf)
+  'fantasy_house_(1)_with_interior.glb': {
+    walls: { x0: -4.48, x1: 4.43, z0: -4.42, z1: 2.237 },
+    notches: [{ x0: -4.48, x1: -2.02, z0: -0.555, z1: 2.237 }, { x0: 2.0, x1: 4.43, z0: -0.555, z1: 2.237 }],
+    floorY: -0.256, doorTop: 3.13, doorHalfW: 0.85, cameraTop: 4.3, door: [-0.03, -0.256, 2.237],
+    fallbackProps: {
+      from: 'house_props.glb?v=2', unit: 0.876,   // (house.glb: 0.6256 on the map × the map's 1.4)
+      place: { bed: [-3.3, -3.45, 0], table: [3.55, -3.0, 0], door: 'doorway' },
     },
   },
 };
@@ -64,6 +82,7 @@ const TELEPORT_DIST = 8;   // m in a frame: a teleport not told of (walkInTelepo
 
 const _v = new THREE.Vector3();
 const _box = new THREE.Box3();
+const NO_NOTCHES = [];
 const _ray = new THREE.Raycaster();
 const _down = new THREE.Vector3(0, -1, 0);
 const fileOf = (o) => (o.userData?.mapObject?.modelFile ?? '').split('/').pop();
@@ -84,9 +103,10 @@ export async function collectWalkInHouses(mapGroup, { prepare = null } = {}) {
     o.children.forEach(visit);
   };
   visit(mapGroup);
-  const props = new Map(await Promise.all([...new Set(found.map(([, spec]) => spec.props).filter(Boolean))]
-    .map(async (file) => [file, await loadProps(file)])));
-  return found.map(([o, spec, id]) => makeHouse(o, spec, id, props.get(spec.props), prepare)).filter(Boolean);
+  const files = found.flatMap(([, spec]) => [spec.props, spec.fallbackProps?.from]).filter(Boolean);
+  const props = new Map(await Promise.all([...new Set(files)].map(async (file) => [file, await loadProps(file)])));
+  return found.map(([o, spec, id]) => makeHouse(o, spec, id, props.get(spec.props), prepare, props.get(spec.fallbackProps?.from)))
+    .filter(Boolean);
 }
 
 // A props file's scene, loaded once (null: it failed — the houses stand empty)
@@ -224,7 +244,91 @@ async function dressSurfaces(h, prepare) {
   }
 }
 
-function makeHouse(object, spec, id, propsScene, prepare) {
+// ---- The inside's shape: the walls' box (halfW × halfD, local) less its notches ----
+/** (x, z) local within a house's (or a placed room's) walls, `m` m in from every wall. */
+export function inShape(s, x, z, m = 0) {
+  if (!(Math.abs(x) < s.halfW - m && Math.abs(z) < s.halfD - m)) return false;
+  for (const n of s.notches ?? NO_NOTCHES) if (x > n.x0 - m && x < n.x1 + m && z > n.z0 - m && z < n.z1 + m) return false;
+  return true;
+}
+/** (x, z) local pulled back within the walls, `m` m in (out of a notch the nearest way). */
+export function clampToShape(s, x, z, m = 0) {
+  x = THREE.MathUtils.clamp(x, -s.halfW + m, s.halfW - m);
+  z = THREE.MathUtils.clamp(z, -s.halfD + m, s.halfD - m);
+  for (const n of s.notches ?? NO_NOTCHES) {
+    if (!(x > n.x0 - m && x < n.x1 + m && z > n.z0 - m && z < n.z1 + m)) continue;
+    // (a notch's sides on the walls' box are out at infinity: never the nearest)
+    const outs = [[n.x0 - m - x, 0], [n.x1 + m - x, 0], [0, n.z0 - m - z], [0, n.z1 + m - z]];
+    outs.sort((a, b) => Math.abs(a[0] + a[1]) - Math.abs(b[0] + b[1]));
+    x += outs[0][0];
+    z += outs[0][1];
+  }
+  return { x, z };
+}
+// Does the segment a → b cross box n (grown by m)?
+function segmentHits(a, b, n, m) {
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, d, lo, hi] of [[a.x, b.x - a.x, n.x0 - m, n.x1 + m], [a.z, b.z - a.z, n.z0 - m, n.z1 + m]]) {
+    if (Math.abs(d) < 1e-9) { if (p <= lo || p >= hi) return false; continue; }
+    let ta = (lo - p) / d;
+    let tb = (hi - p) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta);
+    t1 = Math.min(t1, tb);
+    if (t0 >= t1) return false;
+  }
+  return true;
+}
+/** A walk inside from `from` to `to` (local): straight, or round a notch's inner corner. */
+export function shapeRoute(s, from, to, m = 0) {
+  for (const n of s.notches ?? NO_NOTCHES) {
+    if (!segmentHits(from, to, n, m)) continue;
+    const x = Number.isFinite(n.x1) && !Number.isFinite(n.x0) ? n.x1 + m * 2 : n.x0 - m * 2;
+    const z = Number.isFinite(n.z0) && !Number.isFinite(n.z1) ? n.z0 - m * 2 : n.z1 + m * 2;
+    return [{ x, z }, to];
+  }
+  return [to];
+}
+
+// A fallback piece (spec.fallbackProps): the donor file's prop_<kind>, as `prop_<kind>` in the
+// house model's frame — set on the floor at `at` ([x, z, degrees]) or fitted to the doorway
+function fallbackPiece(spec, donor, kind, at, houseScale, doorAxisX) {
+  let src = null;
+  for (const c of donor.children) {
+    const named = PROP_NAME.exec(c.name);
+    if (named?.[1] === 'prop' && named[2].toLowerCase() === kind) { src = c; break; }
+  }
+  if (!src) return null;
+  donor.updateMatrixWorld(true);
+  boxInFrame(src, donor, _box);
+  if (_box.isEmpty()) return null;
+  const copy = src.clone(true);
+  copy.name = `fallback_${kind}`;
+  const inner = new THREE.Group();
+  inner.add(copy);
+  inner.position.set(-(_box.min.x + _box.max.x) / 2, -_box.min.y, -(_box.min.z + _box.max.z) / 2);
+  const piece = new THREE.Group();
+  piece.name = `prop_${kind}`;
+  piece.add(inner);
+  const k = spec.fallbackProps.unit / houseScale;   // (model units a donor unit)
+  if (at === 'doorway') {
+    // (its flat face across the doorway, just inside the wall)
+    const [dx, , dz] = spec.door;
+    const w = _box.max.x - _box.min.x;
+    const h = _box.max.y - _box.min.y;
+    piece.scale.set((spec.doorHalfW * 2) / w, (spec.doorTop - spec.floorY) / h, k);
+    piece.rotation.y = doorAxisX ? Math.PI / 2 : 0;
+    piece.position.set(dx, spec.floorY, dz);
+  } else {
+    piece.scale.setScalar(k);
+    piece.rotation.y = THREE.MathUtils.degToRad(at[2] ?? 0);
+    piece.position.set(at[0], spec.floorY, at[1]);
+  }
+  return piece;
+}
+
+function makeHouse(object, spec, id, propsScene, prepare, donorScene = null) {
   // (the GLB's scene — the map's copy of it, under the placement: its frame is the spec's)
   const root = object.children[0];
   if (!root) return null;
@@ -258,6 +362,18 @@ function makeHouse(object, spec, id, propsScene, prepare) {
   const corner = local(new THREE.Vector3(x1, spec.floorY, z1));
   const halfW = Math.abs(corner.x);
   const halfD = Math.abs(corner.z);
+  // (the notches, local — a side on the walls' box out at infinity)
+  const notches = (spec.notches ?? NO_NOTCHES).map((n) => {
+    const a = local(_p.set(n.x0, spec.floorY, n.z0));
+    const b = local(_p.set(n.x1, spec.floorY, n.z1));
+    const box = { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), z0: Math.min(a.z, b.z), z1: Math.max(a.z, b.z) };
+    if (box.x0 <= -halfW + 0.01) box.x0 = -Infinity;
+    if (box.x1 >= halfW - 0.01) box.x1 = Infinity;
+    if (box.z0 <= -halfD + 0.01) box.z0 = -Infinity;
+    if (box.z1 >= halfD - 0.01) box.z1 = Infinity;
+    return box;
+  });
+  const shape = { halfW, halfD, notches };
   const doorLocal = local(d);
   // The props: objects named prop_ / slot_ / shop_<kind> (extras `marker` / `kind` also do), each
   // measured where it sits (`own` — its footprint: local box, top over the floor). Inside, its
@@ -267,8 +383,24 @@ function makeHouse(object, spec, id, propsScene, prepare) {
   const markers = [];
   const shopProps = [];
   let doorLeaf = null;
-  // (the props file's copy in the house's frame, coloured in its scheme and art-styled)
-  const props = propsScene?.clone(true) ?? null;
+  // (the props file's copy in the house's frame, coloured in its scheme and art-styled; the
+  // pieces it lacks borrowed — spec.fallbackProps)
+  let props = propsScene?.clone(true) ?? null;
+  const fallback = spec.fallbackProps;
+  if (fallback && donorScene) {
+    const have = new Set();
+    props?.traverse((o) => {
+      const named = PROP_NAME.exec(o.name);
+      if (named?.[1] === 'prop') have.add(named[2].toLowerCase());
+    });
+    for (const [kind, at] of Object.entries(fallback.place ?? {})) {
+      if (have.has(kind)) continue;
+      const piece = fallbackPiece(spec, donorScene, kind, at, scale, nx !== 0);
+      if (!piece) continue;
+      props ??= new THREE.Group();
+      props.add(piece);
+    }
+  }
   if (props) {
     props.name = 'walkIn_props';
     root.add(props);
@@ -329,7 +461,7 @@ function makeHouse(object, spec, id, propsScene, prepare) {
     const hit = _ray.intersectObject(m, true)[0];
     if (hit) own.top = hit.point.y - origin.y;
     own.alongX = own.x1 - own.x0 >= own.z1 - own.z0;
-    own.inside = Math.abs(own.cx) < halfW && Math.abs(own.cz) < halfD;
+    own.inside = inShape(shape, own.cx, own.cz);
     return own;
   }
   // The furniture's footprints (local): the first prop_ of each kind's; the rest inside walked
@@ -343,6 +475,7 @@ function makeHouse(object, spec, id, propsScene, prepare) {
     id, object, root, file: fileOf(object), spec, pieces,
     upper: spec.upper ? object.getObjectByName(spec.upper) ?? null : null,
     origin: { x: origin.x, y: origin.y, z: origin.z }, yaw, scale, halfW, halfD,
+    notches,           // (local boxes of the walls' box that are outside — inShape / clampToShape)
     door: { x: doorLocal.x, halfW: spec.doorHalfW * scale, h: (spec.doorTop - spec.floorY) * scale },
     cameraTop: (spec.cameraTop - spec.floorY) * scale,
     markers, toWorld, toLocal, measure,   // (markers: the props in the house — { marker, kind, name, own, object })
@@ -363,7 +496,7 @@ export function walkInHouseAt(houses, x, z, margin = 0) {
   for (const h of houses) {
     if (h.gone) continue;
     const l = h.toLocal(x, z);
-    if (Math.abs(l.x) < h.halfW + margin && Math.abs(l.z) < h.halfD + margin) return h;
+    if (inShape(h, l.x, l.z, -margin)) return h;
   }
   return null;
 }
@@ -433,7 +566,7 @@ export function setWalkInDoorShut(h, shut) {
 // Where the player was last frame (world), for the walls' check
 let lastX = NaN;
 let lastZ = NaN;
-const inWalls = (h, l) => Math.abs(l.x) < h.halfW && Math.abs(l.z) < h.halfD;
+const inWalls = (h, l) => inShape(h, l.x, l.z);
 const inDoorway = (h, l) => Math.abs(l.x - h.door.x) < h.door.halfW;
 
 // The player through a house's walls only by its doorway, and off its furniture (inside) —
@@ -453,7 +586,7 @@ function keepToWalls(h, controls, keepOut) {
   const viaDoor = inDoorway(h, l) && inDoorway(h, was) && Math.max(l.z, was.z) > h.halfD - WALL_KEEP;
   if (viaDoor && !(nowIn && keepOut?.(h))) return nowIn;
   if (wasIn) {
-    const c = { x: THREE.MathUtils.clamp(l.x, -h.halfW + WALL_KEEP, h.halfW - WALL_KEEP), z: THREE.MathUtils.clamp(l.z, -h.halfD + WALL_KEEP, h.halfD - WALL_KEEP) };
+    const c = clampToShape(h, l.x, l.z, WALL_KEEP);
     const w = h.toWorld(c.x, c.z);
     controls.playerX = w.x;
     controls.playerZ = w.z;
@@ -529,10 +662,7 @@ export function resetWalkInHouses(houses, controls) {
 export function clampWalkInCamera(h, camera, controls) {
   if (!h || !camera || !controls) return;
   const l = h.toLocal(camera.position.x, camera.position.z);
-  const mx = h.halfW - CAMERA_WALL_GAP;
-  const mz = h.halfD - CAMERA_WALL_GAP;
-  const cx = THREE.MathUtils.clamp(l.x, -mx, mx);
-  const cz = THREE.MathUtils.clamp(l.z, -mz, mz);
+  const { x: cx, z: cz } = clampToShape(h, l.x, l.z, CAMERA_WALL_GAP);
   const lost = Math.hypot(l.x - cx, l.z - cz);
   const top = h.origin.y + h.cameraTop;
   if (lost < 1e-4 && camera.position.y <= top) return;
