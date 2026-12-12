@@ -5838,3 +5838,30 @@ body.player-diving #jump-button {
   from { transform: translateX(0); }
   to { transform: translateX(60px); }
 }
+
+/* ── The loading circle while a picked mode's map / code loads (#mode-loading — index.html) ── */
+.mode-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 9400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+  pointer-events: auto;
+}
+.mode-loading.hidden { display: none; }
+.mode-loading-spinner {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: mode-loading-spin 0.9s linear infinite;
+}
+@keyframes mode-loading-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-loading-spinner { animation-duration: 2.4s; }
+}
