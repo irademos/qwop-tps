@@ -4,7 +4,7 @@
 // buying food and selling — are townMarket.js), and the stand-ins bullets / bombs / spells hit
 // townsfolk through.
 
-import { ELIXIR_S, GOODS, RAW_IDS, SHOP_GEAR, WIZARD_WARES } from './townEconomy.js';
+import { ELIXIR_S, GOODS, RAW_IDS, SHOP_GEAR, WIZARD_WARES, tradeShopOf } from './townEconomy.js';
 import { el } from './townConfig.js';
 import { firstName } from './townPeople.js';
 import * as THREE from 'three';
@@ -279,6 +279,7 @@ export function installTownTrade(T, ctx) {
     T.actsAt = 0;
     if (T.layout.places.rooms[key].kind === 'home') T.feedLine(homeLine(key));
     else if (key === 'shop' && !stallOpen(key)) T.feedLine('The weaponsmith\'s not in.');
+    else if (tradeShopOf(key) && !T.stallSeller(`${key}K`)?.npc) T.feedLine(`Nobody's minding the ${tradeShopOf(key).label.toLowerCase()} just now.`);
   };
   let keepOutNoteAt = -Infinity;
   const walkInKeepOut = (house) => {

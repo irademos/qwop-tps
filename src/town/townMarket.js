@@ -18,10 +18,13 @@
 //     a stand is told to everyone ('stand'); the host's townsfolk at another player's stand ask
 //     that player ('standAsk' → 'standAns').
 
-import { GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SELLER_GOOD, SHOP_GEAR, buyBackPrice, goodPrice } from './townEconomy.js';
+import {
+  GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SHOP_GEAR, TRADE_SHOPS, buyBackPrice, goodPrice, keeperShop,
+  sellerGoodsOf, supplierShop,
+} from './townEconomy.js';
 import { firstName } from './townPeople.js';
 import {
-  CARRY_MAX, DECLINED_S, FRIEND_ATTITUDE, FRIEND_DISCOUNT, GRUDGE_ATTITUDE, OFFER_WAIT_S, STALL_BUY_DIST,
+  CARRY_MAX, DECLINED_S, DELIVER_GAP_S, FRIEND_ATTITUDE, KEEPER_STOCK_MAX, FRIEND_DISCOUNT, GRUDGE_ATTITUDE, OFFER_WAIT_S, STALL_BUY_DIST,
   STALL_KEEPER_DIST, STAND_ACT_DIST, STAND_LEAVE_DIST, dist2, inHours, pickOf,
 } from './townConfig.js';
 
@@ -43,12 +46,10 @@ export function installTownMarket(T, ctx) {
   const offers = [];          // customers waiting to ask the player: { n, g, price, t?, remote?, expires }
   let offerOpen = null;
 
-  // ── The spots: { key, indoor (the shop's), room, x, z (its middle), keeper, customer } (world) ──
-  // (the shop torn down — townRebuild.js: nobody sells in it, only out at the market stalls)
-  const spots = () => {
-    const all = allSpots();
-    return T.isRuined?.('shop') ? all.filter((s) => !s.indoor) : all;
-  };
+  // ── The spots: { key, indoor (a shop's), room, shop (the shop it's in), x, z (its middle),
+  // keeper, customer, keeperRole? (a trade shop's: its keeper's alone) } (world) ──
+  // (a shop torn down — townRebuild.js: nobody sells in it, only out at the market stalls)
+  const spots = () => allSpots().filter((s) => !s.shop || !T.isRuined?.(s.shop));
   const allSpots = () => {
     if (spotsCache || !T.layout) return spotsCache ?? [];
     const out = (T.layout.places.marketStalls ?? []).map((st) => ({ ...st, indoor: false, room: null }));
@@ -56,16 +57,34 @@ export function installTownMarket(T, ctx) {
       const c = T.rooms.toWorld('shop', sp.center);
       out.push({
         // (the storefront counter's outside the house: in no room)
-        key: sp.key, indoor: true, room: sp.outside ? null : 'shop', x: c.x, z: c.z,
+        key: sp.key, indoor: true, room: sp.outside ? null : 'shop', shop: 'shop', x: c.x, z: c.z,
         keeper: T.rooms.toWorld('shop', sp.keeper), customer: T.rooms.toWorld('shop', sp.customer),
+      });
+    }
+    // (the trade shops' — each its keeper's, behind the longest run of its tables)
+    for (const def of TRADE_SHOPS) {
+      const layout = T.layout.places.shops?.[def.key] ? T.rooms.shopLayout(def.key) : null;
+      if (!layout) continue;
+      const keeper = T.rooms.toWorld(def.key, layout.spots.merchant);
+      out.push({
+        key: `${def.key}K`, indoor: true, room: def.key, shop: def.key, keeperRole: def.role, label: def.label,
+        x: keeper.x, z: keeper.z, keeper, customer: T.rooms.toWorld(def.key, layout.spots.customer),
       });
     }
     spotsCache = out;
     return out;
   };
   const spotByKey = (key) => spots().find((s) => s.key === key) ?? null;
-  const isMarketKey = (key) => typeof key === 'string' && (key.startsWith('mkt') || T.rooms.shopLayout().sellSpots.some((s) => s.key === key));
-  const sellerGood = (n) => SELLER_GOOD[n.role] ?? null;
+  const isMarketKey = (key) => typeof key === 'string' && (key.startsWith('mkt') || T.rooms.shopLayout().sellSpots.some((s) => s.key === key)
+    || allSpots().some((s) => s.keeperRole && s.key === key));
+  // What a seller sells: a producer their own good, a trade shop's keeper its goods (the first: the main one)
+  const sellerGoods = (n) => sellerGoodsOf(n.role);
+  const sellerGood = (n) => sellerGoods(n)[0] ?? null;
+  // (a keeper's spot in their shop, or null: no shop / it's down)
+  const keeperSpot = (n) => {
+    const def = keeperShop(n.role);
+    return def ? spotByKey(`${def.key}K`) : null;
+  };
   const sellerGear = (n) => SELLER_GEAR[n.role] ?? [];
   const sameRoom = (sp) => (sp.room ?? null) === (T.inRoom ?? null);
 
@@ -91,8 +110,8 @@ export function installTownMarket(T, ctx) {
     if (seller.player) return Object.fromEntries(GOOD_IDS.filter((g) => T.goods[g] > 0).map((g) => [g, T.goods[g]]));
     if (seller.remote) return { ...(seller.remote.goods ?? {}) };
     const n = seller.npc;
-    const g = sellerGood(n);
-    const out = g && n.carry[g] > 0 ? { [g]: n.carry[g] } : {};
+    const out = {};
+    for (const g of sellerGoods(n)) if (n.carry[g] > 0) out[g] = n.carry[g];
     for (const id of sellerGear(n)) out[id] = GEAR_STOCK;
     return out;
   };
@@ -101,13 +120,16 @@ export function installTownMarket(T, ctx) {
     || T.npcs.some((m) => m !== except && m.alive && m.task?.type === 'sell' && m.task.stall === key);
 
   // ── Sellers ──
+  // (a keeper: in their hours, their shop standing — open even with nothing to sell)
   const wantsToSell = (n) => {
+    if (n.def.keeper) return !!keeperSpot(n) && inHours(T.hour(), n.def.hours);
     const g = sellerGood(n);
     return !!g && !!n.def.sellHours && inHours(T.hour(), n.def.sellHours) && n.carry[g] > 0;
   };
-  // A free spot for a seller (the nearest), or null
+  // A free spot for a seller (the nearest), or null — a keeper's is their own; the others never theirs
   const freeStallFor = (n) => {
-    const list = spots();
+    if (n.def.keeper) return keeperSpot(n);
+    const list = spots().filter((s) => !s.keeperRole);
     const g = sellerGood(n);
     if (list.filter((s) => stallTaken(s.key, n)).length >= list.length - KEEP_FREE) return null;
     if (T.npcs.filter((m) => m !== n && m.alive && m.task?.type === 'sell' && sellerGood(m) === g).length >= SAME_GOOD_MAX) return null;
@@ -122,6 +144,7 @@ export function installTownMarket(T, ctx) {
   };
   // (townLife.js doActivity: a seller sold out of their good, or the spot taken from under them, packs up)
   const sellerDone = (n, t) => {
+    if (n.def.keeper) return !wantsToSell(n);
     const g = sellerGood(n);
     return !g || n.carry[g] <= 0 || T.stand?.key === t.stall || !!T.remoteStands[t.stall];
   };
@@ -292,7 +315,7 @@ export function installTownMarket(T, ctx) {
     if (shuns(n)) return `${firstName(n.name)} won't trade with you`;
     if (T.goods[g] <= 0) return `You've no ${GOODS[g].label.toLowerCase()}`;
     if (n.money < sellPrice(n, g)) return `${firstName(n.name)} can't afford it`;
-    if ((n.carry[g] || 0) >= CARRY_MAX) return `${firstName(n.name)} has plenty`;
+    if ((n.carry[g] || 0) >= (n.def.keeper ? KEEPER_STOCK_MAX : CARRY_MAX)) return `${firstName(n.name)} has plenty`;
     return null;
   };
   const playerSell = (n, g) => {
@@ -313,10 +336,11 @@ export function installTownMarket(T, ctx) {
   // The talk box's trade buttons for a seller (townActs.js chat): Buy / Sell their good, Buy
   // their gear (reopen: shows the talk again after a trade)
   const tradeChoices = (n, reopen) => {
-    const g = sellerGood(n);
-    if (!g || n.fear > 0) return [];
+    const goods = sellerGoods(n);
+    if (!goods.length || n.fear > 0) return [];
     const out = [];
-    if (n.carry[g] > 0) {
+    for (const g of goods) {
+      if (!(n.carry[g] > 0)) continue;
       out.push({
         label: `Buy ${GOODS[g].label.toLowerCase()} (${buyPrice(n, g)} 🪙)`, act: true,
         onClick: () => {
@@ -339,8 +363,8 @@ export function installTownMarket(T, ctx) {
         },
       });
     }
-    // (their own good, and what else they buy — SELLER_BUYS: the farmer's chicken and eggs)
-    for (const sg of [g, ...(SELLER_BUYS[n.role] ?? [])]) {
+    // (their own goods, and what else they buy — SELLER_BUYS: the farmer's chicken and eggs)
+    for (const sg of new Set([...goods, ...(SELLER_BUYS[n.role] ?? [])])) {
       if (!(T.goods[sg] > 0)) continue;
       out.push({
         label: `Sell ${GOODS[sg].label.toLowerCase()} (${sellPrice(n, sg)} 🪙)`, act: true,
@@ -407,7 +431,7 @@ export function installTownMarket(T, ctx) {
     let best = null;
     let bd = Infinity;
     for (const sp of spots()) {
-      if (!sameRoom(sp)) continue;
+      if (!sameRoom(sp) || sp.keeperRole) continue;
       const d = dist2(p.x, p.z, sp.keeper.x, sp.keeper.z);
       if (d < (sp.indoor ? INDOOR_ACT_DIST : STAND_ACT_DIST) && d < bd) { bd = d; best = sp; }
     }
@@ -475,10 +499,11 @@ export function installTownMarket(T, ctx) {
       const seller = stallSeller(sp.key);
       const stock = stockOf(seller);
       T.stalls.setGoods(sp.key, Object.keys(stock).filter((id) => stock[id] > 0));
-      T.stalls.setLabel(sp.key, !seller ? (sp.indoor ? 'Free spot' : 'Free stall')
-        : seller.player ? 'You'
-          : seller.remote ? (seller.remote.name || 'A player')
-            : `${firstName(seller.npc.name)} · ${GOODS[sellerGood(seller.npc)].label}`);
+      T.stalls.setLabel(sp.key, sp.keeperRole ? (seller?.npc ? `${firstName(seller.npc.name)} · ${sp.label}` : `${sp.label} · closed`)
+        : !seller ? (sp.indoor ? 'Free spot' : 'Free stall')
+          : seller.player ? 'You'
+            : seller.remote ? (seller.remote.name || 'A player')
+              : `${firstName(seller.npc.name)} · ${GOODS[sellerGood(seller.npc)].label}`);
     }
   };
 
@@ -532,8 +557,45 @@ export function installTownMarket(T, ctx) {
     for (const [k, r] of Object.entries(T.remoteStands)) if (!peer || r.peer === peer) delete T.remoteStands[k];
   };
 
+  // ── Supplying the trade shops: a producer takes what they've made to their shop's keeper ──
+  // (the keeper at work in a standing shop, the last delivery a while back, and room on its shelves)
+  const deliverShopFor = (n, now = false) => {
+    const def = supplierShop(n.role);
+    if (!def || (!now && T.simT - (n.deliveredAt ?? -1e9) < DELIVER_GAP_S)) return null;
+    const sp = spotByKey(`${def.key}K`);
+    const seller = sp && stallSeller(sp.key);
+    const keeper = seller?.npc;
+    if (!keeper || !keeper.def.keeper) return null;
+    const g = def.goods.find((x) => (n.carry[x] || 0) > 0 && (keeper.carry[x] || 0) < KEEPER_STOCK_MAX);
+    return g ? { spot: sp, keeper } : null;
+  };
+  const wantsToDeliver = (n) => !!n.def.sellHours && inHours(T.hour(), n.def.sellHours) && !!deliverShopFor(n);
+  // Got there (townLife.js onArrive — deliver): the keeper buys what fits on the shelves and they can pay for
+  const deliverTo = (n, t) => {
+    const d = deliverShopFor(n, true);
+    n.deliveredAt = T.simT;
+    if (!d || d.spot.key !== t.stall) { T.say(n, 'Nobody minding the shop? I\'ll come back.'); return; }
+    const { keeper } = d;
+    let paid = 0;
+    let moved = 0;
+    for (const g of supplierShop(n.role).goods) {
+      const price = buyBackPrice(g);
+      while ((n.carry[g] || 0) > 0 && (keeper.carry[g] || 0) < KEEPER_STOCK_MAX && keeper.money >= price) {
+        n.carry[g] -= 1;
+        keeper.carry[g] = (keeper.carry[g] || 0) + 1;
+        keeper.money -= price;
+        n.money += price;
+        paid += price;
+        moved += 1;
+      }
+    }
+    if (!moved) { T.say(keeper, 'I can\'t pay for any more just now.'); return; }
+    T.say(n, pickOf([`${moved} fresh for the shelves.`, `Here's today's lot — ${moved} of them.`, 'Straight from the job, this.']));
+    setTimeout(() => { if (T.active && keeper.alive) T.say(keeper, `Lovely. ${paid} coins, then.`); }, 900);
+  };
+
   // ── For jobs / talk: what's short in town (what sellers carry) ──
-  const supplyOf = (g) => T.npcs.reduce((sum, n) => sum + (n.alive && sellerGood(n) === g ? n.carry[g] : 0), 0);
+  const supplyOf = (g) => T.npcs.reduce((sum, n) => sum + (n.alive && sellerGoods(n).includes(g) ? n.carry[g] || 0 : 0), 0);
   const scarcest = () => {
     const g = [...RAW_IDS].sort((a, b) => supplyOf(a) / GOODS[a].target - supplyOf(b) / GOODS[b].target)[0];
     return supplyOf(g) < GOODS[g].target * 0.25 ? g : null;
@@ -551,7 +613,7 @@ export function installTownMarket(T, ctx) {
     addMade, askPlayer, buyFood, buyWood, closeStand, dropRemoteStands, foodOnSale, foodSourceFor, freeStallFor,
     handleMarketNet, isMarketKey, marketActs, marketBuy, marketCanShop, marketCanTap, marketItemState,
     marketSpots: spots, offerPending: (n) => offerOpen?.n === n || offers.some((o) => o.n === n), resetMarket, scarcest,
-    sellerDone, sellerGood, stallByKey: spotByKey, stallSeller, supplyOf, tradeChoices, updateMarket, wantsToSell,
+    deliverShopFor, deliverTo, keeperSpot, sellerDone, sellerGood, sellerGoods, stallByKey: spotByKey, wantsToDeliver, stallSeller, supplyOf, tradeChoices, updateMarket, wantsToSell,
     woodSourceFor,
   });
 }

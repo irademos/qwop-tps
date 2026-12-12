@@ -2,25 +2,28 @@
 // paths and tasks, what to do next (decide), speech bubbles and their bodies (level of detail).
 
 import { FOLLOW_LINES, ROLES, firstName, livesOut } from './townPeople.js';
-import { FOOD_IDS, SELLER_GOOD } from './townEconomy.js';
+import { FOOD_IDS, SELLER_GOOD, keeperShop } from './townEconomy.js';
 import { createGLBCharacterInstance, glbCharacterConfig } from '../models/glbCharacterModel.js';
 import { raycastMapSegment } from '../environment/mapCollision.js';
 import {
-  BODY_DIST, BODY_RELEASE_DIST, MERCHANT_START_CASH, SELLER_START_CASH, SPEECH_DIST, SPEECH_SHOUT_DIST, WOOD_BUY_CHANCE,
+  BODY_DIST, BODY_RELEASE_DIST, KEEPER_START_CASH, MERCHANT_START_CASH, SELLER_START_CASH, SPEECH_DIST, SPEECH_SHOUT_DIST, WOOD_BUY_CHANCE,
   HOME_VISIT_CHANCE, MUG_CHANCE, SHOP_BROWSE_CHANCE, TOWN_MAX_BODIES, _v, _v2, angleLerp, dist2, inHours, pickOf, rand,
 } from './townConfig.js';
 
 // T: the town's shared state + functions (createTownMode in townMode.js); ctx: the game
 export function installTownFolk(T, ctx) {
   // ── Townsfolk ──
-  const makeNpc = ({ id, name, role, url, home, money = role === 'merchant' ? MERCHANT_START_CASH : SELLER_GOOD[role] ? SELLER_START_CASH : rand(4, 14), attitude = 0, carry = null, vendetta = false, following = false, mem = null }) => {
+  const makeNpc = ({ id, name, role, url, home, money = role === 'merchant' ? MERCHANT_START_CASH : keeperShop(role) ? KEEPER_START_CASH : SELLER_GOOD[role] ? SELLER_START_CASH : rand(4, 14), attitude = 0, carry = null, vendetta = false, following = false, mem = null }) => {
     const def = ROLES[role] ?? ROLES.townsfolk;
     const { homes } = T.layout.places;
     // (bandits live at the camp, the wizard in his tent by his stall: home index -1)
     const homeIndex = livesOut(def) ? -1
       : Number.isInteger(home) && home >= 0 && home < homes.length && !homes[home].extra ? home
         : Math.floor(Math.random() * homes.filter((h) => !h.extra).length);
-    const homeSpot = def.outlaw ? T.layout.places.camp : def.hermit ? T.layout.places.wizard.hut : homes[homeIndex];
+    // (a shopkeeper: over their shop — in it, by its door; no shop yet: by the market)
+    const shop = def.keeper ? T.layout.places.rooms[def.keeper] : null;
+    const homeSpot = def.outlaw ? T.layout.places.camp : def.hermit ? T.layout.places.wizard.hut
+      : def.keeper ? (shop ? { x: shop.door.x, z: shop.door.z, room: def.keeper } : { ...T.layout.places.market, room: null }) : homes[homeIndex];
     return {
       id, name, role, url, def,
       homeIndex,
@@ -30,7 +33,7 @@ export function installTownFolk(T, ctx) {
       alive: true, dying: null, hp: def.hp, maxHp: def.hp,
       needs: { energy: rand(0.6, 1), hunger: rand(0, 0.6), social: rand(0, 0.7) },
       money, attitude,
-      carry: { wood: 0, fish: 0, crops: 0, ...(carry ?? {}) }, // goods made, to sell at a market stall (townMarket.js)
+      carry: { wood: 0, fish: 0, crops: 0, egg: 0, chicken: 0, ...(carry ?? {}) }, // goods made, to sell at a market stall (townMarket.js)
       speedScale: (def.speed ?? 1) * rand(0.9, 1.12),
       task: null, path: null, pathI: 0, moving: false,
       inside: false, fear: 0, hostile: false, fighter: null, lastHurtAt: -1e9, lastHitAt: -1e9,
@@ -275,8 +278,13 @@ export function installTownFolk(T, ctx) {
         n.needs.hunger = 0;
         say(n, '*munch*');
       }
-      // Their selling hours, with goods made: off to a market stall (townMarket.js)
-      if (T.wantsToSell(n) && T.freeStallFor(n)) options.push(['sell', 1.05]);
+      // A shopkeeper in their hours: behind their counter (townMarket.js — it's never left unminded
+      // by day: only real trouble outbids it)
+      if (def.keeper && T.wantsToSell(n)) options.push(['sell', 1.6]);
+      // A supplier with goods for their trade shop, its keeper in: off to it (townMarket.js deliverTo)…
+      else if (T.wantsToDeliver(n)) options.push(['deliver', 1.1]);
+      // …else their selling hours, with goods made: off to a market stall
+      else if (T.wantsToSell(n) && T.freeStallFor(n)) options.push(['sell', 1.05]);
       // Hungry: a meal from whoever's selling food at the stalls
       if (T.foodSourceFor(n)) options.push(['eat', n.needs.hunger ** 2 * 1.3]);
       // Some firewood now and then (once a day)
@@ -315,7 +323,13 @@ export function installTownFolk(T, ctx) {
     } else if (type === 'sell') {
       // (behind a free market stall, facing its front — townMarket.js)
       const st = T.freeStallFor(n);
-      if (st) setTask(n, { type, to: st.keeper, dur: rand(30, 50), face: st.customer, stall: st.key });
+      // (a shopkeeper: a long stint — they look round now and then, and back)
+      if (st) setTask(n, { type, to: st.keeper, dur: n.def.keeper ? rand(120, 240) : rand(30, 50), face: st.customer, stall: st.key });
+      else setTask(n, { type: 'wander', to: randomNear(n.x, n.z, 10), dur: rand(2, 6) });
+    } else if (type === 'deliver') {
+      // (in front of their shop's counter, facing its keeper)
+      const d = T.deliverShopFor(n);
+      if (d) setTask(n, { type, to: randomNear(d.spot.customer.x, d.spot.customer.z, 0.2), dur: 3, face: d.spot.keeper, stall: d.spot.key });
       else setTask(n, { type: 'wander', to: randomNear(n.x, n.z, 10), dur: rand(2, 6) });
     } else if (type === 'eat' || type === 'buyWood') {
       // (in front of the stall that sells it)

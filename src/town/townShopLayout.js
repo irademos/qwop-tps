@@ -238,6 +238,8 @@ export function placedShopLayout(house, shop) {
     gear,
     spots: { merchant: g.keeper, customer: g.customer, counter: g.customer },
     sellSpots,
+    // (every table, his counter's first — a trade shop's goods go round them all: townStalls.js buildTradeShop)
+    tableIds: runs.flatMap((r) => r.tables.map((t) => t.id)),
     chest,
     chestBlock,
     sign: { x: mid.x + fx * 0.15, y: b.top + 0.9, z: mid.z + fz * 0.15, height: 0.2 },

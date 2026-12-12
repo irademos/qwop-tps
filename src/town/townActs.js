@@ -109,7 +109,7 @@ export function installTownActs(T, ctx) {
   // (n: who's talking — a seller mentions their stall)
   const marketTalk = (n = null) => {
     const scarce = T.scarcest();
-    const sells = n && SELLER_GOOD[n.role];
+    const sells = n && T.sellerGood(n);
     return {
       scarce: scarce ? { ...GOODS[scarce], seller: Object.keys(SELLER_GOOD).find((r) => SELLER_GOOD[r] === scarce) } : null,
       foodOut: !T.foodOnSale() && T.hour() >= 7 && T.hour() < 20,

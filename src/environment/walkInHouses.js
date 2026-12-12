@@ -38,7 +38,7 @@ export const WALK_IN_HOUSES = {
   'house.glb': {
     walls: { x0: -2, x1: 2, z0: -2.5, z1: 2.85 }, floorY: 0.231, doorTop: 2.98, doorHalfW: 0.62,
     cameraTop: 4.4, door: [-1.078, 0.121, -2.567],
-    props: 'house_props.glb?v=2',
+    props: 'house_props.glb?v=3',
     surfaces: {
       tint_first_floor: { map: 'stone_wall.webp', tile: 0.71 },
       tint_second_floor: { map: 'plaster.webp', tile: 1.6 },
@@ -54,10 +54,10 @@ export const WALK_IN_HOUSES = {
     walls: { x0: -4.48, x1: 4.43, z0: -4.42, z1: 2.237 },
     notches: [{ x0: -4.48, x1: -2.02, z0: -0.555, z1: 2.237 }, { x0: 2.0, x1: 4.43, z0: -0.555, z1: 2.237 }],
     floorY: -0.256, doorTop: 3.13, doorHalfW: 0.85, cameraTop: 4.3, door: [-0.03, -0.256, 2.237],
-    props: 'fantasy_house_props.glb?v=1',
+    props: 'fantasy_house_props.glb?v=2',
     // (anything its props file lacks: house.glb's — 0.6256 on the map × the map's 1.4 m a unit)
     fallbackProps: {
-      from: 'house_props.glb?v=2', unit: 0.876,
+      from: 'house_props.glb?v=3', unit: 0.876,
       place: { bed: [-3.3, -3.45, 0], table: [3.55, -3.0, 0], door: 'doorway' },
     },
   },
