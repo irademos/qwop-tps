@@ -49,13 +49,15 @@ export const WALK_IN_HOUSES = {
     },
   },
   // (a T: the wide back room, the narrower front room the door opens into — no upper storey,
-  // the roof open above. No props file of its own yet: house.glb's bed / table / door leaf)
+  // the roof open above)
   'fantasy_house_(1)_with_interior.glb': {
     walls: { x0: -4.48, x1: 4.43, z0: -4.42, z1: 2.237 },
     notches: [{ x0: -4.48, x1: -2.02, z0: -0.555, z1: 2.237 }, { x0: 2.0, x1: 4.43, z0: -0.555, z1: 2.237 }],
     floorY: -0.256, doorTop: 3.13, doorHalfW: 0.85, cameraTop: 4.3, door: [-0.03, -0.256, 2.237],
+    props: 'fantasy_house_props.glb?v=1',
+    // (anything its props file lacks: house.glb's — 0.6256 on the map × the map's 1.4 m a unit)
     fallbackProps: {
-      from: 'house_props.glb?v=2', unit: 0.876,   // (house.glb: 0.6256 on the map × the map's 1.4)
+      from: 'house_props.glb?v=2', unit: 0.876,
       place: { bed: [-3.3, -3.45, 0], table: [3.55, -3.0, 0], door: 'doorway' },
     },
   },
