@@ -3,10 +3,13 @@
 // • Wrecking: a night's raid of WRECK_MIN_RAIDERS or more bandits (the night defense lost or
 //   missed — townDefense.js —, or no defense: townBandits.js startRaidNight) tears down buildings —
 //   one, and one more for every WRECK_PER_RAIDERS past that (≤ WRECK_MAX): townsfolk's homes, the
-//   shop, the jail (planWrecks; not a player's house). A raider goes to its door and smashes at it
-//   WRECK_S (the `wreck` task — startWreck / updateWreck; beat them first and it stands; not while
-//   the player's inside it), then it comes down in a cloud of smoke (T.ruinBuilding(key, { now }) —
+//   shop, the jail (planWrecks; not a player's house). A raider goes to a spot back from its door,
+//   lights a fuse for WRECK_S and lobs a bomb at it (the `wreck` task — startWreck / updateWreck;
+//   beat them first and it stands; not while the player's inside it); the blast brings it down in
+//   a cloud of smoke (wreckNow → T.ruinBuilding(key, { now }) —
 //   townRuins.js: its GLB out, a heap of dirt and logs in its place, the same as the wizard's cabin).
+// • Any bomb (the player's, a bomber's) going off against a town house brings it down the same way
+//   (blastBuilding — src/environment/blastDamage.js through townMode's blastClaim).
 // • A ruin: no door to walk in by (townHomes.js doorAccess 'ruined', townTrade.js), townsfolk
 //   headed into it stop at its rubble (townFolk.js planPath), whoever was inside is put out
 //   (onRuinChange). The shop: shut, nobody sells at its counters (townMarket.js spots), the
@@ -33,7 +36,7 @@ import { buildIronCage } from '../items/ironCage.js';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 import { firstName } from './townPeople.js';
 import {
-  REBUILD_REWARD, REBUILD_S, REBUILD_WOOD, SHERIFF_SEEK_S, WAKE_HOUR, WRECK_MAX, WRECK_MIN_RAIDERS,
+  EXTRA_HOUSES, REBUILD_REWARD, REBUILD_S, REBUILD_WOOD, SHERIFF_SEEK_S, WAKE_HOUR, WRECK_MAX, WRECK_MIN_RAIDERS,
   WRECK_PER_RAIDERS, WRECK_S, dist2, pickOf, rand,
 } from './townConfig.js';
 import { TRADE_SHOP_KEYS, tradeShopOf } from './townEconomy.js';
@@ -43,7 +46,9 @@ const CAGE_SIZE = 1.6;        // m — the jail's stand-in cage (square)
 const CAGE_HEIGHT = 2.1;
 const CAGE_OUT = 3.2;         // m out from the jail's door…
 const CAGE_SIDE = 2.8;        // …and to one side of it
-const SMASH_EVERY_S = 0.9;    // a raider's blow at the building / the owner's at the rubble
+const SMASH_EVERY_S = 0.9;    // the owner's blows at the rubble
+const WRECK_THROW_DIST = 6;   // m back from a building's door a raider throws the bomb at it from
+const WRECK_BOMB_LOST_S = 5;  // s after the throw: the bomb gone astray — the building comes down anyway
 const PUFF_EVERY_S = 0.7;     // smoke while the owner rebuilds
 const DROP_DIST = 6;          // m from the rubble's door spot: Add wood
 const CART_DROP_DIST = 10;    // m the cart may be from it: Unload the cart
@@ -52,7 +57,8 @@ const REOFFER_S = 120;        // s after a rebuild job's dropped before it's off
 const SEEK_HOURS = [WAKE_HOUR + 0.5, 20];
 const BUSY = ['seek', 'talk', 'respond', 'search', 'arrest', 'brawl', 'guide', 'flee', 'hide', 'jailed', 'holdup', 'defend', 'lead'];
 
-const SAY_WRECK = ['Tear it down, lads!', 'Bring it all down!', 'Let\'s see them sleep tonight!', 'Kindling, the lot of it!'];
+const SAY_WRECK = ['Light the fuse, lads!', 'Bring it all down!', 'Let\'s see them sleep tonight!', 'Kindling, the lot of it!', 'Stand back — this one\'s going up!'];
+const SAY_BLOWN = ['No! Not my — !', 'My home… blown to bits!', 'Who throws bombs at a house?!'];
 const SAY_BUILD = ['Nearly there…', 'Mind the dust!', 'A bit more…', 'Up she goes!'];
 const SAY_DONE = ['There — good as new!', 'Standing again! I can hardly believe it.'];
 const DESC = {
@@ -125,46 +131,108 @@ export function installTownRebuild(T, ctx) {
     for (let i = keys.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [keys[i], keys[j]] = [keys[j], keys[i]]; }
     return keys.slice(0, count);
   };
+  // Where a raider throws the bomb from: back from the door, away from the building, on open ground
+  const throwSpotOf = (key) => {
+    const d = doorOf(key);
+    const c = centerOf(key);
+    let dx = d.x - c.x;
+    let dz = d.z - c.z;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l;
+    dz /= l;
+    const nav = T.layout.nav;
+    for (const out of [WRECK_THROW_DIST, WRECK_THROW_DIST * 0.7, WRECK_THROW_DIST * 0.45]) {
+      const x = d.x + dx * out;
+      const z = d.z + dz * out;
+      if (nav.isWalkable(x, z)) return { x, z };
+    }
+    return { x: d.x, z: d.z };
+  };
   const startWreck = (n, key) => {
     if (!wreckable(key)) return false;
-    const d = doorOf(key);
-    T.setTask(n, { type: 'wreck', to: T.randomNear(d.x, d.z, 0.6), dur: rand(...WRECK_S), run: true, key, blowAt: 0 });
+    const at = throwSpotOf(key);
+    T.setTask(n, { type: 'wreck', to: T.randomNear(at.x, at.z, 0.8), dur: rand(...WRECK_S), run: true, key });
     return true;
   };
-  // (townReactions.js updateSpecialTask: walking there as any task; then at it, blow after blow)
+  // Buildings with a raider's bomb on its way at them (key → the raider): its blast is the
+  // raid's wreck (wreckNow), not a stray bomb's
+  const wreckBombs = new Map();
+  // (townReactions.js updateSpecialTask: walking there as any task; then there, the fuse lit —
+  // WRECK_S to stop them —, a bomb lobbed at it: it comes down in the blast)
   const updateWreck = (n, t) => {
     if (t.phase === 'go') return false;
     const c = centerOf(t.key);
-    if (!c || T.isRuined(t.key)) { n.task = null; T.decide(n); return true; }
+    const done = () => { if (wreckBombs.get(t.key) === n) wreckBombs.delete(t.key); n.task = null; T.decide(n); return true; };
+    if (!c) return done();
+    if (T.isRuined(t.key)) {
+      if (t.thrownAt != null) n.loot = (n.loot ?? 0) + 1;
+      return done();
+    }
     n.moving = false;
     n.yaw = Math.atan2(c.x - n.x, c.z - n.z);
-    if (T.simT >= t.blowAt) {
-      t.blowAt = T.simT + SMASH_EVERY_S * rand(0.8, 1.2);
-      n.body?.character.playAction(glbCharacterConfig.throwClip);
-      if (T.distToPlayer(n) < 40) ctx.playSfx?.('chop', _at.set(n.x, T.groundY(n) + 1, n.z));
-      if (!t.said && T.distToPlayer(n) < 30) { t.said = true; T.say(n, pickOf(SAY_WRECK)); }
+    if (t.thrownAt != null) {
+      // (the bomb in the air; lost somewhere: it comes down all the same)
+      if (T.simT - t.thrownAt > WRECK_BOMB_LOST_S) { wreckNow(t.key); n.loot = (n.loot ?? 0) + 1; return done(); }
+      return true;
     }
+    if (!t.said && T.distToPlayer(n) < 30) { t.said = true; T.say(n, pickOf(SAY_WRECK)); }
     if (t.t < t.dur) return true;
-    // (the player's in there: not yet — they keep at it)
+    // (the player's in there: not yet — they wait)
     if (T.inRoom === t.key || (t.key === 'jail' && T.jail && !T.jail.cage)) { t.t = t.dur - 3; return true; }
-    wreckNow(t.key);
-    n.loot = (n.loot ?? 0) + 1;
-    n.task = null;
-    T.decide(n);
+    // The throw: from the hand, at the middle of the building (it goes off against its wall)
+    t.thrownAt = T.simT;
+    n.body?.character.playAction(glbCharacterConfig.throwClip);
+    if (!ctx.throwBomb) { wreckNow(t.key); return true; }
+    const gy = T.groundY(n);
+    const from = new THREE.Vector3(n.x + Math.sin(n.yaw) * 0.4, gy + 1.4, n.z + Math.cos(n.yaw) * 0.4);
+    const to = new THREE.Vector3(c.x, T.groundAt(c.x, c.z) + 1.4, c.z);
+    wreckBombs.set(t.key, n);
+    const key = t.key;
+    ctx.throwBomb(from, to, () => {
+      // (its blast went off without reaching it — short, against something else: down anyway)
+      if (wreckBombs.get(key) === n) wreckBombs.delete(key);
+      if (!T.isRuined(key)) wreckNow(key);
+    });
     return true;
   };
   const wreckNow = (key) => {
+    if (T.isRuined(key)) return;
+    wreckBombs.delete(key);
     const what = nameOf(key);
     T.ruinBuilding(key, { now: true });
     T.noteRaid?.('wrecked');
     const c = centerOf(key);
     const near = c && dist2(T.playerPos().x, T.playerPos().z, c.x, c.z) < 45;
     if (c) ctx.playSfx?.('fell', _at.set(c.x, T.groundAt(c.x, c.z) + 1, c.z));
-    T.feedLine(`Bandits tore down ${what}!`);
-    if (near && !T.inRoom) ctx.showBanner?.('WRECKED!', `The bandits tore down ${what}`, 2600);
+    T.feedLine(`Bandits blew up ${what}!`);
+    if (near && !T.inRoom) ctx.showBanner?.('WRECKED!', `The bandits blew up ${what}`, 2600);
     const owner = ownerOf(key);
     if (owner?.body && T.distToPlayer(owner) < 30) T.say(owner, 'No! Not my — !', { big: true });
     T.save();
+  };
+
+  // ── A bomb went off against a building (src/environment/blastDamage.js, through townMode's
+  // blastClaim): one of the town's comes down as a raid's wreck does — its ruin saved, its owner's
+  // rebuild job — a raider's bomb as the raid's (wreckNow). true: the town's own (handled, even if
+  // it stands: the player's own houses, the extra ones, the wizard's cabin, one the player's in) ──
+  const blastBuilding = (object) => {
+    if (!T.layout || !object) return false;
+    if (P().wizard?.cabin?.object === object) return true;
+    if (EXTRA_HOUSES[String(object.userData?.mapObject?.modelFile ?? '').split('/').pop()]) return true;
+    const key = Object.keys(P().rooms).find((k) => HOUSE_KEY.test(k) && P().rooms[k]?.building?.object === object);
+    if (!key) return false;
+    if (T.isRuined(key)) return true;
+    const i = homeIndex(key);
+    if (i >= 0 && (T.houses?.[i] || P().homes[i]?.extra)) return true;
+    if (T.inRoom === key || (key === 'jail' && T.jail && !T.jail.cage)) return true;
+    if (wreckBombs.has(key)) { wreckNow(key); return true; }
+    const what = nameOf(key, { the: false });
+    T.ruinBuilding(key, { now: true });
+    T.feedLine(`${what} was blown to pieces!`);
+    const owner = ownerOf(key);
+    if (owner?.body && T.distToPlayer(owner) < 30) T.say(owner, pickOf(SAY_BLOWN), { big: true });
+    T.save();
+    return true;
   };
 
   // ── The ruin in the world (townRuins.js show → here) ──
@@ -484,7 +552,7 @@ export function installTownRebuild(T, ctx) {
   };
 
   Object.assign(T, {
-    planWrecks, startWreck, updateWreck, updateRebuildTask, ruinSpots, jailCage, jailCageDoor, constrainToCage,
+    planWrecks, startWreck, updateWreck, blastBuilding, updateRebuildTask, ruinSpots, jailCage, jailCageDoor, constrainToCage,
     jailCageObstacles, smokeAt, onRuinChange, rebuildActs, updateRebuild, resetRebuild,
   });
 }

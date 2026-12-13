@@ -1,7 +1,8 @@
 // Town: the night defense. From DEFENSE_HOURS[0], for three town hours, the sheriff goes looking
 // for the player (❗ over him) to ask for help holding the bandits off tonight. Accepted, he leads
 // the player (townGuide.js' lead, `at: 'point'`) to a spot on the Endless walk — the Showdown stage
-// routes joined up — not far from where he asked (ctx.waveSpot), and there the wave begins
+// routes joined up — at the edge of the woods (layout places.woods, ctx.waveSpot `toward`), and
+// there the wave begins: the walk heads into the woods, the bandits coming out of them ahead
 // (ctx.startWave → bootstrapGameApp.js `_townWave`: the player auto-walks a stretch of the
 // walk from there while an Endless wave comes at them — the player's own Town gear, no auto-buy;
 // every DEFENSE_HARDER_EVERY nights a step harder). The wave IS the camp's gang (townBandits.js —
@@ -172,7 +173,9 @@ export function installTownDefense(T, ctx) {
   const accept = (n, D) => {
     const p = T.playerPos();
     const nav = T.layout.nav;
-    const start = ctx.waveSpot(n.x, n.z, (x, z) => nav.isWalkable(x, z)) ?? { x: p.x, z: p.z };
+    // (at the edge of the woods, the walk heading into them: the bandits come out of the woods)
+    const woods = T.layout.places.woods ?? null;
+    const start = ctx.waveSpot(n.x, n.z, (x, z) => nav.isWalkable(x, z), { toward: woods }) ?? { x: p.x, z: p.z };
     D.start = { x: start.x, z: start.z };
     D.lead = newLead('point', true);
     D.lead.point = D.start;
@@ -224,7 +227,7 @@ export function installTownDefense(T, ctx) {
     if (!gang.length) { endFight(D, { won: true, killed: 0, total: 0 }); return; }
     D.total = ctx.startWave({
       x: D.start.x, z: D.start.z, level: D.level, count: gang.length, champion: !!boss,
-      championName: boss?.name, look: 'bandit',
+      championName: boss?.name, look: 'bandit', toward: T.layout.places.woods ?? null,
       onKill: (k) => waveKill(D, k),
       onEnd: (res) => endFight(D, res),
     }) || D.total;

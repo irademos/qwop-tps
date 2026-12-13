@@ -1,6 +1,7 @@
 // Town: the bandits — their camp (warning, standoff, fight or robbery), the nightly raid on the
 // town (on a night the sheriff asks the player to defend it — townDefense.js — only as many as the
-// wave's bandits the player didn't stop come: `startRaidNight(max)`; held off, none) (break-ins — the player's house too, now and then: its chest —, robberies, the fields; a
+// wave's bandits the player didn't stop come: `startRaidNight(max)`; held off, none; always out of
+// the woods first — `gatherInWoods`, places.woods) (break-ins — the player's house too, now and then: its chest —, robberies, the fields; a
 // raider who runs into the player fights an armed one and holds up an unarmed one — pay or run,
 // a fight —), the gang (the camp's bandits are the raiders — and the night defense's wave: the
 // ones beaten are gone, one more turns up each morning, never fewer than GANG_MIN by nightfall nor
@@ -13,7 +14,7 @@ import {
   BANDIT_CAMP_R, BANDIT_GEAR_FROM, BANDIT_GEAR_SHARE, BURGLE_CHEST_MAX, BURGLE_CHEST_SHARE, BURGLE_GOODS, BURGLE_MAX, BURGLE_S, BURGLE_SHARE,
   CAMP_ATTACK_DIST, CAMP_DEFENDERS, CAMP_GRACE_S, CAMP_REMIND_S, CAMP_ROB, CAMP_WARN_DIST, CROP_REGROW_S,
   DEFENSE_HOURS, GANG_GROW_HOUR, GANG_GROW_PER_DAY, GANG_MAX, GANG_MIN, GANG_TOPUP_HOUR, HOLDUP_REACH_S, NIGHT_KILL_REWARD, NIGHT_RAID_ACTS, NIGHT_RAID_HOURS, NIGHT_RAID_STAY,
-  NIGHT_ROB, NIGHT_ROB_EVERY_S, RAID_NOTICE_DIST, RAID_PLAYER_HOUSE_CHANCE, RAID_TAKE, SHERIFF_SEEK_S,
+  NIGHT_ROB, NIGHT_ROB_EVERY_S, RAID_GATHER_R, RAID_NOTICE_DIST, RAID_PLAYER_HOUSE_CHANCE, RAID_TAKE, RAID_UNSEEN_DIST, SHERIFF_SEEK_S,
   TALK_RANGE, dist2, inHours, pickOf, rand,
 } from './townConfig.js';
 
@@ -34,7 +35,7 @@ const HOLDUP_PAID = ['Pleasure doing business.', 'Smart. Now get lost.', 'See? N
 const HOLDUP_RUN = ['Running, are we? Get them!', 'Wrong answer!', 'Oh, you\'ll pay for that.'];
 const HOLDUP_SPARE = ['Not worth my time. Go.', 'Bah. Scram, before I change my mind.'];
 // Raiders at their night's work (camp watch / auto-aim / the job's 📍 skip or look for them)
-const RAIDING = new Set(['raid', 'burgle', 'prowl', 'mug', 'holdup', 'wreck']);
+const RAIDING = new Set(['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'holdup', 'wreck']);
 // The gear a big gang carries, in the order it gets it (BANDIT_GEAR_FROM)
 const GEAR_ORDER = Object.keys(BANDIT_GEAR_FROM).sort((a, b) => BANDIT_GEAR_FROM[a] - BANDIT_GEAR_FROM[b]);
 // (the same bandit always draws the same pieces: a hash of their id and the piece)
@@ -48,7 +49,7 @@ export function installTownBandits(T, ctx) {
   const campGang = () => {
     const P = T.layout.places;
     return T.npcs.filter((n) => n.alive && n.def.outlaw && !n.fighter && !n.inside && n.jailedUntil <= T.simT
-      && !['raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup', 'wreck'].includes(n.task?.type)
+      && !['raidGather', 'raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup', 'wreck'].includes(n.task?.type)
       && dist2(n.x, n.z, P.camp.x, P.camp.z) < CAMP_WARN_DIST);
   };
   const nearestOf = (list) => list.slice().sort((a, b) => T.distToPlayer(a) - T.distToPlayer(b))[0] ?? null;
@@ -181,6 +182,9 @@ export function installTownBandits(T, ctx) {
       return;
     }
     n.loot = 0;
+    // (setting off on a raid: into the woods first — the town's raided from there)
+    if (n.raidGather && raidHours() && gatherInWoods(n)) return;
+    n.raidGather = false;
     if ((n.raidsLeft ?? 0) > 0 && raidHours()) {
       n.raidsLeft -= 1;
       if (startNightRaid(n)) return;
@@ -188,6 +192,26 @@ export function installTownBandits(T, ctx) {
     if (!raidHours()) n.raidsLeft = 0;
     const near = Math.random() < 0.5 ? P.campFire : P.camp;
     T.setTask(n, { type: 'camp', to: T.randomNear(near.x, near.z, BANDIT_CAMP_R * 0.6), dur: rand(6, 16), face: P.campFire });
+  };
+  // A raid always comes at the town out of the woods (places.woods — townLayout.js): a raider
+  // setting off from the camp goes there first. Out of the player's sight (both the raider and
+  // the woods RAID_UNSEEN_DIST off, or the player indoors) they're simply there already; else
+  // they run round to it. true: on the way (the raid goes on once they're there)
+  const gatherInWoods = (n) => {
+    n.raidGather = false;
+    const W = T.layout.places.woods;
+    if (!W || dist2(n.x, n.z, W.x, W.z) < RAID_GATHER_R * 2) return false;
+    const to = T.randomNear(W.x, W.z, RAID_GATHER_R);
+    const p = T.playerPos();
+    if (T.inRoom || (T.distToPlayer(n) > RAID_UNSEEN_DIST && dist2(p.x, p.z, to.x, to.z) > RAID_UNSEEN_DIST)) {
+      n.x = to.x;
+      n.z = to.z;
+      n.path = null;
+      n.moving = false;
+      return false;
+    }
+    T.setTask(n, { type: 'raidGather', to, dur: rand(0.5, 2), run: true });
+    return true;
   };
   const startRaid = (n, field, jobId = null) => {
     T.setTask(n, { type: 'raid', to: T.randomNear(field.x, field.z, 1.5), dur: 5, run: true, field, jobId });
@@ -292,6 +316,7 @@ export function installTownBandits(T, ctx) {
     T.raidPlan.wrecks = T.planWrecks?.(raiders.length) ?? [];
     for (const n of raiders) {
       n.raidsLeft = NIGHT_RAID_ACTS;
+      n.raidGather = true;
       if (!n.task || n.task.type === 'camp') T.decide(n);
     }
     const line = `${raiders.length} bandits are heading into town! Lock your doors.`;

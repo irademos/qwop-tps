@@ -1244,6 +1244,13 @@ export function createTownMode(ctx) {
     isActive: () => T.active,
     // A walk-in house the player can't go into now (a locked / another's door — townTrade.js)
     walkInKeepOut: (house) => (T.active && T.ready ? T.walkInKeepOut(house) : false),
+    // A bomb went off by a building / tree of the map (src/environment/blastDamage.js): the
+    // town's own houses come down as its ruins (townRebuild.js blastBuilding), its trees fall as
+    // chopped ones (townTrees.js blastTree). true: handled here
+    blastClaim: (kind, object, pos) => {
+      if (!T.active || !T.ready) return false;
+      return kind === 'building' ? !!T.blastBuilding?.(object, pos) : kind === 'tree' ? !!T.blastTree?.(object, pos) : false;
+    },
     // Who's out to hurt the player, for the sword / wand's camera auto-aim (bootstrapGameApp.js):
     // whoever's fighting them within `range` m, and raiding bandits close by at night — feet positions
     threats: (range) => {
@@ -1253,7 +1260,7 @@ export function createTownMode(ctx) {
         if (!n.alive || n.dying) continue;
         if (n.fighter) {
           if (!n.fighter.isDead && T.distToPlayer(n) < range) out.push(n.fighter.group.position);
-        } else if (n.def.outlaw && T.isNight && n.body && !n.inside && ['raid', 'burgle', 'prowl', 'mug'].includes(n.task?.type)
+        } else if (n.def.outlaw && T.isNight && n.body && !n.inside && ['raidGather', 'raid', 'burgle', 'prowl', 'mug'].includes(n.task?.type)
           && T.distToPlayer(n) < Math.min(range, RAID_NOTICE_DIST + 3) && !T.rooms.roomAt(n.x, n.z)) {
           out.push(new THREE.Vector3(n.x, T.groundY(n), n.z));
         }
