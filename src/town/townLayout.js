@@ -250,8 +250,8 @@ export function installTownLayout(T, ctx) {
       rooms[home.room] = { key: home.room, kind: 'home', home: homes.length, building: b, ...door };
       homes.push(home);
     }
-    // The market stalls (townMarket.js): two, at MARKET_STALL_SPOTS (townConfig.js — across the
-    // road from the green before the market, facing it), each nudged to the nearest spot that
+    // The market stalls (townMarket.js): two, at MARKET_STALL_SPOTS (townConfig.js — at the road's
+    // edge across from the green before the market, facing the campfire), each nudged to the nearest spot that
     // fits; one that doesn't fit there stands by the market house's door instead, a little out
     // from the house, facing the road in front of it (the way out of the door) — the stall itself
     // off the road / trail (its customers stand at the road's edge), clear of the doors
@@ -277,19 +277,20 @@ export function installTownLayout(T, ctx) {
     };
     MARKET_STALL_SPOTS.forEach((spot, k) => {
       let found = null;
+      let yaw = outYaw;
       for (const strict of [true, false]) {
         for (let r = 0; r <= MARKET_STALL_NUDGE && !found; r += 0.25) {
           const n = r ? Math.ceil(r * 8) : 1;
           for (let j = 0; j < n && !found; j++) {
             const c = { x: spot.x + Math.sin(j / n * Math.PI * 2) * r, z: spot.z + Math.cos(j / n * Math.PI * 2) * r };
-            if (fits(c, strict, spot.yaw)) found = c;
+            const face = spot.yaw ?? Math.atan2(fire.x - c.x, fire.z - c.z);
+            if (fits(c, strict, face)) { found = c; yaw = face; }
           }
         }
         if (found) break;
       }
       // (none: by the market's door, on the side its spot is on)
       const sgn = Math.sign((spot.x - shopDoor.x) * Math.cos(outYaw) - (spot.z - shopDoor.z) * Math.sin(outYaw)) || (k ? 1 : -1);
-      let yaw = spot.yaw;
       for (const strict of [true, false]) {
         for (let b = 2.6; b <= 7.5 && !found; b += 0.4) {
           for (let a = 0.4; a <= 3.6 && !found; a += 0.4) {
