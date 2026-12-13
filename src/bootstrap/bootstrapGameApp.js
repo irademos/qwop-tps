@@ -6185,7 +6185,7 @@ async function initCore(runtimeContext) {
   // Phone Sword: song shuffling
   // (Endless plays the day songs too; only files that are in public/assets/audio/Songs/ —
   // no night songs yet, so night stages are quiet)
-  const PS_DAY_SONGS   = ['Songs/day2.ogg','Songs/day3.ogg','Songs/day4.ogg','Songs/day5.ogg','Songs/day6.ogg'];
+  const PS_DAY_SONGS   = ['Songs/day1.ogg','Songs/day2.ogg','Songs/day3.ogg','Songs/day4.ogg','Songs/day5.ogg','Songs/day6.ogg'];
   const PS_NIGHT_SONGS = [];
   let _psSongAudio = null;
   let _psSongPool  = [];
@@ -12382,7 +12382,7 @@ async function initCore(runtimeContext) {
   // Town: random songs while a job is under way (town.jobSongs — townQuests.js `questSongs`; a
   // quest / beat with `songs: false` plays none) — shuffled
   // through TOWN_JOB_SONGS on the audio manager's music element, faded out when the job ends
-  const TOWN_JOB_SONGS = ['Songs/day2.ogg', 'Songs/day3.ogg', 'Songs/day4.ogg', 'Songs/day5.ogg', 'Songs/day6.ogg'];
+  const TOWN_JOB_SONGS = ['Songs/day1.ogg', 'Songs/day2.ogg', 'Songs/day3.ogg', 'Songs/day4.ogg', 'Songs/day5.ogg', 'Songs/day6.ogg'];
   const TOWN_JOB_SONG_FADE_S = 2.5;
   const _townJobSong = { on: false, pool: [], last: null, fade: 0, el: null };
   const _townJobNextSong = () => {
