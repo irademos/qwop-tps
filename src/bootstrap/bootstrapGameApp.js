@@ -14,6 +14,7 @@ import { createWaterSplash } from '../items/waterSplash.js';
 import { createSwordModelInstance } from "../items/swordModel.js";
 import { getTerrainHeight, registerTerrainHeightResolver, registerWallProbe, setTerrainFloor } from '../environment/terrainHeight.js';
 import { setMapObstacles, setPropObstacles } from '../environment/obstacles.js';
+import { createBlastDamage } from '../environment/blastDamage.js';
 import { measureTrunk } from '../environment/treeTrunks.js';
 import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollision.js';
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
@@ -916,6 +917,7 @@ async function initCore(runtimeContext) {
   let devRoam = null; // Dev: Free Roam (Settings → Dev; created further down)
   let town = null; // Town mode (src/town/townMode.js; created further down)
   let story = null; // Story mode (src/story/storyMode.js; created with the town)
+  let _blastDamage = null; // what bombs knock down (src/environment/blastDamage.js — made with the map helpers, below)
   let seaStart = null; // The guest's sea start (src/town/seaStart.js; created with the town)
   let townNet = null; // Town's shared room (src/town/townNet.js; created with the town)
   // Multiplayer battle (Team Battle / Free For All): everyone starts with the sword and finds
@@ -2474,6 +2476,7 @@ async function initCore(runtimeContext) {
     }
     if (token !== _mapSwitchToken) return false;
     if (_activeMap) {
+      _blastDamage?.reset();
       scene.remove(_activeMap.group);
       resetWalkInHouses(_activeMap.walkIn ?? [], playerControls);
     }
@@ -2494,6 +2497,10 @@ async function initCore(runtimeContext) {
     const isles = m.islands ?? [];
     _groundMeshes = isles.length ? [m.groundMeshes, ...isles.map((i) => i.groundMeshes)].flat() : m.groundMeshes;
     _glbHeightCache.clear();
+    // (the map's buildings / trees found for bombs when the game's idle — not on the first blast)
+    _blastDamage?.invalidate();
+    const warm = () => _blastDamage?.warm();
+    if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout: 5000 }); else setTimeout(warm, 800);
     // (the trees' trunks are solid: measured once per map / island, with its ground in place)
     m.trunks ??= _measureMapTrunks(m.group);
     for (const isl of isles) isl.trunks ??= _measureMapTrunks(isl.group);
@@ -4154,6 +4161,8 @@ async function initCore(runtimeContext) {
     const dist = playerModel.position.distanceTo(pos);
     hitFeel.explosion(scale < 0.7 ? 'magic' : 'bomb', dist);
     if (scale >= 0.7 && dist <= PHONE_BUZZ_BOMB_DIST) window._phoneBuzz?.('bomb');
+    // (a bomb — not the wand's small blasts: the buildings it hits come down, the trees round it fall)
+    if (scale >= 0.7) _blastDamage?.blast(pos);
   });
   const comboMeter = createComboMeter({
     onCashOut: (coins) => {
@@ -10112,19 +10121,25 @@ async function initCore(runtimeContext) {
     const p = playerModel.position;
     // Walking the routes: always up ahead on the path, off to one side of it, so the player
     // walks into them (one behind would only chase and never catch up)
-    if (_psPath && _psAutoWalking && (_psPath.cyclic || _psPathProgress < _psPath.length - ENDLESS_SPAWN_DIST[0])) {
-      const here = _psPath.at(_psPathProgress);
+    // (Town's wave — a stretch of the walk, not the loop: right to its end and on past it the
+    // way it was heading, never round the player)
+    if (_psPath && _psAutoWalking && (_psPath.cyclic || _townWave || _psPathProgress < _psPath.length - ENDLESS_SPAWN_DIST[0])) {
+      const here = _psPath.at(Math.min(_psPathProgress, _psPath.length - 0.01));
       for (let tries = 0; tries < 30; tries++) {
         // (further on and closer to the path the more tries fail; past the loop's end = its start)
         const far = tries < 20;
         let sAt = _psPathProgress + (far
           ? ENDLESS_SPAWN_DIST[0] + Math.random() * (ENDLESS_SPAWN_DIST[1] - ENDLESS_SPAWN_DIST[0]) + Math.floor(tries / 5) * 4
           : 6 + Math.random() * 6);
-        if (sAt > _psPath.length) sAt -= _psPath.length;
+        let beyond = 0;
+        if (sAt > _psPath.length) {
+          if (_psPath.cyclic) sAt -= _psPath.length;
+          else { beyond = sAt - _psPath.length; sAt = _psPath.length - 0.01; }
+        }
         const c = _psPath.at(sAt);
         const side = (Math.random() * 2 - 1) * (far ? 4 : 1.5);
-        const x = c.x - c.dz * side;
-        const z = c.z + c.dx * side;
+        const x = c.x - c.dz * side + c.dx * beyond;
+        const z = c.z + c.dx * side + c.dz * beyond;
         const y = getTerrainHeight(x, z);
         if (!Number.isFinite(y) || Math.abs(y - p.y) > 6 || _isOverWater(x, z)) continue;
         if (Math.hypot(x - p.x, z - p.z) < 6) continue;
@@ -10383,13 +10398,18 @@ async function initCore(runtimeContext) {
   const TOWN_WAVE_START_MAX = 160;      // m — none that near: the nearest within this
   const TOWN_WAVE_PATH_LEN = 260;       // m of the walk the wave plays along
   const TOWN_WAVE_SAMPLE = 2;           // m between the walk's spots looked at
-  // A spot on the walk near (x, z) that `ok(x, z)` takes (the town's nav grid), dry: { x, z } or null
-  const _townWaveStartSpot = (x, z, ok = () => true) => {
+  const TOWN_WAVE_WOODS_EDGE = [18, 40]; // m from the woods (`toward`) the start spot is (the nearest such: the town's side)
+  // A spot on the walk near (x, z) that `ok(x, z)` takes (the town's nav grid), dry: { x, z } or null.
+  // `toward` (the woods the bandits come out of — Town's places.woods): the spot on the walk
+  // nearest (x, z) at the edge of them, so the walk from it heads in
+  const _townWaveStartSpot = (x, z, ok = () => true, { toward = null } = {}) => {
     const pts = _endlessLoop();
     if (!pts) return null;
     const near = [];
     let best = null;
     let bestD = Infinity;
+    let edge = null;
+    let edgeD = Infinity;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
       const b = pts[i + 1];
@@ -10399,18 +10419,46 @@ async function initCore(runtimeContext) {
         const px = a.x + (b.x - a.x) * (d / len);
         const pz = a.z + (b.z - a.z) * (d / len);
         const dd = Math.hypot(px - x, pz - z);
+        if (toward && dd < edgeD) {
+          // (however far: the sheriff leads the player there)
+          const dw = Math.hypot(toward.x - px, toward.z - pz);
+          if (dw >= TOWN_WAVE_WOODS_EDGE[0] && dw <= TOWN_WAVE_WOODS_EDGE[1] && !_isOverWater(px, pz) && ok(px, pz)) { edgeD = dd; edge = { x: px, z: pz }; }
+        }
         if (dd > TOWN_WAVE_START_MAX || _isOverWater(px, pz) || !ok(px, pz)) continue;
         if (dd >= TOWN_WAVE_START_NEAR[0] && dd <= TOWN_WAVE_START_NEAR[1]) near.push({ x: px, z: pz });
         if (dd < bestD) { bestD = dd; best = { x: px, z: pz }; }
       }
     }
+    if (edge) return edge;
     return near.length ? near[Math.floor(Math.random() * near.length)] : best;
   };
-  // The stretch of the walk from (x, z): TOWN_WAVE_PATH_LEN m on round the loop, either way
-  const _townWavePath = (x, z, pathLen = TOWN_WAVE_PATH_LEN) => {
-    let pts = _endlessLoop();
+  // The stretch of the walk from (x, z): TOWN_WAVE_PATH_LEN m on round the loop, either way —
+  // `toward` given (the woods): the way that heads into them (else at random)
+  const _townWavePath = (x, z, pathLen = TOWN_WAVE_PATH_LEN, toward = null) => {
+    const pts = _endlessLoop();
     if (!pts) return null;
-    if (Math.random() < 0.5) pts = pts.slice().reverse();
+    if (!toward) return _townWaveStretch(Math.random() < 0.5 ? pts.slice().reverse() : pts, x, z, pathLen);
+    // (each way's stretch: the one whose first TOWN_WAVE_WOODS_LOOK m keep closest to the woods)
+    let best = null;
+    let bestS = Infinity;
+    for (const way of [pts, pts.slice().reverse()]) {
+      const out = _townWaveStretch(way, x, z, pathLen);
+      if (!out) continue;
+      let sum = 0;
+      let n = 0;
+      let run = 0;
+      for (let i = 1; i < out.length && run < TOWN_WAVE_WOODS_LOOK; i++) {
+        run += Math.hypot(out[i].x - out[i - 1].x, out[i].z - out[i - 1].z);
+        sum += Math.hypot(out[i].x - toward.x, out[i].z - toward.z);
+        n += 1;
+      }
+      const sc = n ? sum / n : Infinity;
+      if (sc < bestS) { bestS = sc; best = out; }
+    }
+    return best;
+  };
+  const TOWN_WAVE_WOODS_LOOK = 70; // m of each way's stretch looked at to pick the one into the woods
+  const _townWaveStretch = (pts, x, z, pathLen) => {
     let k = 0;
     let bd = Infinity;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -10445,8 +10493,10 @@ async function initCore(runtimeContext) {
   // bandit in town), onEnd({ won, killed, total }) → its size (0: couldn't start).
   // Its enemies are `_fightFoe` (what allies — src/town/townAllies.js — fight, and their spells /
   // arrows hit); plain swordsmen may go for an ally instead of the player (allyTargetFor).
+  // `toward` ({ x, z } — the night defense's: the woods) — the walk heads that way, the enemies
+  // coming at the player out of it.
   const _townWaveStart = ({ x, z, level = 1, count = null, champion = null, pathLen = TOWN_WAVE_PATH_LEN,
-    banner = undefined, isOn = null, onEnd = null, onKill = null, look = null, championName = null }) => {
+    banner = undefined, isOn = null, onEnd = null, onKill = null, look = null, championName = null, toward = null }) => {
     if (_townWave || !playerModel || _endless) return 0;
     let def = _endlessWave(Math.max(1, level));
     if (Number.isFinite(count) || champion != null) {
@@ -10461,7 +10511,7 @@ async function initCore(runtimeContext) {
     };
     (look === 'bandit' ? ['frog', 'tree'] : ENDLESS_CHAMPION_CHARACTERS)
       .forEach((k) => preloadCharacterModel(MATCH_CHARACTERS[k].url));
-    const pts = _townWavePath(x, z, pathLen);
+    const pts = _townWavePath(x, z, pathLen, toward);
     if (pts) {
       const path = createPolyline(pts);
       _psPath = path;
@@ -11806,6 +11856,30 @@ async function initCore(runtimeContext) {
     });
     _glbHeightCache.clear();
   };
+  // Bombs knock the world down in every mode (src/environment/blastDamage.js — the explosion
+  // listener): a building a bomb goes off against comes down to rubble, the trees round it fall.
+  // Town / Story take their own houses / trees over (blastClaim). Back as it was on a new mode / map.
+  _blastDamage = createBlastDamage({
+    scene,
+    getMapObjects: (b) => _getMapObjects(b),
+    cacheKey: () => `${_activeMapKey}:${_activeMap?.islands?.length ?? 0}`,
+    setMapObjectGone: (object, gone) => _setMapObjectGone(object, gone),
+    groundAt: (x, z) => getTerrainHeight(x, z) ?? 0,
+    setObstacles: (list) => _setPropColliders('blast', list),
+    trunkAt: (x, z) => {
+      let best = null;
+      let bd = 1.5;
+      for (const t of _mapTrunks()) {
+        const d = Math.hypot(t.x - x, t.z - z);
+        if (d < bd) { bd = d; best = t; }
+      }
+      return best;
+    },
+    playSfx: (kind, at) => _townSfx(kind, at),
+    isPlayerAt: (b) => !!playerModel && walkInHouseAt(_activeMap?.walkIn ?? [], playerModel.position.x, playerModel.position.z)?.object === b.object,
+    claim: (kind, object, pos) => !!(town?.isActive?.() && town.blastClaim?.(kind, object, pos))
+      || !!(story?.isActive?.() && story.blastClaim?.(kind, object, pos)),
+  });
   // Big text over the world (the stage win banner's look) — Town's and Story's banners
   const _showWorldBanner = (title, sub, ms = 2600) => {
     _psWinTitle.textContent = title;
@@ -11968,7 +12042,7 @@ async function initCore(runtimeContext) {
     // grid), start / stop, how it's going
     // A wave out on the walk (the night defense, a job's fight — the `wave` beat): a start spot on
     // the walk near (x, z), start (see _townWaveStart) / stop, how it's going
-    waveSpot: (x, z, ok) => _townWaveStartSpot(x, z, ok),
+    waveSpot: (x, z, ok, opts) => _townWaveStartSpot(x, z, ok, opts),
     startWave: (opts) => _townWaveStart(opts),
     stopWave: ({ silent = false } = {}) => _townWaveEnd(false, { silent }),
     waveState: () => (_townWave ? { killed: _townWave.enemies.filter((e) => e.isDead).length, total: _townWave.total } : null),
@@ -12918,6 +12992,8 @@ async function initCore(runtimeContext) {
     if (gameMode !== 'classic') _setClassicMode(false);
     devRoam.exit();
     town?.exit();
+    // (what bombs knocked down: back up for the new mode)
+    _blastDamage?.reset();
     // The guest's sea start: right away, the map or not (it waits on nothing but its code)
     if (gameMode === 'sea') {
       hideModeLoading();
@@ -14449,6 +14525,7 @@ async function initCore(runtimeContext) {
     updateBloodEffects(frameDelta);
     updateBulletImpacts(frameDelta);
     updateExplosionEffects(frameDelta);
+    _blastDamage?.update(frameDelta);
     updatePlayerBubble();
     updatePlayerBombs(frameDelta);
     updatePlayerRoll();

@@ -10,6 +10,7 @@
 // wrapper, its origin at the bottom of the model): posed where they stand (tilted / sunk /
 // scaled) and put back as they were on leaving Town (resetTrees). Shared town: a felling and a
 // split log go to everyone (`tree` op, the host passes it on); each game plays the rest itself.
+// A bomb going off by a tree fells it too (blastTree — src/environment/blastDamage.js).
 // Story mode reuses all of this on Tree Island's trees (storyMode.js — a stand-in `F` for `T`);
 // chopTipNear / chopNear chop without a swing (a Chop button when there's no gyro).
 //
@@ -620,6 +621,24 @@ export function installTownTrees(T, ctx) {
   };
   const treeInfo = (id) => { const t = byId.get(String(id)); return t ? info(t) : null; };
 
-  Object.assign(T, { buildTrees, handleTreeNet, resetTrees, tryChop, updateTrees, chopTipNear, chopNear, standingTreeNear, treeInfo,
+  // ── A bomb went off by one of these trees (src/environment/blastDamage.js — townMode's /
+  // storyMode's blastClaim): felled away from the blast, as a chopped one (logs and all).
+  // true: one of ours (handled — already down or not) ──
+  const blastTree = (object, pos) => {
+    if (!group || !object) return false;
+    const t = trees.find((k) => k.object === object);
+    if (!t) return false;
+    if (t.state !== 'standing' && t.state !== 'growing') return true;
+    let dx = t.bx - pos.x;
+    let dz = t.bz - pos.z;
+    const l = Math.hypot(dx, dz);
+    if (l < 0.05) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); } else { dx /= l; dz /= l; }
+    if (t.state === 'growing') pose(t);
+    if (auto?.tree === t) stopAuto();
+    fell(t, dx, dz, true);
+    return true;
+  };
+
+  Object.assign(T, { buildTrees, handleTreeNet, resetTrees, tryChop, updateTrees, chopTipNear, chopNear, standingTreeNear, treeInfo, blastTree,
     autoChopping: () => !!auto, stopAutoChop: stopAuto });
 }

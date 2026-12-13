@@ -74,7 +74,7 @@ export function installTownReactions(T, ctx) {
       return;
     }
     if (n.attitude < GRUDGE_ATTITUDE && d < AVOID_DIST && T.simT > n.avoidAt && !n.def.law
-      && !['flee', 'sleep', 'brawl', 'arrest', 'mug', 'raid', 'burgle', 'prowl', 'holdup'].includes(n.task?.type)) {
+      && !['flee', 'sleep', 'brawl', 'arrest', 'mug', 'raidGather', 'raid', 'burgle', 'prowl', 'holdup'].includes(n.task?.type)) {
       n.avoidAt = T.simT + 20;
       T.say(n, pickOf(SHOUT_STAY_BACK));
       T.flee(n);

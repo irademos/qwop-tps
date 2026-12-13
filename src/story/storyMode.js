@@ -1315,6 +1315,8 @@ export function createStoryMode(ctx) {
     exit,
     update,
     isActive: () => active,
+    // A bomb went off by a tree (src/environment/blastDamage.js): Tree Island's fall as chopped ones (townTrees.js blastTree)
+    blastClaim: (kind, object, pos) => (active && kind === 'tree' ? !!F.blastTree?.(object, pos) : false),
     hasRod: () => active && S.hasRod,
     hasSword: () => active && S.hasSword,
     inCanoe: () => active && aboard,

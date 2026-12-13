@@ -313,6 +313,10 @@ export const BRIBE_ODDS = 0.5;              // when no officer near likes the pl
 export const LOCK_SLIP_S = 10;              // s added to the sentence by a slipped lockpick
 export const WAKE_HOUR = 7;                 // sleeping it off: out at this hour
 export const CAMP_DIST = [80, 120];         // m from the middle of town to the bandit camp
+export const WOODS_R = 14;                  // m round a spot its trees are counted (the woods — townLayout.js)
+export const WOODS_MIN_DIST = 35;           // m from the middle of town the woods are at least
+export const RAID_GATHER_R = 6;             // m round the woods a raid gathers before going into town
+export const RAID_UNSEEN_DIST = 50;         // m from the player a raider (and the woods) is to be put there unseen
 export const CAMP_WARN_DIST = 30;           // m from the camp: the gang warns the player off…
 export const CAMP_ATTACK_DIST = 15;         // …inside this, draws swords (a standoff, no attacks yet)…
 export const CAMP_GRACE_S = 30;             // …and after this long there, fights (armed) or robs them (unarmed)
@@ -330,12 +334,12 @@ export const NIGHT_RAID_STAY = 1;           // bandits (the chief first) who sta
 export const RAID_PLAYER_HOUSE_CHANCE = 0.35; // a night a player's (bought) house is one of the break-ins
 // Wrecking (townRebuild.js): a raid of WRECK_MIN_RAIDERS or more bandits tears down a building —
 // one more for every WRECK_PER_RAIDERS past that, at most WRECK_MAX a night (a townsperson's home,
-// the shop, the jail); a raider smashes at it WRECK_S, the building's owner rebuilds it with
+// the shop, the jail); a raider lights a bomb's fuse WRECK_S, then lobs it at it; the building's owner rebuilds it with
 // REBUILD_WOOD wood brought to the rubble (the job pays REBUILD_REWARD)
 export const WRECK_MIN_RAIDERS = 5;
 export const WRECK_PER_RAIDERS = 4;
 export const WRECK_MAX = 3;
-export const WRECK_S = [9, 13];
+export const WRECK_S = [6, 9];
 export const REBUILD_WOOD = 15;
 export const REBUILD_REWARD = 60;
 export const REBUILD_S = 8;                 // s the owner works at the rubble (in a cloud of smoke) before it stands again

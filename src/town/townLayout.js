@@ -15,7 +15,7 @@ import { TRADE_SHOPS, tradeShopOf } from './townEconomy.js';
 
 const VEG_CROP_LENGTH = 0.24; // m, the longest side of a field crop's vegetable
 import {
-  BUILDING_RE, CABIN_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, MARKET_STALL_NUDGE, MARKET_STALL_SPOTS, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE,
+  BUILDING_RE, CABIN_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, MARKET_STALL_NUDGE, MARKET_STALL_SPOTS, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE, WOODS_MIN_DIST, WOODS_R,
   TREE_TRUNK_RADIUS, WIZARD_CABIN_STALL, WIZARD_HUT_DIST, WIZARD_STALL_DIST, dist2,
 } from './townConfig.js';
 
@@ -392,6 +392,19 @@ export function installTownLayout(T, ctx) {
     nav.block(campFire.x, campFire.z, 0.8);
     nav.refresh();
 
+    // The woods: the thickest stand of trees out of town (WOODS_R round an open spot, at least
+    // WOODS_MIN_DIST from the middle) — where the bandits come at the town from: the night
+    // defense's walk heads into it (townDefense.js), a raid gathers there first (townBandits.js)
+    const treeCount = (x, z) => {
+      let k = 0;
+      for (const t of woods) if (Math.abs(t.x - x) < WOODS_R && Math.abs(t.z - z) < WOODS_R && dist2(t.x, t.z, x, z) < WOODS_R) k += 1;
+      return k;
+    };
+    const woodsCells = nav.cellsWhere((i) => (i % 3 === 0) && nav.clearanceAt(i) >= 1.5 && dC(i) >= WOODS_MIN_DIST
+      && buildings.every((b) => dist2(nav.cellX(i), nav.cellZ(i), b.x, b.z) > b.radius + 6));
+    const woodsCell = best(woodsCells, (i) => treeCount(nav.cellX(i), nav.cellZ(i)) - dC(i) * 0.01);
+    const woodsAt = woodsCell >= 0 ? cellPos(woodsCell) : { ...entrance };
+
     // (the cabin: its front the side the drive route from the arrival spot comes up to; the
     // stall WIZARD_CABIN_STALL m out past its walls — null if there's no level ground there)
     function wizardAtCabin(b) {
@@ -500,6 +513,7 @@ export function installTownLayout(T, ctx) {
       get jailYaw() { return T.jailCage?.()?.yaw ?? jailYaw; },
       get officeSpot() { return T.jailCage?.()?.office ?? officeSpot; },
       homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard,
+      woods: woodsAt,
       // the player arrives between the shop and the fire
       spawn: (() => {
         const i = nav.nearestWalkable((market.x + fire.x) / 2, (market.z + fire.z) / 2);
