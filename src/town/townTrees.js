@@ -159,7 +159,8 @@ export function installTownTrees(T, ctx) {
   };
 
   // ── Hitting a standing tree ──
-  const hitTree = (t, tip) => {
+  // (oneSwipe: a gyro sword swing — phone or Use This Device — fells it at once)
+  const hitTree = (t, tip, oneSwipe = false) => {
     const p = T.playerPos();
     let dx = t.cx - p.x;
     let dz = t.cz - p.z;
@@ -184,7 +185,7 @@ export function installTownTrees(T, ctx) {
     t.notch.scale.set(t.r * 1.3, 0.04 + 0.035 * t.hits, 0.025);
     t.notch.position.set(t.cx + t.notchX * t.r, gy + t.notchH, t.cz + t.notchZ * t.r);
     burst(t.cx + t.notchX * t.r, gy + t.notchH, t.cz + t.notchZ * t.r, t.notchX, t.notchZ, 5 + t.hits);
-    if (t.hits >= TREE_FELL_HITS) {
+    if (oneSwipe || t.hits >= TREE_FELL_HITS) {
       fell(t, dx, dz, true);
       return;
     }
@@ -304,8 +305,9 @@ export function installTownTrees(T, ctx) {
     }
   };
 
-  // ── The player's sword tip at `tip` (world): a log or a tree it chops. True when it did. ──
-  const tryChop = (tip) => {
+  // ── The player's sword tip at `tip` (world): a log or a tree it chops. True when it did.
+  // swipe: a real sword swing (trySwordHit) — with a gyro sword one swipe fells a tree. ──
+  const tryChop = (tip, swipe = false) => {
     if (!group) return false;
     const p = T.playerPos();
     // a log
@@ -341,7 +343,7 @@ export function installTownTrees(T, ctx) {
         if (T.simT - youngNoteAt > 4) { youngNoteAt = T.simT; T.feedLine('This tree is still growing.'); }
         return true;
       }
-      hitTree(t, tip);
+      hitTree(t, tip, swipe && !!ctx.hasGyro?.());
       return true;
     }
     return false;

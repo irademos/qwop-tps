@@ -530,7 +530,7 @@ export function createStoryMode(ctx) {
   const canChop = () => S.hasSword && !cut && !talker.isOpen() && !aboard;
   const trySwordHit = (tip) => {
     if (!active || !treesGroup || held !== 'sword' || !canChop()) return false;
-    return F.tryChop(tip);
+    return F.tryChop(tip, true);
   };
 
   // ── The sacred tree (the wise tree) ──
@@ -601,7 +601,7 @@ export function createStoryMode(ctx) {
     isPhoneConnected: ctx.isPhoneConnected,
     refreshPhone: ctx.refreshPhone,
   });
-  installTownTrees(F, { playSfx: (kind, at) => ctx.playSfx?.(kind, at), getWaterY: ctx.getWaterY });
+  installTownTrees(F, { playSfx: (kind, at) => ctx.playSfx?.(kind, at), getWaterY: ctx.getWaterY, hasGyro: ctx.hasGyro });
   const stopFishing = () => {
     F.fishing = null;
     F.stopFishingRig();
