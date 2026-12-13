@@ -204,7 +204,12 @@ export class AudioManager {
     if (!attempt?.catch) return;
     attempt.then(() => { this._musicRetry = false; }).catch((err) => {
       if (err?.name === 'NotAllowedError') this._musicRetry = true;
-      else if (err?.name !== 'AbortError') console.warn('Music play failed', err);
+      else if (err?.name === 'AbortError') { /* (another song was put on the element) */ }
+      else {
+        console.warn('Music play failed', el.src, err);
+        // (a song that won't load — missing / unsupported: back to the background loop)
+        if (!this._loopOn && err?.name === 'NotSupportedError') { this._musicRetry = false; this._playBackgroundLoop(); }
+      }
     });
   }
 

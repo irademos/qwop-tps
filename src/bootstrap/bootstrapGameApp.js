@@ -6183,8 +6183,9 @@ async function initCore(runtimeContext) {
   let _psCurrentIsNight = false;
 
   // Phone Sword: song shuffling
-  const PS_DAY_SONGS   = ['Songs/day1.ogg','Songs/day2.ogg','Songs/day3.ogg','Songs/day4.ogg','Songs/day5.ogg','Songs/day6.ogg'];
-  const PS_NIGHT_SONGS = ['Songs/night1.ogg','Songs/night2.ogg'];
+  // (only songs that are in public/assets/audio/Songs/ — an empty list = the background loop)
+  const PS_DAY_SONGS   = ['Songs/day3.ogg','Songs/day4.ogg','Songs/day5.ogg','Songs/day6.ogg'];
+  const PS_NIGHT_SONGS = [];
   let _psSongAudio = null;
   let _psSongPool  = [];
 
@@ -6198,6 +6199,7 @@ async function initCore(runtimeContext) {
 
   const _psPlayNextSong = (isNight) => {
     const song = _psGetNextSong(isNight);
+    if (!song) { audioManager.stopMusic(); return; } // (no songs for it: the background loop plays)
     // (the audio manager's music element: unlocked on the first tap, so a stage started from
     // the phone still gets its song — see AudioManager.getMusicElement)
     if (!_psSongAudio) {
