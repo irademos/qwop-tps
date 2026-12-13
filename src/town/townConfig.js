@@ -15,6 +15,16 @@ export const NAV_BOUNDS = { minX: -98, maxX: 42, minZ: -100, maxZ: 32 };
 export const DRIVE_BOUNDS = { minX: -98, maxX: 42, minZ: -100, maxZ: 68 };
 export const NAV_CELL = 1.25;
 export const NAV_START = { x: -24.9, z: -31.5 };
+// The two market stalls (townLayout.js): on the grass at the road's edge across from the little
+// green before the market, one at the head of each road up either side of it, turned to face
+// the campfire (or `yaw`, if given: the way their customers stand). Nudged up to
+// MARKET_STALL_NUDGE m to fit; one that doesn't fit (another map) falls back to a spot beside
+// the market's door
+export const MARKET_STALL_SPOTS = [
+  { x: -42.3, z: -55.7 },
+  { x: -52.1, z: -46.2 },
+];
+export const MARKET_STALL_NUDGE = 1;
 export const BUILDING_RE = /house|building|cabin/i;
 // (a tree model, not a house built into one — tree_trunk_house.glb)
 export const TREE_RE = /tree(?!.*house)/i;

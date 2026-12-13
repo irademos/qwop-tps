@@ -15,7 +15,7 @@ import { TRADE_SHOPS, tradeShopOf } from './townEconomy.js';
 
 const VEG_CROP_LENGTH = 0.24; // m, the longest side of a field crop's vegetable
 import {
-  BUILDING_RE, CABIN_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE,
+  BUILDING_RE, CABIN_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, MARKET_STALL_NUDGE, MARKET_STALL_SPOTS, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE,
   TREE_TRUNK_RADIUS, WIZARD_CABIN_STALL, WIZARD_HUT_DIST, WIZARD_STALL_DIST, dist2,
 } from './townConfig.js';
 
@@ -250,39 +250,58 @@ export function installTownLayout(T, ctx) {
       rooms[home.room] = { key: home.room, kind: 'home', home: homes.length, building: b, ...door };
       homes.push(home);
     }
-    // The market stalls (townMarket.js): two, one either side of the market house's door, a
-    // little out from the house, facing the road in front of it (the way out of the door) — the
-    // stall itself off the road / trail (its customers stand at the road's edge), clear of the doors
+    // The market stalls (townMarket.js): two, at MARKET_STALL_SPOTS (townConfig.js — at the road's
+    // edge across from the green before the market, facing the campfire), each nudged to the nearest spot that
+    // fits; one that doesn't fit there stands by the market house's door instead, a little out
+    // from the house, facing the road in front of it (the way out of the door) — the stall itself
+    // off the road / trail (its customers stand at the road's edge), clear of the doors
     const shopDoor = market;
     const outYaw = marketHouse.exitYaw;
-    const out = { x: Math.sin(outYaw), z: Math.cos(outYaw) };
-    const side = { x: Math.cos(outYaw), z: -Math.sin(outYaw) };
-    const at = (x, z, a, b) => ({ x: x + out.x * a + side.x * b, z: z + out.z * a + side.z * b });
+    // (a, b: metres along a stall facing `yaw` — a forward, b to its side)
+    const at = (x, z, a, b, yaw = outYaw) => ({
+      x: x + Math.sin(yaw) * a + Math.cos(yaw) * b,
+      z: z + Math.cos(yaw) * a - Math.sin(yaw) * b,
+    });
     const cellOk = (p, offRoadToo) => {
       const i = nav.indexAt(p.x, p.z);
       return i >= 0 && nav.walkableIndex(i) && (!offRoadToo || nav.kindAt(i) === 0);
     };
-    const fits = (c, strict) => {
-      // (its footprint: ±0.8 m across, ±0.5 m front to back; behind it the keeper, in front the customer)
-      for (const [a, b] of [[0, 0], [0.5, 0.8], [0.5, -0.8], [-0.5, 0.8], [-0.5, -0.8]]) if (!cellOk(at(c.x, c.z, a, b), strict)) return false;
-      if (!cellOk(at(c.x, c.z, -0.8, 0)) || !cellOk(at(c.x, c.z, 1.3, 0))) return false;
-      return Object.values(rooms).every((r) => !r.door || dist2(c.x, c.z, r.door.x, r.door.z) > 2.2)
-        && homes.every((h) => dist2(c.x, c.z, h.x, h.z) > 1.5);
-    };
     const marketStalls = [];
-    for (const sgn of [-1, 1]) {
+    const fits = (c, strict, yaw = outYaw) => {
+      // (its footprint: ±0.8 m across, ±0.5 m front to back; behind it the keeper, in front the customer)
+      for (const [a, b] of [[0, 0], [0.5, 0.8], [0.5, -0.8], [-0.5, 0.8], [-0.5, -0.8]]) if (!cellOk(at(c.x, c.z, a, b, yaw), strict)) return false;
+      if (!cellOk(at(c.x, c.z, -0.8, 0, yaw)) || !cellOk(at(c.x, c.z, 1.3, 0, yaw))) return false;
+      return Object.values(rooms).every((r) => !r.door || dist2(c.x, c.z, r.door.x, r.door.z) > 2.2)
+        && homes.every((h) => dist2(c.x, c.z, h.x, h.z) > 1.5)
+        && marketStalls.every((st) => dist2(c.x, c.z, st.x, st.z) > 4);
+    };
+    MARKET_STALL_SPOTS.forEach((spot, k) => {
       let found = null;
+      let yaw = outYaw;
       for (const strict of [true, false]) {
-        for (let b = 2.6; b <= 7.5 && !found; b += 0.4) {
-          for (let a = 0.4; a <= 3.6 && !found; a += 0.4) {
-            const c = at(shopDoor.x, shopDoor.z, a, b * sgn);
-            if (fits(c, strict)) found = c;
+        for (let r = 0; r <= MARKET_STALL_NUDGE && !found; r += 0.25) {
+          const n = r ? Math.ceil(r * 8) : 1;
+          for (let j = 0; j < n && !found; j++) {
+            const c = { x: spot.x + Math.sin(j / n * Math.PI * 2) * r, z: spot.z + Math.cos(j / n * Math.PI * 2) * r };
+            const face = spot.yaw ?? Math.atan2(fire.x - c.x, fire.z - c.z);
+            if (fits(c, strict, face)) { found = c; yaw = face; }
           }
         }
         if (found) break;
       }
-      if (found) marketStalls.push({ key: `mkt${marketStalls.length}`, x: found.x, z: found.z, yaw: outYaw });
-    }
+      // (none: by the market's door, on the side its spot is on)
+      const sgn = Math.sign((spot.x - shopDoor.x) * Math.cos(outYaw) - (spot.z - shopDoor.z) * Math.sin(outYaw)) || (k ? 1 : -1);
+      for (const strict of [true, false]) {
+        for (let b = 2.6; b <= 7.5 && !found; b += 0.4) {
+          for (let a = 0.4; a <= 3.6 && !found; a += 0.4) {
+            const c = at(shopDoor.x, shopDoor.z, a, b * sgn);
+            if (fits(c, strict)) { found = c; yaw = outYaw; }
+          }
+        }
+        if (found) break;
+      }
+      if (found) marketStalls.push({ key: `mkt${marketStalls.length}`, x: found.x, z: found.z, yaw });
+    });
     for (const st of marketStalls) {
       T.stalls.setOutdoor(st.key, { x: st.x, z: st.z, yaw: st.yaw, y: groundAt(st.x, st.z) });
       st.keeper = T.stalls.spot(st.key, 'merchant');
