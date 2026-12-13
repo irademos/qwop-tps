@@ -6183,8 +6183,10 @@ async function initCore(runtimeContext) {
   let _psCurrentIsNight = false;
 
   // Phone Sword: song shuffling
+  // (Endless plays the day songs too; only files that are in public/assets/audio/Songs/ —
+  // no night songs yet, so night stages are quiet)
   const PS_DAY_SONGS   = ['Songs/day1.ogg','Songs/day2.ogg','Songs/day3.ogg','Songs/day4.ogg','Songs/day5.ogg','Songs/day6.ogg'];
-  const PS_NIGHT_SONGS = ['Songs/night1.ogg','Songs/night2.ogg'];
+  const PS_NIGHT_SONGS = [];
   let _psSongAudio = null;
   let _psSongPool  = [];
 
@@ -6198,6 +6200,7 @@ async function initCore(runtimeContext) {
 
   const _psPlayNextSong = (isNight) => {
     const song = _psGetNextSong(isNight);
+    if (!song) { _psSongAudio?.pause(); return; } // (no songs for it)
     // (the audio manager's music element: unlocked on the first tap, so a stage started from
     // the phone still gets its song — see AudioManager.getMusicElement)
     if (!_psSongAudio) {
@@ -12379,7 +12382,7 @@ async function initCore(runtimeContext) {
   // Town: random songs while a job is under way (town.jobSongs — townQuests.js `questSongs`; a
   // quest / beat with `songs: false` plays none) — shuffled
   // through TOWN_JOB_SONGS on the audio manager's music element, faded out when the job ends
-  const TOWN_JOB_SONGS = ['Songs/day3.ogg', 'Songs/day4.ogg', 'Songs/day5.ogg', 'Songs/day6.ogg'];
+  const TOWN_JOB_SONGS = ['Songs/day1.ogg', 'Songs/day2.ogg', 'Songs/day3.ogg', 'Songs/day4.ogg', 'Songs/day5.ogg', 'Songs/day6.ogg'];
   const TOWN_JOB_SONG_FADE_S = 2.5;
   const _townJobSong = { on: false, pool: [], last: null, fade: 0, el: null };
   const _townJobNextSong = () => {
@@ -12413,6 +12416,58 @@ async function initCore(runtimeContext) {
     J.fade += dt;
     if (J.el) J.el.volume = audioManager.musicLevel * Math.max(0, 1 - J.fade / TOWN_JOB_SONG_FADE_S);
     if (J.fade >= TOWN_JOB_SONG_FADE_S) _townJobSongStop();
+  };
+
+  // Town / Story: now and then a song (from TOWN_JOB_SONGS) fades in on the music element for
+  // about AMBIENT_SONG_LEN_S, then out — the first AMBIENT_SONG_FIRST_S in, then every
+  // AMBIENT_SONG_GAP_S; never while a job's songs or a stage (a Town wave) have the element
+  const AMBIENT_SONG_FIRST_S = [30, 90];
+  const AMBIENT_SONG_GAP_S = [120, 300];
+  const AMBIENT_SONG_LEN_S = 60;
+  const AMBIENT_SONG_FADE_IN_S = 4;
+  const AMBIENT_SONG_FADE_OUT_S = 6;
+  const _ambSong = { on: false, t: 0, wait: -1, last: null, el: null };
+  const _ambSongGap = ([a, b]) => a + Math.random() * (b - a);
+  const _ambSongOurs = () => !!(_ambSong.el && _ambSong.last && _ambSong.el.src.endsWith(_ambSong.last));
+  // (pause = stop the element too — not when another song has just taken it over)
+  const _ambSongStop = (pause) => {
+    const A = _ambSong;
+    if (A.on && pause && _ambSongOurs()) { A.el.onended = null; audioManager.stopMusic(); }
+    A.on = false;
+    A.wait = _ambSongGap(AMBIENT_SONG_GAP_S);
+  };
+  const _updateAmbientSongs = (dt) => {
+    const A = _ambSong;
+    if (!(town?.isActive() || story?.isActive())) {
+      if (A.on) _ambSongStop(true);
+      A.wait = -1;
+      return;
+    }
+    if (_townJobSong.on || _psStageActive) { if (A.on) _ambSongStop(false); else A.wait = Math.max(A.wait, AMBIENT_SONG_FIRST_S[0]); return; }
+    if (A.wait < 0) A.wait = _ambSongGap(AMBIENT_SONG_FIRST_S);
+    if (!A.on) {
+      A.wait -= dt;
+      if (A.wait > 0) return;
+      const pool = TOWN_JOB_SONGS.filter((x) => x !== A.last);
+      A.last = pool[Math.floor(Math.random() * pool.length)];
+      A.on = true;
+      A.t = 0;
+      A.el = audioManager.getMusicElement();
+      A.el.pause();
+      A.el.src = `assets/audio/${A.last}`;
+      A.el.currentTime = 0;
+      A.el.volume = 0;
+      // (a song shorter than the minute — or one that won't load — just ends there)
+      A.el.onended = () => { if (_ambSong.on) _ambSongStop(false); };
+      audioManager.playMusic();
+      return;
+    }
+    if (!_ambSongOurs()) { _ambSongStop(false); return; }
+    A.t += dt;
+    const fadeIn = Math.min(1, A.t / AMBIENT_SONG_FADE_IN_S);
+    const fadeOut = 1 - (A.t - AMBIENT_SONG_LEN_S) / AMBIENT_SONG_FADE_OUT_S;
+    A.el.volume = audioManager.musicLevel * Math.max(0, Math.min(1, fadeIn, fadeOut));
+    if (fadeOut <= 0) _ambSongStop(true);
   };
 
   const _updateTownLantern = (dt) => {
@@ -14530,6 +14585,7 @@ async function initCore(runtimeContext) {
     town?.update(frameDelta);
     _updateTownLantern(frameDelta);
     _updateTownJobSongs(frameDelta);
+    _updateAmbientSongs(frameDelta);
     // Birds flying past (Showdown / Town)
     if (playerModel) birds.update(frameDelta, playerModel.position, _birdsWanted());
     // Eye fish peeking out of the water near the player (Town, at night)

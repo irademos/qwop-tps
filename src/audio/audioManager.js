@@ -33,6 +33,9 @@ const MEDIA_GESTURE_EVENTS = ['click', 'touchend', 'keydown'];
 // A tiny silent WAV, played once inside a gesture to unlock the music element
 const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
 
+// playMusic: a song that fails to load skips to the next at most this many times in a row
+const MUSIC_FAIL_SKIPS = 3;
+
 // Named one-shot sounds (public/assets/audio/SFX/Foley/) — audioManager.playSound(name, opts):
 // [file, default volume, cooldown ms (repeats closer than that are dropped)]
 export const GAME_SOUNDS = {
@@ -130,6 +133,20 @@ export class AudioManager {
     for (const type of MEDIA_GESTURE_EVENTS) {
       window.addEventListener(type, this._mediaGestureListener, { capture: true, passive: true });
     }
+    // A song that won't load (missing / unsupported) skips to the next one (its caller's onended)
+    // — at most MUSIC_FAIL_SKIPS in a row, so a pool of broken files doesn't spin
+    this._musicFails = 0;
+    // (a tab put away goes quiet; back → the song carries on)
+    this._hiddenPaused = false;
+    document.addEventListener('visibilitychange', () => {
+      const el = this.musicElement;
+      if (document.hidden) {
+        if (!el.paused) { this._hiddenPaused = true; el.pause(); }
+      } else if (this._hiddenPaused) {
+        this._hiddenPaused = false;
+        this.playMusic();
+      }
+    });
   }
 
   /** The <audio> element for stage songs (unlocked on the first user gesture). */
@@ -140,11 +157,14 @@ export class AudioManager {
   /** Play the music element; if the browser blocks it, try again on the next user gesture. */
   playMusic() {
     const el = this.musicElement;
+    if (document.hidden) { this._hiddenPaused = true; return; }
     const attempt = el.play();
     if (!attempt?.catch) return;
-    attempt.then(() => { this._musicRetry = false; }).catch((err) => {
-      if (err?.name === 'NotAllowedError') this._musicRetry = true;
-      else console.warn('Music play failed', err);
+    attempt.then(() => { this._musicRetry = false; this._musicFails = 0; }).catch((err) => {
+      if (err?.name === 'NotAllowedError') { this._musicRetry = true; return; }
+      if (err?.name === 'AbortError') return; // (another song was put on the element)
+      console.warn('Music play failed', el.src, err);
+      if (err?.name === 'NotSupportedError' && el.onended && this._musicFails++ < MUSIC_FAIL_SKIPS) el.onended();
     });
   }
 
@@ -162,6 +182,7 @@ export class AudioManager {
   /** Stop the music element (and forget a blocked song waiting for a gesture). */
   stopMusic() {
     this._musicRetry = false;
+    this._hiddenPaused = false;
     this.musicElement.pause();
   }
 
