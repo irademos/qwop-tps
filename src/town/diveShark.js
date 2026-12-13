@@ -10,7 +10,8 @@
 //   - An arrow on its string (townDive.js `shoot`) hits it first (`hitBy`): it sticks in it and
 //     the shark bolts (`tow`) — away and off to one side, wandering, the player dragged along
 //     behind on the string (townDive.js keeps them within the string's length of the arrow) — for
-//     SHARK_TOW_S, then the string snaps (townDive.js sees `isTowing()` go false) and it's gone
+//     SHARK_TOW_S — steered by the player (`steer`: the phone's tilt, townDive.js; the string's
+//     tied in toward its tail — `tailLocal`), then the string snaps (townDive.js sees `isTowing()` go false) and it's gone
 //     (`leave`).
 // Only the player's own (a shared town's others don't see it).
 //
@@ -48,6 +49,8 @@ const SHARK_TOW_S = [4, 6];        // s dragging them before the string snaps
 const SHARK_TOW_WANDER = 0.9;      // rad/s it weaves about
 const SHARK_TOW_WHIP = 4.5;        // rad/s it whips round, hit, to bolt…
 const SHARK_TOW_WHIP_SPEED = 1.2;  // …this slow till it's facing away
+const SHARK_TOW_STEER = 1.5;       // rad/s the player's steer (townDive.js — the phone's tilt) turns it, all the way over
+const SHARK_TAIL_Z = 0.4;          // × SHARK_LEN back from its middle the string's tied in (toward the tail)
 const SHARK_LEAVE_SPEED = 5;       // m/s
 const SHARK_LEAVE_S = 5;           // s swimming off, then gone
 const SHARK_TURN = 1.4;            // rad/s turning (prowling / towing / leaving)
@@ -112,6 +115,7 @@ export function createDiveShark(ctx) {
   let heading = 0, pitch = 0, speed = 0;
   let prowlDir = 1;
   let towDir = 0;
+  let towSteer = 0;          // −1 … 1 (+ = left), the player's steer while it tows
   let underT = 0, nextRollAt = SHARK_FIRST_S;
   const pos = holder.position;
   const fwd = new THREE.Vector3();
@@ -218,7 +222,8 @@ export function createDiveShark(ctx) {
       }
     } else if (state === 'tow') {
       // Bolting: away and off to the side, weaving; turned back from shallows
-      towDir += rand(-1, 1) * SHARK_TOW_WANDER * dt * 3;
+      // (the player's steer turns it that way; it weaves less the more it's steered)
+      towDir += rand(-1, 1) * SHARK_TOW_WANDER * dt * 3 * (1 - Math.abs(towSteer)) + towSteer * SHARK_TOW_STEER * dt;
       // (whipping round first — slowed by the hit — then off at speed)
       const turning = Math.abs(wrap(towDir - heading)) > 0.5;
       turnToward(towDir, turning ? SHARK_TOW_WHIP : SHARK_TURN * 1.5, dt);
@@ -280,8 +285,13 @@ export function createDiveShark(ctx) {
       const away = Math.atan2(pos.x - from.x, pos.z - from.z);
       towDir = away + (Math.random() < 0.5 ? 1 : -1) * rand(0.4, 1.1);
       speed = Math.min(speed, 2);
+      towSteer = 0;
       setState('tow', rand(...SHARK_TOW_S));
     },
+    /** While it tows: the player's steer, −1 … 1 (+ = left). */
+    steer(s) { towSteer = THREE.MathUtils.clamp(s || 0, -1, 1); },
+    /** Where the string's tied in, in the holder's frame (toward the tail; its head is +Z). */
+    tailLocal: new THREE.Vector3(0, 0.1, -SHARK_LEN * SHARK_TAIL_Z),
     /** The string's gone (the dive ended, it snapped): it swims off. */
     release() { if (state === 'tow') setState('leave', SHARK_LEAVE_S); },
     isTowing: () => state === 'tow',

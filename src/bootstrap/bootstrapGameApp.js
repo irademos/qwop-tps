@@ -7403,9 +7403,10 @@ async function initCore(runtimeContext) {
   };
 
   // Town's dive (src/town/townDive.js): the phone's turn / tip since its pose at the last reset,
-  // the same quaternion math as the gun / shield aim above — { yaw (+ left), pitch (+ up) } or
-  // null (no gyro)
+  // the same quaternion math as the gun / shield aim above — { yaw (+ left), pitch (+ up), roll
+  // (+ leaned left, about the way it points) } or null (no gyro)
   const _diveGyro = { neutralQ: new THREE.Quaternion(), earthToGameQ: new THREE.Quaternion(), set: false };
+  const _diveGyroLeft = new THREE.Vector3();
   const _readDiveGyro = (reset) => {
     const g = window.phoneSwordGyro;
     if (!g?.connected || !Number.isFinite(g.beta) || !Number.isFinite(g.gamma)) { _diveGyro.set = false; return null; }
@@ -7421,7 +7422,13 @@ async function initCore(runtimeContext) {
     const yaw = 2 * Math.atan2(R.y, R.w);
     _weaponAimTmpQ.setFromAxisAngle(_PSW_UP, -yaw).multiply(R);
     _weaponAimV.set(0, 0, 1).applyQuaternion(_weaponAimTmpQ);
-    return { yaw, pitch: Math.atan2(_weaponAimV.y, Math.hypot(_weaponAimV.x, _weaponAimV.z)) };
+    // (its left side (+X) dipping = leaned left)
+    _diveGyroLeft.set(1, 0, 0).applyQuaternion(_weaponAimTmpQ);
+    return {
+      yaw,
+      pitch: Math.atan2(_weaponAimV.y, Math.hypot(_weaponAimV.x, _weaponAimV.z)),
+      roll: -Math.atan2(_diveGyroLeft.y, Math.hypot(_diveGyroLeft.x, _diveGyroLeft.z)),
+    };
   };
 
   const phoneSwordQrModal = document.getElementById('phone-sword-qr-modal');
@@ -7821,8 +7828,8 @@ async function initCore(runtimeContext) {
     && !_mpSwordOnly() && !(town?.inCanoe?.() && !town?.canoeArmed?.()) && _ownsBow() && !playerRoll && !playerBombThrow && !_bombAim.active
     && !isPlayerFrozen() && !_wandShieldHold && !_bubbleHandOut() && !bossTalk.isOpen() && !_isSwordCalibPromptOpen()
     && !(_matchLoadout && !matchMode?.isFighting())
-    // (under water: one arrow on its string at a time — townDive.js)
-    && !_townDive?.lineOut();
+    // (under water: one arrow on its string at a time, none with a fish in hand — townDive.js)
+    && !_townDive?.lineOut() && !_townDive?.isGrabbing();
   // Back to what was in hand before the draw (nothing: empty hands — Town)
   const _bowPutAway = () => {
     _bowDraw.restoreAt = 0;
@@ -12147,6 +12154,8 @@ async function initCore(runtimeContext) {
       questFishPos: (id) => _townDive?.questFishPos(id) ?? null,
       clearQuestFish: () => _townDive?.clearQuestFish(),
       isHooked: () => !!_townDive?.isHooked(),
+      // (the interact bar under water: Grab fish / Let go)
+      acts: () => _townDive?.grabActs() ?? [],
     },
     // Lying flat where they are (knocked out — the death clip's last frame) / back up
     lieDown: (on) => {
@@ -12285,6 +12294,14 @@ async function initCore(runtimeContext) {
       return false;
     },
     createArrow: () => createArrowMesh(),
+    // The middle of the player's shoulders (the hands reach out from there — a grabbed fish, the string)
+    shoulderWorld: (out) => !!playerModel?.userData?.qwopRig?.glbCharacter?.getShoulderMidWorld?.(out),
+    // A fish grabbed with both hands: it bolts, pulling them along (townDive.js grabFish)
+    onGrab: (at) => {
+      audioManager.playSound?.('splash', { volume: 0.3, at });
+      _phoneBuzz('hit');
+    },
+    onGrabFree: () => _phoneBuzz('hit'),
     setReel: (reel) => town?.setDiveReel?.(reel),
     onSpear: (at) => {
       audioManager.playSound?.('splash', { volume: 0.35, at });
