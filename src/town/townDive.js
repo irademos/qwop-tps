@@ -44,13 +44,16 @@
 //
 // Dragged along (the speared shark / octopus, or a grabbed fish): the Swimming clip with both
 // arms on the IK ('swimAim'), the hands on the string (or round the fish); the phone's tilt / turn
-// (or the stick) steers whatever's pulling — it veers that way and the body leans into it
+// (or the stick) steers the shark / the fish — it veers that way and the body leans into it
 // (`ride.roll`). The string's tied in toward the shark's / octopus's back (`tailLocal`).
 //
 // Grabbing a fish: under water within GRAB_DIST of one, the town's interact bar offers 🐟 Grab
 // (`grabActs` — townActs.js): both hands close round it and it bolts, pulling them along behind
 // it (GRAB_SPEED, tiring, weaving — steered like the shark) for GRAB_S, then it wriggles free and
-// swims off (or ✋ Let go). Nothing is caught — it's a ride.
+// swims off (or ✋ Let go). Steered (it only turns back from shallows on its own when it isn't)
+// into water under GRAB_LAND_DEPTH — onto the shore — it's caught (ctx.onCatch, like a speared one).
+// The shark steered aground lets go of the string and lies on the shore a while (diveShark.js
+// `beached` → ctx.onSharkBeached). The octopus can't be steered (no `steerable`).
 //
 // The controls side: PlayerControls.ride { y, yaw, pitch, roll, pivot, camPitch } + holdStill (like
 // the broom), `diveAnim` for the clip (src/controls/controls.js).
@@ -147,7 +150,8 @@ const TOW_ROLL_MAX = 0.6;       // rad the body leans into the turn, all the way
 const TOW_ROLL_RATE = 5;        // 1/s
 // ── Grabbing a fish (a ride: it pulls them along) ──
 const GRAB_DIST = 2.2;          // m from the head to the fish's middle it can be grabbed
-const GRAB_S = [2.5, 4];        // s it pulls them before it wriggles free
+const GRAB_S = [7.5, 12];       // s it pulls them before it wriggles free
+const GRAB_LAND_DEPTH = 1;      // m of water where it is: steered into shallows this shallow, it's landed (caught)
 const GRAB_SPEED = 3.6;         // m/s it bolts…
 const GRAB_SPEED_END = 1.8;     // …tiring to this by the end
 const GRAB_STEER = 1.6;         // rad/s the steer turns it, all the way over
@@ -385,7 +389,11 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     nearestFish,
     isFish,
     releaseFish,
-    removeFish,
+    // (fromList: one still among the wanderers — a held one landed — taken out of them too)
+    removeFish: (f, fromList = false) => {
+      if (fromList) { const i = fish.indexOf(f); if (i >= 0) fish.splice(i, 1); }
+      removeFish(f);
+    },
     // A job's fish (see the header)
     spawnQuestFish: ({ id, x, y, z, len = 0.7, golden = false }) => {
       const k = questIndex(id);
@@ -455,6 +463,7 @@ export function createTownDive(ctx) {
     scene: ctx.scene,
     getWaterLevel: ctx.getWaterLevel,
     getBottom: (x, z, level) => bottomAt(x, z, level),
+    getGround: (x, z) => ctx.getBottom(x, z),
     onAppear: () => ctx.onSharkAppear?.(),
     onBite: (at, damage) => ctx.onSharkBite?.(at, damage),
   });
@@ -689,8 +698,10 @@ export function createTownDive(ctx) {
       // (the shark / octopus is done dragging them: the string snaps)
       if (!s.tower.isTowing()) {
         s.mesh.getWorldPosition(_to);
+        // (run aground: they let go of it there — else the string snapped)
+        const beached = !!s.tower.isBeached?.();
         cutLine();
-        ctx.onSnap?.(_to);
+        if (beached) ctx.onSharkBeached?.(_to); else ctx.onSnap?.(_to);
         return;
       }
     } else if (s.phase === 'stuck') {
@@ -820,6 +831,17 @@ export function createTownDive(ctx) {
     ctx.onChange?.();
     return true;
   };
+  // Steered onto the shore: caught — out of the water and into the bag (as a speared one)
+  const landGrabbed = () => {
+    const f = grab.fish;
+    grab = null;
+    look.removeFish(f, true);
+    setReelHands(false);
+    gyroRebase();
+    const info = f.quest ? { id: f.quest.id, golden: f.quest.golden } : f.wildGold ? { wildGold: true } : {};
+    ctx.onCatch?.(f.len, { ...info, landed: true });
+    ctx.onChange?.();
+  };
   function letGo() {
     if (!grab) return;
     const g = grab;
@@ -861,7 +883,8 @@ export function createTownDive(ctx) {
     const p = f.holder.position;
     const ax = p.x + Math.sin(g.heading) * 1.5, az = p.z + Math.cos(g.heading) * 1.5;
     const levA = ctx.getWaterLevel(ax, az);
-    if (!Number.isFinite(levA) || levA - bottomAt(ax, az, levA) < 1.2) g.heading += 1.8 * dt * (steerS < 0 ? -1 : 1);
+    // (shallows ahead: it turns back on its own — unless it's being steered there)
+    if (!Number.isFinite(levA) || levA - bottomAt(ax, az, levA) < 1.2) g.heading += 1.8 * dt * (1 - Math.abs(steerS));
     const lev = ctx.getWaterLevel(p.x, p.z);
     if (Number.isFinite(lev)) {
       if (p.y > lev - 1) g.pitchWant = -GRAB_PITCH;
@@ -870,6 +893,9 @@ export function createTownDive(ctx) {
     g.pitch += (g.pitchWant - g.pitch) * (1 - Math.exp(-1.5 * dt));
     const cp = Math.cos(g.pitch);
     _grabPos.set(p.x + Math.sin(g.heading) * cp * g.speed * dt, p.y + Math.sin(g.pitch) * g.speed * dt, p.z + Math.cos(g.heading) * cp * g.speed * dt);
+    // (into water too shallow for it — the shore: landed)
+    const levN = ctx.getWaterLevel(_grabPos.x, _grabPos.z);
+    if (!Number.isFinite(levN) || levN - ctx.getBottom(_grabPos.x, _grabPos.z) < GRAB_LAND_DEPTH) g.landed = true;
     // (they face it — eased, so a sharp turn swings them round behind it)
     const k = 1 - Math.exp(-TOW_TURN * 1.4 * dt);
     ride.yaw += wrap(g.heading - ride.yaw) * k;
@@ -969,12 +995,14 @@ export function createTownDive(ctx) {
       const aiming = !drowning && !towed && !grabbing && !!ctx.bowOut?.();
       if (!aiming) ctx.putAway?.();
       // (dragged along: the phone's tilt / the stick steers whatever's pulling)
-      const steerS = towed || grabbing ? readSteer(dt, c) : 0;
+      // (the octopus goes where it likes)
+      const steerable = grabbing || (towed && !!shot.tower.steerable);
+      const steerS = steerable ? readSteer(dt, c) : 0;
       if (towed) shot.tower.steer?.(steerS);
       if (towed || grabbing) { /* (faced by tow / updateGrab, below) */ } else if (!drowning) steer(dt, c);
       else { aimPitch += (0 - aimPitch) * (1 - Math.exp(-2 * dt)); c.yaw = ride.yaw; lastYaw = c.yaw; }
       // (leaning into the turn)
-      ride.roll += ((towed || grabbing ? steerS * TOW_ROLL_MAX : 0) - ride.roll) * (1 - Math.exp(-TOW_ROLL_RATE * dt));
+      ride.roll += ((steerable ? steerS * TOW_ROLL_MAX : 0) - ride.roll) * (1 - Math.exp(-TOW_ROLL_RATE * dt));
       // (the bow drawn, the line out or a fish held: not swimming themselves)
       const moving = held && !aiming && !shot && !grab;
       const boost = ctx.speedScale?.() ?? 1;   // (Town's golden elixir)
@@ -990,6 +1018,7 @@ export function createTownDive(ctx) {
         nx = gp.x; ny = gp.y; nz = gp.z;
         c.yaw = ride.yaw;
         lastYaw = c.yaw;
+        if (grab.landed) landGrabbed();
       }
       const level = ctx.getWaterLevel(nx, nz);
       if (!Number.isFinite(level)) { end(); return; }
@@ -1017,7 +1046,7 @@ export function createTownDive(ctx) {
       const reeling = !aiming && !drowning && (shot?.phase === 'hooked' || towed) && setReelHands(true);
       if (!reeling && !grabbing) setReelHands(false);
       // (a fish held: kept in their hands, the hands round it; it wriggles free in time)
-      if (grabbing) {
+      if (grabbing && grab) {
         placeGrabbed(dt);
         if (grab.t >= grab.dur) { letGo(); ctx.onGrabFree?.(); }
       }
@@ -1081,7 +1110,7 @@ export function createTownDive(ctx) {
       : grabTarget() ? [{ key: 'divegrab', label: 'Grab fish', onClick: grabFish }] : []),
     grabFish,
     letGo,
-    debug: () => ({ under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
+    debug: () => ({ under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
       octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw) }),

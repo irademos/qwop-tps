@@ -11,7 +11,11 @@
 //     the shark bolts (`tow`) — away and off to one side, wandering, the player dragged along
 //     behind on the string (townDive.js keeps them within the string's length of the arrow) — for
 //     SHARK_TOW_S — steered by the player (`steer`: the phone's tilt, townDive.js; the string's
-//     tied in toward its tail — `tailLocal`), then the string snaps (townDive.js sees `isTowing()` go false) and it's gone
+//     tied in toward its tail — `tailLocal`; steered it stops turning back from shallows, so it
+//     can be run aground: water under SHARK_BEACH_DEPTH at its middle → `beached`, the string
+//     let go (townDive.js sees `isBeached()`), lying on its side flopping on the shore for
+//     SHARK_BEACH_S, then `wiggle` — upright, backing out wriggling into deeper water and
+//     turning round — and it swims off), then the string snaps (townDive.js sees `isTowing()` go false) and it's gone
 //     (`leave`).
 // Only the player's own (a shared town's others don't see it).
 //
@@ -45,7 +49,16 @@ const SHARK_CHARGE_MAX_S = 7;      // s: not there by then, it gives up (leave)
 const SHARK_BITE_DIST = 1.3;       // m from its mouth to the player's middle: the bite
 const SHARK_DAMAGE = 2;            // health segments a bite takes
 const SHARK_TOW_SPEED = 4.2;       // m/s bolting with the arrow in it
-const SHARK_TOW_S = [4, 6];        // s dragging them before the string snaps
+const SHARK_TOW_S = [12, 18];      // s dragging them before the string snaps
+const SHARK_BEACH_DEPTH = 1;       // m of water at its middle, towing: run aground
+const SHARK_BEACH_S = 10;          // s lying on the shore before it wiggles back in
+const SHARK_BEACH_SLIDE = 2.6;     // m/s it slides on up the shore while still in the water…
+const SHARK_BEACH_SLIDE_MAX = 8;   // …up to this far, till it's out of the water (SHARK_DRY_DEPTH)
+const SHARK_DRY_DEPTH = 0.15;      // m of water at its middle: out on the shore
+const SHARK_LIE_Y = 0.35;          // m its middle lies over the ground, on its side
+const SHARK_WIGGLE_SPEED = 1.2;    // m/s backing out into the water
+const SHARK_WIGGLE_DEPTH = 1.8;    // m of water: out far enough to turn round
+const SHARK_WIGGLE_MAX_S = 14;     // s at most wiggling before it swims off anyway
 const SHARK_TOW_WANDER = 0.9;      // rad/s it weaves about
 const SHARK_TOW_WHIP = 4.5;        // rad/s it whips round, hit, to bolt…
 const SHARK_TOW_WHIP_SPEED = 1.2;  // …this slow till it's facing away
@@ -55,7 +68,7 @@ const SHARK_LEAVE_SPEED = 5;       // m/s
 const SHARK_LEAVE_S = 5;           // s swimming off, then gone
 const SHARK_TURN = 1.4;            // rad/s turning (prowling / towing / leaving)
 const SHARK_HIT_R = 0.55;          // m round its body line an arrow hits it
-const SHARK_ANIM_RATE = { prowl: 1.2, charge: 2.6, pass: 2.2, tow: 2.8, leave: 2 };
+const SHARK_ANIM_RATE = { prowl: 1.2, charge: 2.6, pass: 2.2, tow: 2.8, leave: 2, beached: 0.9, wiggle: 2.4 };
 const SHARK_NIGHT_DIM = 0.7;       // its (unlit) colour × (1 − this × night)
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -63,7 +76,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
  * ctx: { scene, getWaterLevel(x, z) → Y | null, getBottom(x, z, level) → the bottom's Y,
- *   onAppear(), onBite(mouthPos, damage) }
+ *   getGround(x, z) → the ground's Y on land (beached), onAppear(), onBite(mouthPos, damage) }
  */
 export function createDiveShark(ctx) {
   let model = null;          // the loaded scene, its head turned to +Z, centred, scaled
@@ -116,6 +129,10 @@ export function createDiveShark(ctx) {
   let prowlDir = 1;
   let towDir = 0;
   let towSteer = 0;          // −1 … 1 (+ = left), the player's steer while it tows
+  let roll = 0, rollSide = 1;  // lying on its side, beached
+  let backDir = 0;           // the way back out to sea (beached: behind it)
+  let turning = false;       // wiggling: out far enough, turning round
+  let slid = 0;              // m slid up the shore, beached
   let underT = 0, nextRollAt = SHARK_FIRST_S;
   const pos = holder.position;
   const fwd = new THREE.Vector3();
@@ -179,9 +196,10 @@ export function createDiveShark(ctx) {
     if (!state) return;
     // The dive's over (up at the surface, washed ashore…): it's gone, unless it's already off
     if (!under || !center) {
-      if (state !== 'leave') setState('leave', SHARK_LEAVE_S);
+      if (state !== 'leave' && state !== 'beached' && state !== 'wiggle') setState('leave', SHARK_LEAVE_S);
     }
     t += dt;
+    if (state === 'beached' || state === 'wiggle') { updateBeach(dt, night); return; }
     const toX = center ? center.x - pos.x : 0, toZ = center ? center.z - pos.z : 0;
     const flat = Math.hypot(toX, toZ);
     const toward = Math.atan2(toX, toZ);
@@ -238,7 +256,8 @@ export function createDiveShark(ctx) {
     // (shallows ahead: turned away, toward deeper water)
     const ax = pos.x + Math.sin(heading) * 4, az = pos.z + Math.cos(heading) * 4;
     if (!deepEnough(ax, az, 2.2)) {
-      heading += 2.2 * dt * (prowlDir || 1);
+      // (towing, steered: it goes where it's steered — up onto the shore, even)
+      heading += 2.2 * dt * (prowlDir || 1) * (state === 'tow' ? 1 - Math.abs(towSteer) : 1);
       if (state === 'tow') towDir = heading;
     }
     pitch += (wantPitch - pitch) * Math.min(1, dt * 3);
@@ -246,14 +265,81 @@ export function createDiveShark(ctx) {
     fwd.set(Math.sin(heading) * cp, Math.sin(pitch), Math.cos(heading) * cp);
     pos.addScaledVector(fwd, speed * dt);
     const w = waterAt(pos.x, pos.z);
+    // (towing into water too shallow: run aground)
+    // (shallow ahead too — the shore, not a dock's post)
+    const shallowAt = (x, z) => { const v = waterAt(x, z); return !v || v.level - v.bottom < SHARK_BEACH_DEPTH; };
+    if (state === 'tow' && shallowAt(pos.x, pos.z) && shallowAt(pos.x + Math.sin(heading) * 2, pos.z + Math.cos(heading) * 2)) {
+      beach(); updateBeach(0, night); return;
+    }
     if (w) pos.y = THREE.MathUtils.clamp(pos.y, w.bottom + 0.9, w.level - 0.9);
     holder.rotation.y = heading;
     holder.rotation.x = -pitch;
+    holder.rotation.z = 0;
     // (unlit: dimmed at night, like the water round it)
     const k = 1 - SHARK_NIGHT_DIM * THREE.MathUtils.clamp(night, 0, 1);
     for (const m of materials) m.color.copy(m.userData.sharkColor).multiplyScalar(k);
     mixer?.update(dt);
   };
+
+  // ── Run aground ──
+  function beach() {
+    setState('beached', SHARK_BEACH_S);
+    backDir = heading + Math.PI;
+    rollSide = Math.random() < 0.5 ? 1 : -1;
+    turning = false;
+    slid = 0;
+  }
+  // (the ground / the bottom under x, z)
+  const floorAt = (x, z) => {
+    const w = waterAt(x, z);
+    if (w) return w.bottom;
+    const g = ctx.getGround?.(x, z);
+    return Number.isFinite(g) ? g : pos.y - SHARK_LIE_Y;
+  };
+  function updateBeach(dt, night) {
+    let wiggle = 0, wantRoll = 0;
+    const w = waterAt(pos.x, pos.z);
+    if (state === 'beached') {
+      // Sliding on up the shore till it's out of the water, then to a stop — on its side, flopping
+      const wet = !!w && w.level - w.bottom > SHARK_DRY_DEPTH && slid < SHARK_BEACH_SLIDE_MAX;
+      if (wet) speed += (SHARK_BEACH_SLIDE - speed) * Math.min(1, dt * 4);
+      else speed *= Math.exp(-3 * dt);
+      pos.x += Math.sin(heading) * speed * dt;
+      pos.z += Math.cos(heading) * speed * dt;
+      slid += speed * dt;
+      pos.y += (floorAt(pos.x, pos.z) + SHARK_LIE_Y - pos.y) * Math.min(1, dt * 4);
+      wantRoll = rollSide * Math.PI / 2;
+      wiggle = Math.sin(t * 8) * 0.12 * (0.4 + 0.6 * Math.abs(Math.sin(t * 0.7)));
+      if (t >= stateS) { setState('wiggle', SHARK_WIGGLE_MAX_S); speed = 0; }
+    } else {
+      // Upright again, backing out wriggling till the water's deep enough, then round and off
+      const depth = w ? w.level - w.bottom : 0;
+      if (!turning) {
+        speed += (SHARK_WIGGLE_SPEED - speed) * Math.min(1, dt * 2);
+        pos.x -= Math.sin(heading) * speed * dt;
+        pos.z -= Math.cos(heading) * speed * dt;
+        wiggle = Math.sin(t * 7) * 0.28;
+        if (depth >= SHARK_WIGGLE_DEPTH) turning = true;
+      } else turnToward(backDir, 1.8, dt);
+      const floor = floorAt(pos.x, pos.z);
+      const want = w ? THREE.MathUtils.clamp(w.bottom + 0.9, floor + SHARK_LIE_Y, Math.max(floor + SHARK_LIE_Y, w.level - 0.9)) : floor + SHARK_LIE_Y;
+      pos.y += (want - pos.y) * Math.min(1, dt * 3);
+      if ((turning && Math.abs(wrap(backDir - heading)) < 0.3) || t >= stateS) {
+        roll = 0;
+        speed = 1.5;
+        setState('leave', SHARK_LEAVE_S);
+      }
+    }
+    roll += (wantRoll - roll) * Math.min(1, dt * 3);
+    pitch += (0 - pitch) * Math.min(1, dt * 3);
+    fwd.set(Math.sin(heading), 0, Math.cos(heading));
+    holder.rotation.y = heading + wiggle;
+    holder.rotation.x = -pitch;
+    holder.rotation.z = roll;
+    const k = 1 - SHARK_NIGHT_DIM * THREE.MathUtils.clamp(night, 0, 1);
+    for (const m of materials) m.color.copy(m.userData.sharkColor).multiplyScalar(k);
+    mixer?.update(dt);
+  }
 
   function mouthPos(out) {
     return out.copy(pos).addScaledVector(fwd.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), Math.cos(heading) * Math.cos(pitch)), SHARK_LEN * 0.45);
@@ -295,11 +381,15 @@ export function createDiveShark(ctx) {
     /** The string's gone (the dive ended, it snapped): it swims off. */
     release() { if (state === 'tow') setState('leave', SHARK_LEAVE_S); },
     isTowing: () => state === 'tow',
+    /** Run aground (lying on the shore, or wiggling back in). */
+    isBeached: () => state === 'beached' || state === 'wiggle',
+    /** The player's steer turns it (the octopus's can't be). */
+    steerable: true,
     isHere: () => !!state,
     holder,
     preload: load,
     clear() { if (state) remove(); },
-    debug: () => ({ state, attacks, t, stateS, pos: pos.clone(), heading, speed, underT, nextRollAt, loaded: !!model }),
+    debug: () => ({ aim: (h) => { heading = h; towDir = h; }, roll, state, attacks, t, stateS, pos: pos.clone(), heading, speed, underT, nextRollAt, loaded: !!model }),
     /** (dev) one now, out ahead of `center` */
     spawnNow: (center, facing) => load().then(() => spawn(center, facing)),
   };

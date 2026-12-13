@@ -12326,6 +12326,11 @@ async function initCore(runtimeContext) {
       _phoneBuzz('hit');
       town?.feed?.('Speared the shark — hold on!');
     },
+    // The shark steered onto the shore: they let go there, it flops a while, then wriggles back in
+    onSharkBeached: () => {
+      _phoneBuzz('hit');
+      town?.feed?.('Ran the shark aground!');
+    },
     onSnap: () => {
       _phoneBuzz('hit');
       town?.feed?.('The string snapped!');

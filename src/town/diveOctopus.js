@@ -10,8 +10,8 @@
 // (`leave`).
 //   - An arrow on its string (townDive.js `shoot`) hitting it before then (`hitBy`) sticks: it
 //     reels (Hurt) and bolts (`tow`) — away and off to one side, weaving, the player dragged along
-//     behind on the string, like the shark (steered by them the same way — `steer`; the string
-//     tied in at its back — `tailLocal`) — for OCTO_TOW_S, then the string snaps and it's gone.
+//     behind on the string, like the shark (but no steering it — it goes where it likes; the
+//     string tied in at its back — `tailLocal`) — for OCTO_TOW_S, then the string snaps and it's gone.
 // The same interface as diveShark.js (hitBy / hook / release / isTowing / holder), so townDive.js
 // tows the player behind either.
 // Only the player's own (a shared town's others don't see it).
@@ -46,11 +46,10 @@ const OCTO_ATTACKS = 3;            // attacks, then it swims off
 const OCTO_DAMAGE = 1;             // health segments a tentacle takes
 const OCTO_HIT_R = 1.1;            // m round its middle an arrow hits it
 const OCTO_TOW_SPEED = 4.2;        // m/s bolting with the arrow in it
-const OCTO_TOW_S = [4, 6];         // s dragging them before the string snaps
+const OCTO_TOW_S = [12, 18];       // s dragging them before the string snaps
 const OCTO_TOW_WANDER = 0.9;       // rad/s it weaves about
 const OCTO_TOW_WHIP = 4.5;         // rad/s it whips round, hit, to bolt…
 const OCTO_TOW_WHIP_SPEED = 1.2;   // …this slow till it's facing away
-const OCTO_TOW_STEER = 1.5;        // rad/s the player's steer (townDive.js — the phone's tilt) turns it, all the way over
 const OCTO_LEAVE_SPEED = 5;        // m/s
 const OCTO_LEAVE_S = 5;            // s swimming off, then gone
 const OCTO_TURN = 1.6;             // rad/s turning (towing / leaving)
@@ -114,7 +113,6 @@ export function createDiveOctopus(ctx) {
   let heading = 0, speed = 0;
   let side = 'left', struck = false, attacks = 0;
   let towDir = 0;
-  let towSteer = 0;          // −1 … 1 (+ = left), the player's steer while it tows
   const bearing = new THREE.Vector3();   // from the player out to where it holds (flat, unit)
   let underT = 0, nextRollAt = OCTO_FIRST_S;
   const pos = holder.position;           // its middle
@@ -237,7 +235,7 @@ export function createDiveOctopus(ctx) {
       }
     } else if (state === 'tow') {
       // Bolting: away and off to the side, weaving; turned back from shallows
-      towDir += rand(-1, 1) * OCTO_TOW_WANDER * dt * 3 * (1 - Math.abs(towSteer)) + towSteer * OCTO_TOW_STEER * dt;
+      towDir += rand(-1, 1) * OCTO_TOW_WANDER * dt * 3;
       const turning = Math.abs(wrap(towDir - heading)) > 0.5;
       turnToward(towDir, turning ? OCTO_TOW_WHIP : OCTO_TURN * 1.5, dt);
       speed += ((turning ? OCTO_TOW_WHIP_SPEED : OCTO_TOW_SPEED) - speed) * Math.min(1, dt * 3);
@@ -287,15 +285,12 @@ export function createDiveOctopus(ctx) {
       const away = Math.atan2(pos.x - from.x, pos.z - from.z);
       towDir = away + (Math.random() < 0.5 ? 1 : -1) * rand(0.4, 1.1);
       speed = 0;
-      towSteer = 0;
       state = 'tow'; t = 0; stateS = rand(...OCTO_TOW_S);
       sub = 'hurt';
       play('hurt', { rate: 1.4, once: true });
     },
     /** The string's gone (the dive ended, it snapped): it swims off. */
     release() { if (state === 'tow') leave(); },
-    /** While it tows: the player's steer, −1 … 1 (+ = left). */
-    steer(s) { towSteer = THREE.MathUtils.clamp(s || 0, -1, 1); },
     /** Where the string's tied in, in the holder's frame (its back, behind the head; it faces +Z). */
     tailLocal: new THREE.Vector3(0, 0.25, -0.75),
     isTowing: () => state === 'tow',
