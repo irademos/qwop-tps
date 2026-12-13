@@ -15,6 +15,8 @@ import { loadNippleJs } from '../core/externalDeps.js';
 import { raycastMapSegment } from '../environment/mapCollision.js';
 import { arrowShotOptions, ARROW_SPEED_MIN, ARROW_SPEED_MAX } from '../items/projectiles.js';
 
+// (scratch: a ride's tip / lean about its pivot — processMovement)
+const _ridePivot = new THREE.Vector3();
 const PLAYER_RADIUS = 0.3;
 const PLAYER_HALF_HEIGHT = 0.6;
 // Normal camera: DEFAULT_CAMERA_DISTANCE behind (and DEFAULT_CAMERA_RAISE above) a point
@@ -2012,16 +2014,18 @@ export class PlayerControls {
         this.playerModel.rotation.set(0, surf ? surf.yaw : roll ? roll.yaw : this.ride ? this.ride.yaw
           : swimming && this._swimYaw != null ? this._swimYaw : this.yaw, 0);
         const ridePitch = !surf && !roll && this.ride && Number.isFinite(this.ride.pitch) ? this.ride.pitch : 0;
-        if (ridePitch) {
+        // (+ = leaning left, about the body's own forward axis — Town's dive, dragged along)
+        const rideRoll = !surf && !roll && this.ride && Number.isFinite(this.ride.roll) ? this.ride.roll : 0;
+        if (ridePitch || rideRoll) {
           // Tipped about a point `pivot` m over the feet (it stays put): the feet move instead
           this.playerModel.rotation.x = -ridePitch;
+          this.playerModel.rotation.z = -rideRoll;
           const c = Number.isFinite(this.ride.pivot) ? this.ride.pivot : 0;
-          const yaw = this.playerModel.rotation.y;
-          const sp = Math.sin(-ridePitch), cp = Math.cos(-ridePitch);
-          // pivot − R·(0, c, 0), R = Ry(yaw)·Rx(−pitch)
-          this.playerModel.position.x -= Math.sin(yaw) * c * sp;
-          this.playerModel.position.y += c * (1 - cp);
-          this.playerModel.position.z -= Math.cos(yaw) * c * sp;
+          // pivot − R·(0, c, 0), R = Ry(yaw)·Rx(−pitch)·Rz(−roll)
+          _ridePivot.set(0, c, 0).applyEuler(this.playerModel.rotation);
+          this.playerModel.position.x -= _ridePivot.x;
+          this.playerModel.position.y += c - _ridePivot.y;
+          this.playerModel.position.z -= _ridePivot.z;
         }
         this.playerModel.up.set(0, 1, 0);
         this.camera.up.set(0, 1, 0);

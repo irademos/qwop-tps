@@ -154,10 +154,12 @@ export function updateProceduralPlayerRig(playerGroup, keysPressed, deltaSeconds
     const swimClip = glbCharacterConfig.swimClip;
     const treadClip = glbCharacterConfig.treadClip;
     const swimPose = glb._action?.pose === swimClip || glb._action?.pose === treadClip;
-    // ('treadAim': treading under water with the bow drawn — Town's dive — the arms on the IK)
-    const wantSwim = options.swimming === 'swim' ? swimClip
+    // ('treadAim': treading under water with the bow drawn — Town's dive — the arms on the IK;
+    // 'swimAim': swimming, the arms on the IK — dragged along on a string / holding a fish)
+    const wantSwim = options.swimming === 'swim' || options.swimming === 'swimAim' ? swimClip
       : options.swimming === 'tread' || options.swimming === 'treadAim' ? treadClip : null;
-    if (wantSwim && !glb.isDead && (!glb._action || swimPose)) glb.playPose(wantSwim, { fade: 0.35, armIK: options.swimming === 'treadAim' });
+    const swimIK = options.swimming === 'treadAim' || options.swimming === 'swimAim';
+    if (wantSwim && !glb.isDead && (!glb._action || swimPose)) glb.playPose(wantSwim, { fade: 0.35, armIK: swimIK });
     else if (!wantSwim && swimPose) glb.endPose();
   }
 

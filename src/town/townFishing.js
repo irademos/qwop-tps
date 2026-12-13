@@ -710,20 +710,22 @@ export function installTownFishing(T, ctx) {
   T.extReel = null;
   const setExtReel = (reel) => { T.extReel = reel || null; refreshHud(); };
   // A fish speared under water brought in (len: its length in m — koi 0.5 … 0.9)
-  // (info: { id, golden } — a job's fish: beats/dive.js counts it; the golden one is no goods)
+  // (info: { id, golden } — a job's fish: beats/dive.js counts it; the golden one is no goods;
+  // landed: grabbed and steered onto the shore — townDive.js — rather than speared)
   const landDiveFish = (len, info = {}) => {
+    const verb = info?.landed ? 'Caught' : 'Speared';
     // (a wild golden fish — rare, townDive.js DIVE_GOLD_CHANCE: a Golden Fish in the bag)
     if (info?.wildGold) {
       ctx.playSfx?.('splash');
       const got = T.gain('goldenFish', 1);
-      say(got ? 'A golden fish! Speared!' : 'A golden fish — but no room in your bag!');
+      say(got ? `A golden fish! ${verb}!` : 'A golden fish — but no room in your bag!');
       if (got) T.popup?.({ icon: '🐠', title: 'Golden Fish', sub: `${Math.round(len * 100)} cm · gleaming gold` });
       T.questNote('fish');
       return got;
     }
     if (info?.golden) {
       ctx.playSfx?.('splash');
-      say('The golden fish! Speared!');
+      say(`The golden fish! ${verb}!`);
       T.popup?.({ icon: '🐟', title: 'The golden fish', sub: `${Math.round(len * 100)} cm · gleaming gold` });
       T.questNote('diveFish', info);
       return 0;
@@ -734,7 +736,7 @@ export function installTownFishing(T, ctx) {
     const got = T.gain('fish', n);
     const kind = size.kinds[Math.floor(Math.random() * size.kinds.length)];
     const cm = Math.round(len * 100 * rand(0.95, 1.05));
-    say(`Speared ${size.label}! ${got > 1 ? `+${got} fish` : got ? '+1 fish' : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
+    say(`${verb} ${size.label}! ${got > 1 ? `+${got} fish` : got ? '+1 fish' : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
     if (got > 0) T.popup?.({ icon: '🐟', title: kind, sub: `${cm} cm · +${got} fish` });
     T.questNote('fish');
     T.questNote('diveFish', info ?? {});

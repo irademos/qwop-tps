@@ -272,6 +272,7 @@ const _W = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _pole = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const _shoulderTmp = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _stretch = new THREE.Vector3();
 
@@ -758,6 +759,19 @@ export class GLBCharacter {
    * World position of the middle of the palm for floating hand `hand` (game labels:
    * 'left' is the anatomical right arm). Valid after animate()/solveArm() this frame.
    */
+  /**
+   * The middle of the two shoulders (where the upper arms start) in the world, as last drawn —
+   * false (out untouched) without arms (Mii, unrigged).
+   */
+  getShoulderMidWorld(out) {
+    const l = this.arms.left, r = this.arms.right;
+    if (!l?.upper?.parent || !r?.upper?.parent) return false;
+    out.copy(l.upperPos).applyMatrix4(l.upper.parent.matrixWorld);
+    _shoulderTmp.copy(r.upperPos).applyMatrix4(r.upper.parent.matrixWorld);
+    out.add(_shoulderTmp).multiplyScalar(0.5);
+    return true;
+  }
+
   getPalmWorldPosition(hand, out = new THREE.Vector3()) {
     const arm = this.arms[hand];
     if (!arm) {

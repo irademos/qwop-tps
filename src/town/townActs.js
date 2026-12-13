@@ -190,6 +190,8 @@ export function installTownActs(T, ctx) {
     const calm = T.calmNow();
     // (swimming by the canoe: 🛶 Get in first — out of it anywhere, back in anywhere)
     const swimming = !!ctx.getControls?.()?.isSwimming || !!ctx.isDiving?.();
+    // (under water: Grab fish by one / Let go holding one — townDive.js)
+    if (ctx.isDiving?.()) out.push(...(ctx.dive?.acts?.() ?? []));
     if (swimming && calm) out.push(...T.canoeActs(true));
     // The houses (walked into through the door — updateRooms): inside, 🚪 Leave by the doorway;
     // the shops' back counter buttons

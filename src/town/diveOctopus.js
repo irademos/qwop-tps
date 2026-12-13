@@ -10,7 +10,8 @@
 // (`leave`).
 //   - An arrow on its string (townDive.js `shoot`) hitting it before then (`hitBy`) sticks: it
 //     reels (Hurt) and bolts (`tow`) — away and off to one side, weaving, the player dragged along
-//     behind on the string, like the shark — for OCTO_TOW_S, then the string snaps and it's gone.
+//     behind on the string, like the shark (but no steering it — it goes where it likes; the
+//     string tied in at its back — `tailLocal`) — for OCTO_TOW_S, then the string snaps and it's gone.
 // The same interface as diveShark.js (hitBy / hook / release / isTowing / holder), so townDive.js
 // tows the player behind either.
 // Only the player's own (a shared town's others don't see it).
@@ -45,7 +46,7 @@ const OCTO_ATTACKS = 3;            // attacks, then it swims off
 const OCTO_DAMAGE = 1;             // health segments a tentacle takes
 const OCTO_HIT_R = 1.1;            // m round its middle an arrow hits it
 const OCTO_TOW_SPEED = 4.2;        // m/s bolting with the arrow in it
-const OCTO_TOW_S = [4, 6];         // s dragging them before the string snaps
+const OCTO_TOW_S = [12, 18];       // s dragging them before the string snaps
 const OCTO_TOW_WANDER = 0.9;       // rad/s it weaves about
 const OCTO_TOW_WHIP = 4.5;         // rad/s it whips round, hit, to bolt…
 const OCTO_TOW_WHIP_SPEED = 1.2;   // …this slow till it's facing away
@@ -290,6 +291,8 @@ export function createDiveOctopus(ctx) {
     },
     /** The string's gone (the dive ended, it snapped): it swims off. */
     release() { if (state === 'tow') leave(); },
+    /** Where the string's tied in, in the holder's frame (its back, behind the head; it faces +Z). */
+    tailLocal: new THREE.Vector3(0, 0.25, -0.75),
     isTowing: () => state === 'tow',
     isHere: () => !!state,
     holder,
