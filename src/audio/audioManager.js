@@ -33,11 +33,8 @@ const MEDIA_GESTURE_EVENTS = ['click', 'touchend', 'keydown'];
 // A tiny silent WAV, played once inside a gesture to unlock the music element
 const SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
 
-// The background loop: plays on the music element everywhere (start screen, every mode) whenever
-// no song (a Showdown stage's, a Town job's) has the element — playMusic() takes it over,
-// stopMusic() hands it back, faded in over BACKGROUND_LOOP_FADE_MS
-export const BACKGROUND_LOOP = 'Songs/song1.ogg';
-const BACKGROUND_LOOP_FADE_MS = 1500;
+// playMusic: a song that fails to load skips to the next at most this many times in a row
+const MUSIC_FAIL_SKIPS = 3;
 
 // Named one-shot sounds (public/assets/audio/SFX/Foley/) — audioManager.playSound(name, opts):
 // [file, default volume, cooldown ms (repeats closer than that are dropped)]
@@ -136,13 +133,10 @@ export class AudioManager {
     for (const type of MEDIA_GESTURE_EVENTS) {
       window.addEventListener(type, this._mediaGestureListener, { capture: true, passive: true });
     }
-
-    // The background loop (BACKGROUND_LOOP) — blocked until the first gesture, then retried
-    this._loopOn = false;
-    this._loopFade = 1; // 0..1 — the loop's fade-in, × musicLevel
-    this._loopFadeTimer = null;
-    this._playBackgroundLoop();
-    // (a tab put away goes quiet; back → the music carries on)
+    // A song that won't load (missing / unsupported) skips to the next one (its caller's onended)
+    // — at most MUSIC_FAIL_SKIPS in a row, so a pool of broken files doesn't spin
+    this._musicFails = 0;
+    // (a tab put away goes quiet; back → the song carries on)
     this._hiddenPaused = false;
     document.addEventListener('visibilitychange', () => {
       const el = this.musicElement;
@@ -150,37 +144,9 @@ export class AudioManager {
         if (!el.paused) { this._hiddenPaused = true; el.pause(); }
       } else if (this._hiddenPaused) {
         this._hiddenPaused = false;
-        this.playMusic(true);
+        this.playMusic();
       }
     });
-  }
-
-  /** Start (or keep playing) the background loop on the music element. */
-  _playBackgroundLoop() {
-    const el = this.musicElement;
-    const path = `assets/audio/${BACKGROUND_LOOP}`;
-    if (this._loopOn && !el.paused) return;
-    if (!this._loopOn || !el.src.endsWith(encodeURI(path))) {
-      el.pause();
-      el.onended = null;
-      el.src = path;
-      el.currentTime = 0;
-    }
-    el.loop = true;
-    this._loopOn = true;
-    this._loopFade = 0;
-    el.volume = 0;
-    clearInterval(this._loopFadeTimer);
-    const t0 = performance.now();
-    this._loopFadeTimer = setInterval(() => {
-      if (!this._loopOn) { clearInterval(this._loopFadeTimer); return; }
-      // (counted from when it's actually heard — a loop blocked till a gesture fades in then)
-      if (el.paused) return;
-      this._loopFade = Math.min(1, this._loopFade + 50 / BACKGROUND_LOOP_FADE_MS);
-      el.volume = this.musicLevel * this._loopFade;
-      if (this._loopFade >= 1) clearInterval(this._loopFadeTimer);
-    }, 50);
-    this.playMusic(true);
   }
 
   /** The <audio> element for stage songs (unlocked on the first user gesture). */
@@ -188,34 +154,23 @@ export class AudioManager {
     return this.musicElement;
   }
 
-  /** Play the music element (a song its caller just put on it — this takes it from the
-   *  background loop); if the browser blocks it, try again on the next user gesture. */
-  playMusic(keepLoop = false) {
+  /** Play the music element; if the browser blocks it, try again on the next user gesture. */
+  playMusic() {
     const el = this.musicElement;
-    if (!keepLoop && this._loopOn) {
-      this._loopOn = false;
-      this._loopFade = 1;
-      clearInterval(this._loopFadeTimer);
-      el.loop = false;
-      el.volume = this.musicLevel;
-    }
     if (document.hidden) { this._hiddenPaused = true; return; }
     const attempt = el.play();
     if (!attempt?.catch) return;
-    attempt.then(() => { this._musicRetry = false; }).catch((err) => {
-      if (err?.name === 'NotAllowedError') this._musicRetry = true;
-      else if (err?.name === 'AbortError') { /* (another song was put on the element) */ }
-      else {
-        console.warn('Music play failed', el.src, err);
-        // (a song that won't load — missing / unsupported: back to the background loop)
-        if (!this._loopOn && err?.name === 'NotSupportedError') { this._musicRetry = false; this._playBackgroundLoop(); }
-      }
+    attempt.then(() => { this._musicRetry = false; this._musicFails = 0; }).catch((err) => {
+      if (err?.name === 'NotAllowedError') { this._musicRetry = true; return; }
+      if (err?.name === 'AbortError') return; // (another song was put on the element)
+      console.warn('Music play failed', el.src, err);
+      if (err?.name === 'NotSupportedError' && el.onended && this._musicFails++ < MUSIC_FAIL_SKIPS) el.onended();
     });
   }
 
   _onMediaGesture() {
     const el = this.musicElement;
-    if (this._musicRetry) { this._musicRetry = false; this.playMusic(true); return; }
+    if (this._musicRetry) { this._musicRetry = false; this.playMusic(); return; }
     if (this._musicUnlocked) return;
     this._musicUnlocked = true;
     if (el.getAttribute('src')) return; // (a song is already on it)
@@ -224,14 +179,11 @@ export class AudioManager {
     attempt?.then?.(() => { if (el.src === SILENT_WAV) el.pause(); }).catch(() => { this._musicUnlocked = false; });
   }
 
-  /** Stop the song on the music element (and forget a blocked one waiting for a gesture) —
-   *  the background loop comes back in. */
+  /** Stop the music element (and forget a blocked song waiting for a gesture). */
   stopMusic() {
-    if (this._loopOn) return; // (nothing but the loop on it — it keeps going)
     this._musicRetry = false;
     this._hiddenPaused = false;
     this.musicElement.pause();
-    this._playBackgroundLoop();
   }
 
   unlock() {
@@ -445,7 +397,7 @@ export class AudioManager {
 
   // (the songs on the music element — stage songs, Town's job songs — follow the settings at once)
   _applyMusicVolume() {
-    if (this.musicElement) this.musicElement.volume = this.musicLevel * (this._loopOn ? this._loopFade : 1);
+    if (this.musicElement) this.musicElement.volume = this.musicLevel;
   }
 
   async preloadCommonSFX() {
