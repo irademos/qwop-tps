@@ -54,6 +54,7 @@ const SHARK_BEACH_DEPTH = 1;       // m of water at its middle, towing: run agro
 const SHARK_BEACH_S = 10;          // s lying on the shore before it wiggles back in
 const SHARK_BEACH_SLIDE = 2.6;     // m/s it slides on up the shore while still in the water…
 const SHARK_BEACH_SLIDE_MAX = 8;   // …up to this far, till it's out of the water (SHARK_DRY_DEPTH)
+const SHARK_HAUL_SLIDE_MAX = 22;   // m at most, sliding on while it hauls the player up the shore (`haul`)
 const SHARK_DRY_DEPTH = 0.15;      // m of water at its middle: out on the shore
 const SHARK_LIE_Y = 0.35;          // m its middle lies over the ground, on its side
 const SHARK_WIGGLE_SPEED = 1.2;    // m/s backing out into the water
@@ -133,6 +134,7 @@ export function createDiveShark(ctx) {
   let backDir = 0;           // the way back out to sea (beached: behind it)
   let turning = false;       // wiggling: out far enough, turning round
   let slid = 0;              // m slid up the shore, beached
+  let hauling = false;       // beached, still hauling the player up out of the water (townDive.js)
   let underT = 0, nextRollAt = SHARK_FIRST_S;
   const pos = holder.position;
   const fwd = new THREE.Vector3();
@@ -288,20 +290,24 @@ export function createDiveShark(ctx) {
     rollSide = Math.random() < 0.5 ? 1 : -1;
     turning = false;
     slid = 0;
+    hauling = false;
   }
   // (the ground / the bottom under x, z)
+  // (the bottom in the water, the map's ground on land — the water's level is given there too)
   const floorAt = (x, z) => {
     const w = waterAt(x, z);
-    if (w) return w.bottom;
+    if (w && w.level - w.bottom > SHARK_DRY_DEPTH) return w.bottom;
     const g = ctx.getGround?.(x, z);
-    return Number.isFinite(g) ? g : pos.y - SHARK_LIE_Y;
+    return Number.isFinite(g) ? g : w ? w.bottom : pos.y - SHARK_LIE_Y;
   };
   function updateBeach(dt, night) {
     let wiggle = 0, wantRoll = 0;
     const w = waterAt(pos.x, pos.z);
     if (state === 'beached') {
       // Sliding on up the shore till it's out of the water, then to a stop — on its side, flopping
-      const wet = !!w && w.level - w.bottom > SHARK_DRY_DEPTH && slid < SHARK_BEACH_SLIDE_MAX;
+      // (and on over the land while it's still hauling the player out after it)
+      const wet = (!!w && w.level - w.bottom > SHARK_DRY_DEPTH && slid < SHARK_BEACH_SLIDE_MAX)
+        || (hauling && slid < SHARK_HAUL_SLIDE_MAX);
       if (wet) speed += (SHARK_BEACH_SLIDE - speed) * Math.min(1, dt * 4);
       else speed *= Math.exp(-3 * dt);
       pos.x += Math.sin(heading) * speed * dt;
@@ -383,6 +389,12 @@ export function createDiveShark(ctx) {
     isTowing: () => state === 'tow',
     /** Run aground (lying on the shore, or wiggling back in). */
     isBeached: () => state === 'beached' || state === 'wiggle',
+    /** Beached: keep sliding on up the shore while the player's hauled out after it (townDive.js). */
+    haul(on) {
+      // (the haul over: the SHARK_BEACH_S lying on the shore counts from now)
+      if (hauling && !on && state === 'beached') t = 0;
+      hauling = !!on && state === 'beached';
+    },
     /** The player's steer turns it (the octopus's can't be). */
     steerable: true,
     isHere: () => !!state,

@@ -150,10 +150,10 @@ const TOW_ROLL_MAX = 0.6;       // rad the body leans into the turn, all the way
 const TOW_ROLL_RATE = 5;        // 1/s
 // ── Grabbing a fish (a ride: it pulls them along) ──
 const GRAB_DIST = 2.2;          // m from the head to the fish's middle it can be grabbed
-const GRAB_S = [7.5, 12];       // s it pulls them before it wriggles free
+const GRAB_S = [12, 18];        // s it pulls them before it wriggles free
 const GRAB_LAND_DEPTH = 1;      // m of water where it is: steered into shallows this shallow, it's landed (caught)
-const GRAB_SPEED = 3.6;         // m/s it bolts…
-const GRAB_SPEED_END = 1.8;     // …tiring to this by the end
+const GRAB_SPEED = 7.2;         // m/s it bolts…
+const GRAB_SPEED_END = 3.6;     // …tiring to this by the end
 const GRAB_STEER = 1.6;         // rad/s the steer turns it, all the way over
 const GRAB_WANDER = 0.9;        // rad/s it weaves about on its own
 const GRAB_PITCH = 0.35;        // rad up / down it wanders
@@ -161,6 +161,16 @@ const GRAB_ARM = 0.42;          // m from the shoulders out to the fish (× the 
 const GRAB_HAND_GAP = 0.08;     // m each hand sits either side of the fish
 const GRAB_FLEE_SPEED = [2.2, 2.8]; // m/s it swims off let go…
 const GRAB_FLEE_S = 4;          // …for this long
+// ── Being pulled: the camera drawn back (PlayerControls ride.camDist) ──
+const PULL_CAM_BACK = 1.2;      // m further back while anything's pulling them
+const PULL_CAM_RATE = 2;        // 1/s eased in / out
+// ── Steered ashore: hauled up onto the land behind it ──
+const HAUL_DIST = 3.05;         // m (10 ft) onto dry land before it lets them go
+const HAUL_DRY = 0.05;          // m of water or less: dry land
+const HAUL_FISH_SPEED = 3.5;    // m/s at least, a fish flopping on up the shore
+const HAUL_ROPE_MIN = 1.6;      // m: the string from the beached shark reeled in to this…
+const HAUL_ROPE_RATE = 2.5;     // …this fast (m/s)
+const HAUL_MAX_S = 8;           // s at most
 const TOW_ARM = 0.45;           // m from the shoulders the hands reach along the string (× the height scale)
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -459,11 +469,12 @@ export function createTownDive(ctx) {
   let shot = null;              // the arrow on its string (shoot) — { phase, pos, vel, mesh, fish, rope, … }
   let grab = null;              // a fish held, pulling them along — { fish, t, dur, heading, pitch, … }
   let towSteer = 0;             // −1 … 1 (+ = left): the phone's tilt / the stick steering what drags them
+  let haul = null;              // steered ashore: { kind: 'fish' | 'shark', dry, t } — hauled up the land
   const shark = createDiveShark({
     scene: ctx.scene,
     getWaterLevel: ctx.getWaterLevel,
     getBottom: (x, z, level) => bottomAt(x, z, level),
-    getGround: (x, z) => ctx.getBottom(x, z),
+    getGround: (x, z) => groundAt(x, z),
     onAppear: () => ctx.onSharkAppear?.(),
     onBite: (at, damage) => ctx.onSharkBite?.(at, damage),
   });
@@ -478,6 +489,23 @@ export function createTownDive(ctx) {
   });
 
   const pivot = () => PIVOT * (ctx.heightScale?.() || 1);
+  // The map's own ground (on land too — getBottom there is the water's level), else the bottom
+  const groundAt = (x, z) => {
+    const g = ctx.getGround?.(x, z);
+    return Number.isFinite(g) ? g : ctx.getBottom(x, z);
+  };
+  // m of water at x, z (0: dry land)
+  const depthAt = (x, z) => {
+    const level = ctx.getWaterLevel(x, z);
+    if (!Number.isFinite(level)) return 0;
+    const g = groundAt(x, z);
+    return Number.isFinite(g) ? Math.max(0, level - g) : MAX_DEPTH;
+  };
+  // What they lie on: the bottom in the water, the ground on land
+  const floorAt = (x, z) => {
+    const level = ctx.getWaterLevel(x, z);
+    return Number.isFinite(level) && depthAt(x, z) > HAUL_DRY ? bottomAt(x, z, level) : groundAt(x, z);
+  };
   const bottomAt = (x, z, level) => {
     const b = ctx.getBottom(x, z);
     return Number.isFinite(b) ? Math.max(b, level - MAX_DEPTH) : level - MAX_DEPTH;
@@ -696,13 +724,18 @@ export function createTownDive(ctx) {
       }
     } else if (s.phase === 'towed') {
       // (the shark / octopus is done dragging them: the string snaps)
-      if (!s.tower.isTowing()) {
+      if (!s.tower.isTowing() && !haul) {
         s.mesh.getWorldPosition(_to);
-        // (run aground: they let go of it there — else the string snapped)
-        const beached = !!s.tower.isBeached?.();
-        cutLine();
-        if (beached) ctx.onSharkBeached?.(_to); else ctx.onSnap?.(_to);
-        return;
+        // (run aground: it hauls them on up the shore — updateHaul — else the string snapped)
+        if (s.tower.isBeached?.()) {
+          haul = { kind: 'shark', dry: 0, t: 0 };
+          s.tower.haul?.(true);
+          ctx.onSharkBeached?.(_to);
+        } else {
+          cutLine();
+          ctx.onSnap?.(_to);
+          return;
+        }
       }
     } else if (s.phase === 'stuck') {
       if (s.t >= SHOT_STUCK_S) s.phase = 'back';
@@ -752,10 +785,13 @@ export function createTownDive(ctx) {
   // Back to the surface swim (or wherever the controls put them next)
   const end = () => {
     if (!under) return;
+    if (haul?.kind === 'shark') shot?.tower?.haul?.(false);
+    haul = null;
     cutLine();
     letGo();
     setReelHands(false);
     ride.roll = 0;
+    ride.camDist = 0;
     under = false;
     held = false;
     const c = ctx.getControls();
@@ -927,6 +963,68 @@ export function createTownDive(ctx) {
     reelHands = true;
   };
 
+  // Steered ashore: dragged on their front up out of the water behind the fish / the beached
+  // shark till they're HAUL_DIST onto dry land — then the fish is caught / the shark let go, and
+  // the dive's over (they're on land)
+  const _haulTo = new THREE.Vector3();
+  const updateHaul = (dt, c) => {
+    const h = haul;
+    h.t += dt;
+    const k = 1 - Math.exp(-6 * dt);
+    aimPitch += (0 - aimPitch) * k;
+    ride.roll += (0 - ride.roll) * k;
+    const px = center.x, pz = center.z;
+    let nx = px, nz = pz, leadY = center.y;
+    if (h.kind === 'fish' && grab) {
+      // (the fish flops on the way it was going, over the ground; they come behind it)
+      const g = grab;
+      g.pitch += (0 - g.pitch) * k;
+      g.speed = Math.max(HAUL_FISH_SPEED, g.speed * Math.exp(-0.5 * dt));
+      const fp = g.fish.holder.position;
+      fp.x += Math.sin(g.heading) * g.speed * dt;
+      fp.z += Math.cos(g.heading) * g.speed * dt;
+      ride.yaw += wrap(g.heading - ride.yaw) * k;
+      grabOffset(_grabOff);
+      nx = fp.x - _grabOff.x; nz = fp.z - _grabOff.z; leadY = fp.y - _grabOff.y;
+    } else if (h.kind === 'shark' && shot?.phase === 'towed') {
+      // (the string reeled short as the shark slides on up the shore; they're pulled after it)
+      shot.rope = Math.max(HAUL_ROPE_MIN, shot.rope - HAUL_ROPE_RATE * dt);
+      shot.mesh.getWorldPosition(_haulTo);
+      const dx = _haulTo.x - px, dz = _haulTo.z - pz;
+      const d = Math.hypot(dx, dz);
+      if (d > shot.rope) { nx = px + dx * (d - shot.rope) / d; nz = pz + dz * (d - shot.rope) / d; }
+      if (d > 1e-3) ride.yaw += wrap(Math.atan2(dx, dz) - ride.yaw) * k;
+      leadY = _haulTo.y;
+    }
+    // (lying on their front: the middle BOTTOM_CLEAR over the ground / the shallows' bottom —
+    // in deeper water still swimming, easing toward the height of what pulls them)
+    let ny = floorAt(nx, nz) + BOTTOM_CLEAR;
+    const level = ctx.getWaterLevel(nx, nz);
+    if (Number.isFinite(level) && depthAt(nx, nz) > HAUL_DRY && level - SURFACE_UNDER > ny) {
+      ny = THREE.MathUtils.clamp(center.y + (leadY - center.y) * k, ny, level - SURFACE_UNDER);
+    }
+    if (depthAt(nx, nz) <= HAUL_DRY) h.dry += Math.hypot(nx - px, nz - pz);
+    center.set(nx, Number.isFinite(ny) ? ny : center.y, nz);
+    c.yaw = ride.yaw;
+    lastYaw = c.yaw;
+    const piv = pivot();
+    ride.pivot = piv;
+    ride.y = center.y - piv;
+    c.playerX = center.x;
+    c.playerZ = center.z;
+    c.playerY = ride.y;
+    ride.pitch += (0 - ride.pitch) * k;
+    ride.camPitch = 0.25;
+    c.diveAnim = 'swimAim';
+    if (h.kind === 'fish' && grab) placeGrabbed(dt); else setReelHands(true);
+    // (far enough up the shore — or it's taking too long, or what pulled them is gone)
+    const lost = h.kind === 'fish' ? !grab : shot?.phase !== 'towed';
+    if (h.dry >= HAUL_DIST || h.t >= HAUL_MAX_S || lost) {
+      if (h.kind === 'fish' && grab) landGrabbed();
+      end();
+    }
+  };
+
   // Dragged by the speared shark / octopus: kept within the string's length of the arrow, turned to face it
   const _towAt = new THREE.Vector3();
   const tow = (dt, c, pos) => {
@@ -982,6 +1080,10 @@ export function createTownDive(ctx) {
       if (!under) return;
       dt = Math.min(Math.max(dt || 0, 0), 0.1);
       t += dt;
+      // (anything pulling them: the camera drawn back a little)
+      const pulled = !!haul || !!grab || shot?.phase === 'towed';
+      ride.camDist = (ride.camDist || 0) + ((pulled ? PULL_CAM_BACK : 0) - (ride.camDist || 0)) * (1 - Math.exp(-PULL_CAM_RATE * dt));
+      if (haul) { updateHaul(dt, c); return; }
       // (nothing comes out under water — the phone's buttons included — but the bow, drawn)
       // Out of breath (bootstrapGameApp.js — c.swimLocked): no more swimming, just sinking
       // from where they are, down to the bottom (not back up to the surface first)
@@ -1018,7 +1120,8 @@ export function createTownDive(ctx) {
         nx = gp.x; ny = gp.y; nz = gp.z;
         c.yaw = ride.yaw;
         lastYaw = c.yaw;
-        if (grab.landed) landGrabbed();
+        // (into the shallows: it hauls them on up the shore, then it's caught — updateHaul)
+        if (grab.landed) haul = { kind: 'fish', dry: 0, t: 0 };
       }
       const level = ctx.getWaterLevel(nx, nz);
       if (!Number.isFinite(level)) { end(); return; }
@@ -1110,7 +1213,7 @@ export function createTownDive(ctx) {
       : grabTarget() ? [{ key: 'divegrab', label: 'Grab fish', onClick: grabFish }] : []),
     grabFish,
     letGo,
-    debug: () => ({ under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
+    debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
       octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw) }),

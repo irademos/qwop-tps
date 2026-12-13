@@ -12275,6 +12275,8 @@ async function initCore(runtimeContext) {
       const level = _activeMap?.water?.(x, z);
       return Number.isFinite(level) ? level - _waterDepthAt(x, z) : _glbResolveHeight(x, z);
     },
+    // The map's own ground (on land too — hauled up the shore)
+    getGround: (x, z) => _glbResolveHeight(x, z),
     heightScale: () => glbCharacterConfig.heightScaleByUrl[playerModel?.userData?.qwopRig?.characterUrl] ?? 1,
     readGyro: (reset) => _readDiveGyro(reset),
     allowed: () => !!town?.isActive() && !playerDead && !town.isIndoors() && !_broomRide?.isRiding(),
