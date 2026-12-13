@@ -331,6 +331,7 @@ const WATER_NIGHT_BRIGHTNESS = 0.22;
 // stops are RETRO_PIXEL_STEPS in settingsPanel.js), and the canvas is scaled up with `image-rendering: pixelated` — chunky
 // pixels, and far fewer pixels to shade (a big saving on phones / TVs). The DOM HUD stays sharp
 const RETRO_PIXEL_DEFAULT = 270; // (a saved `true` from the old on / off toggle)
+const RETRO_PIXEL_START = 220;   // the default for a new device (one of the slider's stops)
 const RETRO_PIXEL_MAX = 1080;
 const PERFORMANCE_PROFILE_CAPS = {
   low: 1.0,
@@ -1517,12 +1518,24 @@ async function initCore(runtimeContext) {
     }
   };
 
+  // Defaults (phones and desktops alike): Performance mode + Retro Pixels at RETRO_PIXEL_START.
+  // `defaultsV` moves a save made under the old defaults (Auto / Off — saved with any other
+  // display change) onto the new ones once; a value picked other than those is kept.
+  const DISPLAY_DEFAULTS_V = 2;
   const loadDisplaySettings = () => {
-    const defaults = { mode: 'auto', performanceMode: 'auto', highContrastMode: false, retroPixels: 0, ...DISPLAY_PRESETS.day };
+    const defaults = {
+      mode: 'auto', performanceMode: 'performance', highContrastMode: false, retroPixels: RETRO_PIXEL_START,
+      defaultsV: DISPLAY_DEFAULTS_V, ...DISPLAY_PRESETS.day,
+    };
     const raw = localStorage.getItem(DISPLAY_SETTINGS_KEY);
     if (!raw) return defaults;
     try {
       const parsed = JSON.parse(raw);
+      if (!(parsed.defaultsV >= DISPLAY_DEFAULTS_V)) {
+        if (parsed.performanceMode == null || parsed.performanceMode === 'auto') parsed.performanceMode = 'performance';
+        if (!(parsed.retroPixels > 0) && parsed.retroPixels !== true) parsed.retroPixels = RETRO_PIXEL_START;
+        parsed.defaultsV = DISPLAY_DEFAULTS_V;
+      }
       return { ...defaults, ...parsed };
     } catch (error) {
       console.warn('Failed to parse display settings, using defaults.', error);
@@ -7452,12 +7465,35 @@ async function initCore(runtimeContext) {
   let _phoneSwordPeerId = null;     // gyro peer id once open (for re-showing the QR code)
   let _phoneSwordQrShownAt = 0;
   const phoneSwordQrDesc = phoneSwordQrModal?.querySelector('.phone-sword-qr-desc');
-  const PHONE_SWORD_QR_DESC = phoneSwordQrDesc?.textContent || '';
   let _phoneSwordQrNoLink = false;  // the popup is up without a QR code (no phone link yet)
+  // The popup's choices, by device. A phone / tablet (coarse pointer): Use This Device (green),
+  // Connect Different Device, then Play without phone (dimmed). A desktop: Connect Phone (green),
+  // Use This Device, Play without phone. The QR code is hidden until a Connect button is picked
+  // (`.qr-open` on the modal — `_phoneSwordQrOpen`; Settings → Show Phone QR Code opens it so).
+  const _phoneSwordIsTouch = !!window.matchMedia?.('(pointer: coarse)').matches;
+  const phoneSwordConnectBtn = document.getElementById('phone-sword-connect-phone');
+  const phoneSwordUseThisBtn = document.getElementById('phone-sword-use-this-device');
+  if (_phoneSwordIsTouch && phoneSwordConnectBtn && phoneSwordUseThisBtn) {
+    phoneSwordConnectBtn.textContent = 'Connect Different Device';
+    phoneSwordConnectBtn.classList.remove('phone-sword-qr-primary');
+    phoneSwordUseThisBtn.classList.add('phone-sword-qr-primary');
+    phoneSwordConnectBtn.parentElement.insertBefore(phoneSwordUseThisBtn, phoneSwordConnectBtn);
+  }
+  const PHONE_SWORD_CHOICE_DESC = _phoneSwordIsTouch
+    ? 'Swing this phone as your sword, or connect another device.'
+    : 'Connect your phone and swing it as your sword.';
+  const PHONE_SWORD_QR_DESC = 'Scan with your phone to connect your gyroscope as a sword controller';
+  let _phoneSwordQrOpen = false;
+  const _setPhoneSwordQrOpen = (open) => {
+    _phoneSwordQrOpen = !!open;
+    phoneSwordQrModal.classList.toggle('qr-open', _phoneSwordQrOpen);
+  };
   // peerId null = no phone link (offline, or the signalling server can't be reached): the popup
-  // still opens — without the QR code — so "Use This Device" / "Play without phone" stay reachable
-  const showPhoneSwordQr = async (peerId) => {
+  // still opens — without the QR code — so "Use This Device" / "Play without phone" stay reachable.
+  // open: show the QR code part at once (else it keeps its state — closed on an automatic popup)
+  const showPhoneSwordQr = async (peerId, open = _phoneSwordQrOpen) => {
     _phoneSwordQrShownAt = Date.now();
+    _setPhoneSwordQrOpen(open);
     if (!peerId) {
       _phoneSwordQrNoLink = true;
       phoneSwordQrCanvas.style.display = 'none';
@@ -7478,7 +7514,7 @@ async function initCore(runtimeContext) {
     _phoneSwordPeerId = peerId;
     phoneSwordQrUrl.style.display = '';
     phoneSwordQrCopy.style.display = '';
-    if (phoneSwordQrDesc) phoneSwordQrDesc.textContent = PHONE_SWORD_QR_DESC;
+    if (phoneSwordQrDesc) phoneSwordQrDesc.textContent = _phoneSwordQrOpen ? PHONE_SWORD_QR_DESC : PHONE_SWORD_CHOICE_DESC;
     if (!window.phoneSwordGyro?.connected && phoneSwordQrStatus.textContent === 'No phone link') {
       phoneSwordQrStatus.textContent = 'Waiting for phone…';
     }
@@ -7518,7 +7554,7 @@ async function initCore(runtimeContext) {
       _phoneSwordQrDeferred = true;
       return;
     }
-    void showPhoneSwordQr(peerId);
+    void showPhoneSwordQr(peerId, false);
   };
   // No phone link a while after boot (offline / PeerJS unreachable): put the popup up anyway,
   // without the QR code, so this device can still be picked as the sword
@@ -7534,9 +7570,13 @@ async function initCore(runtimeContext) {
     const connected = !!window.phoneSwordGyro?.connected;
     phoneSwordQrStatus.textContent = connected ? 'Phone connected — scan to switch phones' : 'Waiting for phone…';
     phoneSwordQrStatus.classList.toggle('connected', connected);
-    void showPhoneSwordQr(_phoneSwordPeerId);
+    void showPhoneSwordQr(_phoneSwordPeerId, true);
     return true;
   };
+  // Connect Phone / Connect Different Device: bring up the QR code
+  phoneSwordConnectBtn?.addEventListener('click', () => {
+    void showPhoneSwordQr(_phoneSwordPeerId, true);
+  });
 
   // Copy URL to clipboard
   phoneSwordQrCopy.addEventListener('click', () => {
@@ -9548,7 +9588,7 @@ async function initCore(runtimeContext) {
       if (window.phoneSwordGyro?.connected) return false;
       phoneSwordQrStatus.textContent = 'Waiting for phone…';
       phoneSwordQrStatus.classList.remove('connected');
-      void showPhoneSwordQr(_phoneSwordPeerId);
+      void showPhoneSwordQr(_phoneSwordPeerId, false);
       return true;
     },
     isPhoneSetupOpen: () => !phoneSwordQrModal.classList.contains('hidden')
@@ -12983,7 +13023,7 @@ async function initCore(runtimeContext) {
   arcadeOverlay.setModeHandler((gameMode) => {
     if (_phoneSwordQrDeferred) {
       _phoneSwordQrDeferred = false;
-      if (!window.phoneSwordGyro?.connected) void showPhoneSwordQr(_phoneSwordPeerId);
+      if (!window.phoneSwordGyro?.connected) void showPhoneSwordQr(_phoneSwordPeerId, false);
     }
     if (gameMode !== 'multiplayer') {
       matchMode?.exit();

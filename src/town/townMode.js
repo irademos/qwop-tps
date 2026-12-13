@@ -1071,7 +1071,7 @@ export function createTownMode(ctx) {
       T.hurt(n, { x: dir.x, z: dir.z });
       return 'hit';
     }
-    return T.tryChop(tip);
+    return T.tryChop(tip, true);
   };
 
   // The player went down: wanted → busted, otherwise knocked out. True when handled.
