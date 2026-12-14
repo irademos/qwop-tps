@@ -12490,10 +12490,14 @@ async function initCore(runtimeContext) {
   const _toggleBroom = () => {
     if (_broomRide.isRiding()) _broomRide.dismount();
     else if (_canRideBroom()) {
-      // (whatever's in hand stays there — a gyro item holds the broom still while it's out)
       // (the phone's pose now is its rest — level flight)
       _broomGyro.needRest = true;
-      if (_broomRide.mount()) _gyroItemCalibPrompt?.();
+      if (_broomRide.mount()) {
+        // (on it with empty hands — whatever was in hand is put away; it can come out again
+        // later, and a gyro item out holds the broom still)
+        if (_heldWeaponId()) _putWeaponsAway();
+        _gyroItemCalibPrompt?.();
+      }
     }
     playerControls?.refreshActionButtons?.();
     _phoneSwordStatusNow?.();
