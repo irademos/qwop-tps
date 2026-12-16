@@ -11752,10 +11752,10 @@ async function initCore(runtimeContext) {
     if (under) _townDive.headPos(_elixirHead);
     else _elixirHead.set(p.x, p.y + 1.0 * (glbCharacterConfig.heightScaleByUrl[playerModel?.userData?.qwopRig?.characterUrl] ?? 1), p.z);
     g.light.position.copy(_elixirHead);
-    g.light.intensity = g.k * 5 * pulse;
+    g.light.intensity = g.k * 2 * pulse;   // (kept faint)
     g.halo.position.copy(_elixirHead);
-    g.halo.scale.setScalar(2.4 * pulse);
-    g.halo.material.opacity = g.k * 0.55;
+    g.halo.scale.setScalar(1.9 * pulse);
+    g.halo.material.opacity = g.k * 0.25;
     g.halo.visible = g.k > 0.01;
   };
   const _elixirHead = new THREE.Vector3();
