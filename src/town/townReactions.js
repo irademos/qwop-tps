@@ -334,7 +334,7 @@ export function installTownReactions(T, ctx) {
   };
 
   Object.assign(T, {
-    canRecruit, chase, dismiss, endBrawl, family, fighterGear, followers, heroic, isOutlaw, npcCrime,
+    canRecruit, chase, dismiss, endBrawl, family, fighterGear, followers, heroic, isOutlaw, npcCrime, npcHit,
     rally, reactToPlayer, recruit, startMugging, updateSpecialTask,
   });
 }

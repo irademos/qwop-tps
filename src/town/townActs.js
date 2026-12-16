@@ -214,6 +214,8 @@ export function installTownActs(T, ctx) {
     if (calm) out.push(...T.chickenActs());
     // Farming (townFarming.js): pick a grown veg, buy a field, plant a seed
     if (calm) out.push(...T.farmActs());
+    // The archer tower's spot (townTower.js): Build an archer tower
+    if (calm) out.push(...T.towerActs());
     // A wrecked building's rubble (townRebuild.js): Add wood / Unload the cart's
     if (calm) out.push(...T.rebuildActs());
     // A job's townsperson within reach (not only the nearest): its 📦 / 💰 first

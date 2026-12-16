@@ -11943,7 +11943,10 @@ async function initCore(runtimeContext) {
       audioManager?.playSFX('SFX/Explosions/Explosion 1.ogg', 0.12, { cooldownKey: 'town-fell', cooldownMs: 600, at, falloff: { ref: 6, max: 60 } });
       audioManager?.playSound('thud', { at, falloff: { ref: 6, max: 60 } });
     } else if (kind === 'unsheath') audioManager?.playSFX('SFX/Attacks/Sword Attacks Hits and Blocks/Sword Unsheath 1.ogg', 0.5);
-    else audioManager?.playSound(kind, { at });
+    else if (kind === 'bow') { // (the archer tower's arrows — townTower.js: `at.d` m from the player, fainter further off)
+      const v = 0.8 * Math.max(0, 1 - (at?.d ?? 0) / 50);
+      if (v > 0.03) audioManager?.playSynth?.('bowRelease', v);
+    } else audioManager?.playSound(kind, { at });
   };
   // The cart rolling (townCart.js — level 0…1 by its speed, `at` = where it is): one loop,
   // louder and a little higher-pitched the faster it goes
