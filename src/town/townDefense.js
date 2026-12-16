@@ -175,7 +175,9 @@ export function installTownDefense(T, ctx) {
     const nav = T.layout.nav;
     // (at the edge of the woods, the walk heading into them: the bandits come out of the woods)
     const woods = T.layout.places.woods ?? null;
-    const start = ctx.waveSpot(n.x, n.z, (x, z) => nav.isWalkable(x, z), { toward: woods }) ?? { x: p.x, z: p.z };
+    // (the town's archer tower built: the woods' edge nearest it — its archer can reach the fight)
+    const near = T.towerSpot?.() ?? n;
+    const start = ctx.waveSpot(near.x, near.z, (x, z) => nav.isWalkable(x, z), { toward: woods }) ?? { x: p.x, z: p.z };
     D.start = { x: start.x, z: start.z };
     D.lead = newLead('point', true);
     D.lead.point = D.start;

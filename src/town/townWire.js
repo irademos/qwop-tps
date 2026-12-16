@@ -217,6 +217,7 @@ export function installTownWire(T, ctx) {
     if (s.houses) T.applyHouses(s.houses);
     if (s.fieldOwners) { T.applyFieldOwners(s.fieldOwners); T.assignWork(); }
     if (s.plotOwners) T.applyPlotOwners(s.plotOwners);
+    if ('tower' in s) T.applyTower(s.tower);
     T.restoreRuins(s, { live: true }); // (a building torn down — townRuins.js)
     if (Array.isArray(s.stands)) {
       T.dropRemoteStands();
@@ -282,6 +283,7 @@ export function installTownWire(T, ctx) {
     // (who owns which house, a player asking for one / buying it — townHomes.js)
     if (T.handleHomesNet(from, d)) return;
     if (T.handleFarmNet(from, d)) return;
+    if (T.handleTowerNet(from, d)) return;
     if (T.handleTreeNet(from, d)) return;
     if (T.handleRuinNet(from, d)) return;
     // (the night raid's call, a player's house broken into — townBandits.js)

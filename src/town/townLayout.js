@@ -12,6 +12,7 @@ import { createDriveGrid } from './townDrive.js';
 import { createVeg } from '../items/vegModels.js';
 import { createPlanterBox, planterSoilY } from '../items/planterBox.js';
 import { TRADE_SHOPS, tradeShopOf } from './townEconomy.js';
+import { pickTowerSite } from './townTower.js';
 
 const VEG_CROP_LENGTH = 0.24; // m, the longest side of a field crop's vegetable
 import {
@@ -503,6 +504,13 @@ export function installTownLayout(T, ctx) {
 
     // The fishing spot (one for now): the shore spot nearest the middle — the first fisher's too
     const fishSpot = shore[0] ?? null;
+    // The archer tower's spot (townTower.js — for sale, built there): on the town's side of the
+    // woods, the way the bandits come in; kept clear of townsfolk's paths, built or not
+    const tower = pickTowerSite({
+      nav, groundAt, center: C, woods: woodsAt, buildings, nearRoad,
+      avoid: [market, fire, camp, wizard, ...fields, ...plots],
+    });
+    if (tower) { nav.block(tower.x, tower.z, tower.blockR); nav.refresh(); }
     const places = {
       center: C, market, marketStalls, shops, rooms, fire,
       // (the shop / the jail torn down by the bandits — townRebuild.js: the weaponsmith by its
@@ -512,7 +520,7 @@ export function installTownLayout(T, ctx) {
       get jail() { return T.jailCage?.()?.cell ?? jailPos; },
       get jailYaw() { return T.jailCage?.()?.yaw ?? jailYaw; },
       get officeSpot() { return T.jailCage?.()?.office ?? officeSpot; },
-      homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard,
+      homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard, tower,
       woods: woodsAt,
       // the player arrives between the shop and the fire
       spawn: (() => {
@@ -602,6 +610,8 @@ export function installTownLayout(T, ctx) {
     group.add(star);
     // The hoses' taps, the fields' signs, the plots' signposts and planter boxes (townFarming.js)
     T.buildFarm(group, places);
+    // The archer tower's spot: its signpost, the tower once bought (townTower.js)
+    T.buildTower(group, places);
     // Fields: rows of crops in planter boxes (planter_box.glb)
     const soilY = planterSoilY(FIELD_PLANTER_HEIGHT);
     for (const [fieldNo, f] of places.fields.entries()) {

@@ -121,6 +121,7 @@ import { installTownHomes } from './townHomes.js';
 import { installTownLights } from './townLights.js';
 import { installTownGrab } from './townGrab.js';
 import { installTownFarming } from './townFarming.js';
+import { installTownTower } from './townTower.js';
 import { installTownCanoe } from './townCanoe.js';
 import { installTownPirates } from './townPirates.js';
 import { installTownOctopus } from './townOctopus.js';
@@ -532,6 +533,7 @@ export function createTownMode(ctx) {
     houses: T.houses,
     fieldOwners: T.fieldOwners,
     plotOwners: T.plotOwners,
+    tower: T.tower,
     goods: { ...goods },
     items: ctx.getItems() ?? T.lastItems,
     ...T.homesSnapshot(),
@@ -556,6 +558,7 @@ export function createTownMode(ctx) {
     houses: T.houses,
     fieldOwners: T.fieldOwners,
     plotOwners: T.plotOwners,
+    tower: T.tower,
     raidNight: T.raidNight,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
@@ -739,6 +742,8 @@ export function createTownMode(ctx) {
     T.restoreHomes(state, own);
     // (the fields — whose they are — and the player's seeds / what they planted: townFarming.js)
     T.restoreFarm(state, own);
+    // (the archer tower, if the town has one — townTower.js)
+    T.restoreTower(state);
     // (the last raid night, the bandits the player beat last night — townBandits.js)
     T.restoreBandits(state, own);
     // (a building the bandits tore down — the wizard's cabin: townRuins.js)
@@ -890,6 +895,7 @@ export function createTownMode(ctx) {
     T.resetMarket();
     T.resetHomes();
     T.resetFarm();
+    T.resetTower();
     T.resetTrees();
     T.resetRuins();
     T.resetRebuild();
@@ -1024,6 +1030,7 @@ export function createTownMode(ctx) {
     T.updateCooking(dt);
     T.updateElixir(dt);
     T.updateFarm(dt);
+    T.updateTower(dt);
     T.updateTrees(dt);
     T.updateChickens(dt);
     T.updateRuins();
@@ -1114,6 +1121,7 @@ export function createTownMode(ctx) {
   installTownLights(T, ctx);
   installTownGrab(T, ctx);
   installTownFarming(T, ctx);
+  installTownTower(T, ctx);
   installTownTrees(T, ctx);
   installTownRuins(T, ctx);
   installTownRebuild(T, ctx);
