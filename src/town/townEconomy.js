@@ -69,7 +69,13 @@ export const buyBackPrice = (g) => Math.max(1, Math.floor(GOODS[g].price * BUY_B
 // whatever they have on hand or in their purse (the catch goes off to market), at FISH_SELL_PRICE
 export const FISH_BUYERS = new Set(['fishmonger', 'fisher']);
 export const FISH_SELL_PRICE = 5;
+// …and eggs: the farmer (and the farm shop's grocer) always take every egg, at EGG_SELL_PRICE each
+export const EGG_BUYERS = new Set(['farmer', 'grocer']);
+export const EGG_SELL_PRICE = 1;
 export const buysAllFish = (role, g) => g === 'fish' && FISH_BUYERS.has(role);
+// (a good a seller always takes, however much they have or hold — fish / eggs — and its price; else null)
+export const alwaysBuysPrice = (role, g) => (buysAllFish(role, g) ? FISH_SELL_PRICE
+  : g === 'egg' && EGG_BUYERS.has(role) ? EGG_SELL_PRICE : null);
 
 // The gear (townStalls.js — the weaponsmith's on the shop's back counter, but seeds — the
 // farmers' — and the rod — the fishers' — SELLER_GEAR). kind = what ctx.grantItem gets

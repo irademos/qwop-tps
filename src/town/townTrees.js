@@ -17,8 +17,10 @@
 // Auto-chop (Town only — needs ctx.isSwordInHand): the player's first hit on a standing tree
 // starts it. Once that tree is down and its logs are out, the player is run up beside each log
 // in turn (nearest first), then to the nearest standing tree, and so on — they still swing the
-// sword themselves. Walking themselves (isSteering), putting the sword away, a full bag, a room,
-// the cart / canoe or going down stops it (updateAutoChop).
+// sword themselves. Splitting a log starts it too. Logs left lying from trees felled earlier
+// (within AUTO_LOG_RANGE) are gone to before the next standing tree. Walking themselves
+// (isSteering), putting the sword away, a full bag, a room, the cart / canoe or going down stops
+// it (updateAutoChop).
 import * as THREE from 'three';
 import { measureTrunk as measureTrunkOf } from '../environment/treeTrunks.js';
 import { WOOD_LOG_GEO, woodLogMaterials } from '../items/woodLog.js';
@@ -34,6 +36,7 @@ const GRAVITY = 9.8;
 const CHIP_POOL = 60;
 const AUTO_RUN_SPEED = 6;      // m/s the player is run between logs / trees while auto-chopping
 const AUTO_TREE_RANGE = 45;    // m — the furthest next tree it runs to
+const AUTO_LOG_RANGE = 30;     // m — the furthest lying log (any felled tree's) it runs to
 const AUTO_STUCK_S = 2.5;      // s without getting closer: stopped
 const AUTO_TURN_S = 0.6;       // s spent turning to face what's there on arriving
 
@@ -321,6 +324,8 @@ export function installTownTrees(T, ctx) {
         logHitAt = T.simT;
         if (T.bagRoom() <= 0) { ctx.playSfx('chop'); T.bagFullNote(); return true; }
         splitLog(t, log);
+        // splitting a log starts auto-chop too: on to the next log / tree
+        if (!auto && ctx.isSwordInHand?.() && ctx.autoWalk) auto = { tree: t, phase: 'walkLog', goal: null };
         T.gain('wood');
         ctx.playSfx?.('wood');
         T.feedLine(`+1 Wood (${T.goods.wood})`);
@@ -425,14 +430,18 @@ export function installTownTrees(T, ctx) {
   };
   // ── Auto-chop: run the player to the felled tree's logs, then to the next tree ──
   const stopAuto = () => { auto = null; };
+  // the nearest lying log: the auto tree's own, or any felled tree's within AUTO_LOG_RANGE
   const nearestLog = (p) => {
     let best = null;
-    let bd = Infinity;
-    for (const log of auto.tree.logs) {
-      const d = dist2(log.x, log.z, p.x, p.z);
-      if (d < bd) { bd = d; best = log; }
+    let bt = null;
+    let bd = AUTO_LOG_RANGE;
+    for (const t of trees) {
+      for (const log of t.logs) {
+        const d = dist2(log.x, log.z, p.x, p.z);
+        if (d < bd) { bd = d; best = log; bt = t; }
+      }
     }
-    return best;
+    return best ? { log: best, t: bt } : null;
   };
   const nearestStanding = (p) => {
     let best = null;
@@ -450,7 +459,7 @@ export function installTownTrees(T, ctx) {
     let nz = log.dx;
     if ((p.x - log.x) * nx + (p.z - log.z) * nz < 0) { nx = -nx; nz = -nz; }
     const off = log.r + 0.75;
-    return { x: log.x + nx * off, z: log.z + nz * off, fx: log.x, fz: log.z, log };
+    return { x: log.x + nx * off, z: log.z + nz * off, fx: log.x, fz: log.z, log, t: null };
   };
   const treeSpot = (t, p) => {
     measureTrunk(t);
@@ -482,16 +491,19 @@ export function installTownTrees(T, ctx) {
       if (t.state === 'growing') { stopAuto(); return; }
       auto.goal = null; // (down and its logs out: on to them)
     }
-    if (auto.phase === 'walkLog' && auto.goal && !t.logs.includes(auto.goal.log)) auto.goal = null;
+    if (auto.phase === 'walkLog' && auto.goal && !auto.goal.t?.logs.includes(auto.goal.log)) auto.goal = null;
     if (auto.phase === 'chop' || auto.phase === 'walkLog') {
       if (auto.phase === 'walkLog' && auto.goal?.arrived) {
         if (auto.faceUntil > T.simT) ctx.turnPlayerToward?.(auto.goal.fx - p.x, auto.goal.fz - p.z, dt);
         return; // (by the log: the player splits it)
       }
       if (!auto.goal) {
-        const log = nearestLog(p);
-        if (log) setGoal('walkLog', logSpot(log, p));
-        else {
+        const found = nearestLog(p);
+        if (found) {
+          const goal = logSpot(found.log, p);
+          goal.t = found.t;
+          setGoal('walkLog', goal);
+        } else {
           const next = nearestStanding(p);
           if (!next) { stopAuto(); return; }
           auto.tree = next;
@@ -500,6 +512,13 @@ export function installTownTrees(T, ctx) {
       }
     }
     if (auto.phase === 'walkTree' && auto.tree.state !== 'standing') {
+      const found = nearestLog(p);
+      if (found) {
+        const goal = logSpot(found.log, p);
+        goal.t = found.t;
+        setGoal('walkLog', goal);
+        return;
+      }
       const next = nearestStanding(p);
       if (!next) { stopAuto(); return; }
       auto.tree = next;

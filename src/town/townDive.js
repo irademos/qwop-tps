@@ -16,7 +16,8 @@
 // off, when this is made, so turning it on doesn't recompile every material), a CSS tint
 // (`.underwater-tint`), a fish or two swimming by now and then (koi_fish.glb — fishModels.js; rarely
 // a golden one — DIVE_GOLD_CHANCE, golden_fish.glb)
-// and bubbles rising from the player.
+// and bubbles rising from the player. Now and then a vent on the bottom nearby sends up big air
+// bubbles (AIR_*): swum into, one pops and gives breath back (ctx.onAirBubble — the swim bar).
 //
 // The bow under water: with a bow and an arrow, holding the Bow button while under stops the
 // swim — they tread water (the Treading Water clip with the arms on the IK, holding the bow) and
@@ -125,6 +126,21 @@ const DIVE_GOLD_LEN = 0.95;    // m
 const BUBBLE_MAX = 40;
 const BUBBLE_EVERY_S = 0.12;    // swimming (treading: 3× slower)
 const BUBBLE_RISE = 0.9;        // m/s
+// Air bubbles to swim at: vents on the bottom near the player now and then, each sending up a
+// big bubble every AIR_VENT_EVERY_S while it lasts; one swum into (the body's middle within its
+// radius + AIR_TOUCH) pops and gives breath back (onAir(AIR_GAIN) — the swim energy bar)
+const AIR_VENT_MAX = 2;
+const AIR_VENT_EVERY_S = [5, 10];   // s between vents turning up (random in this range)
+const AIR_VENT_NEAR = [4, 11];      // m from the player they turn up
+const AIR_VENT_LIFE_S = [18, 30];
+const AIR_VENT_MIN_DEPTH = 2.2;     // m of water over a vent
+const AIR_VENT_GONE_DIST = 26;
+const AIR_RISE_EVERY_S = 1.6;       // s between a vent's big bubbles
+const AIR_MAX = 24;
+const AIR_R = [0.22, 0.34];         // m, a big bubble's radius
+const AIR_RISE = 0.45;              // m/s
+const AIR_TOUCH = 0.55;             // m past its radius that counts as swum into
+const AIR_GAIN = 0.3;               // of a full swim energy bar, one bubble
 
 // ── The bow under water: an arrow on a string ──
 const SHOT_SPEED = [6, 15];     // m/s, a quick tap … fully drawn
@@ -180,7 +196,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
  * The underwater look: fog / background / tint while the camera's under the surface, fish and
  * bubbles while the player's under. update(dt, { camera, under, center, night, swimSpeed, heading }).
  */
-export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom }) {
+export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom, onAir = null }) {
   // (off the map's ground — the open sea — the bottom's MAX_DEPTH down, as the dive takes it:
   // else no fish turn up out there, and those that do take it for shallows)
   const getBottom = (x, z) => {
@@ -351,6 +367,87 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     bubbleMesh.instanceMatrix.needsUpdate = true;
   };
 
+  // ── Air bubbles to swim at (AIR_* — see the constants): vents on the bottom, big bubbles rising ──
+  const airMat = new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true, opacity: 0.5, depthWrite: false });
+  const airMesh = new THREE.InstancedMesh(bubbleGeo, airMat, AIR_MAX);
+  airMesh.frustumCulled = false;
+  airMesh.count = 0;
+  airMesh.name = 'DiveAirBubbles';
+  scene.add(airMesh);
+  const vents = [];             // { x, y, z, life, t }
+  const airs = [];              // { x, y, z, r, ph }
+  let ventWait = rand(1.5, 3);
+  const spawnVent = (center) => {
+    for (let tries = 0; tries < 10; tries++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = rand(AIR_VENT_NEAR[0], AIR_VENT_NEAR[1]);
+      const x = center.x + Math.sin(a) * d, z = center.z + Math.cos(a) * d;
+      const level = getWaterLevel(x, z);
+      const bottom = getBottom(x, z);
+      if (!Number.isFinite(level) || !Number.isFinite(bottom) || level - bottom < AIR_VENT_MIN_DEPTH) continue;
+      // (a deep sea's vent: no lower than a little under the player, so its bubbles are reachable)
+      const y = Math.max(bottom, Math.min(level - AIR_VENT_MIN_DEPTH, center.y - 3));
+      vents.push({ x, y, z, life: rand(AIR_VENT_LIFE_S[0], AIR_VENT_LIFE_S[1]), t: rand(0, 0.5) });
+      return;
+    }
+  };
+  // (a popped one: a puff of little bubbles where it was)
+  const puff = (x, y, z, n) => {
+    for (let i = 0; i < n && bubbles.length < BUBBLE_MAX; i++) {
+      bubbles.push({ x: x + rand(-0.2, 0.2), y: y + rand(-0.15, 0.15), z: z + rand(-0.2, 0.2), r: rand(0.015, 0.04), ph: Math.random() * 6 });
+    }
+  };
+  const updateAir = (dt, under, center) => {
+    if (under && center) {
+      ventWait -= dt;
+      if (ventWait <= 0 && vents.length < AIR_VENT_MAX) {
+        spawnVent(center);
+        ventWait = rand(AIR_VENT_EVERY_S[0], AIR_VENT_EVERY_S[1]);
+      }
+    }
+    for (let i = vents.length - 1; i >= 0; i--) {
+      const v = vents[i];
+      v.life -= dt;
+      const far = !center || Math.hypot(v.x - center.x, v.z - center.z) > AIR_VENT_GONE_DIST;
+      if (!under || v.life <= 0 || far) { vents.splice(i, 1); continue; }
+      v.t -= dt;
+      if (v.t <= 0 && airs.length < AIR_MAX) {
+        v.t = AIR_RISE_EVERY_S * rand(0.7, 1.3);
+        airs.push({ x: v.x + rand(-0.15, 0.15), y: v.y + 0.2, z: v.z + rand(-0.15, 0.15), r: rand(AIR_R[0], AIR_R[1]), ph: Math.random() * 6 });
+      }
+      // (a trickle of little ones off the vent too, so it's seen from afar)
+      if (Math.random() < dt * 6 && bubbles.length < BUBBLE_MAX) {
+        bubbles.push({ x: v.x + rand(-0.1, 0.1), y: v.y + 0.1, z: v.z + rand(-0.1, 0.1), r: rand(0.015, 0.035), ph: Math.random() * 6 });
+      }
+    }
+    for (let i = airs.length - 1; i >= 0; i--) {
+      const b = airs[i];
+      b.y += AIR_RISE * dt;
+      b.ph += dt * 2.5;
+      const lev = getWaterLevel(b.x, b.z);
+      if (!under || !Number.isFinite(lev) || b.y > lev - b.r * 0.5) { airs.splice(i, 1); continue; }
+      if (center) {
+        const reach = b.r + AIR_TOUCH;
+        const dx = b.x - center.x, dy = b.y - center.y, dz = b.z - center.z;
+        if (dx * dx + dy * dy + dz * dz <= reach * reach) {
+          airs.splice(i, 1);
+          puff(b.x, b.y, b.z, 8);
+          onAir?.(AIR_GAIN, pv.set(b.x, b.y, b.z));
+        }
+      }
+    }
+    let n = 0;
+    for (const b of airs) {
+      // (wobbling a little as it rises — squashed and stretched)
+      pv.set(b.x + Math.sin(b.ph) * 0.06, b.y, b.z + Math.cos(b.ph * 0.8) * 0.06);
+      const w = Math.sin(b.ph * 2.2) * 0.08;
+      m4.compose(pv, q, sv.set(b.r * (1 + w), b.r * (1 - w), b.r * (1 + w)));
+      airMesh.setMatrixAt(n++, m4);
+    }
+    airMesh.count = n;
+    airMesh.instanceMatrix.needsUpdate = true;
+  };
+
   // The first fish the segment a → b passes through (taken out of the wanderers — the caller
   // owns it now: its holder / mesh / len), or null
   const _seg = new THREE.Vector3();
@@ -422,14 +519,21 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       const lev = cp ? getWaterLevel(cp.x, cp.z) : null;
       setCamUnder(!!under && Number.isFinite(lev) && cp.y < lev, night);
       updateFish(dt, center, !!under, swimSpeed, heading);
+      updateAir(dt, !!under, center);
       updateBubbles(dt, !!under, head, moving);
     },
+    /** (dev) an air vent 2 m under c (+ dx, dz) — townDive.debug().ventAt(dx, dz) */
+    ventAt: (c, dx = 0, dz = 0) => { vents.push({ x: c.x + dx, y: c.y - 2, z: c.z + dz, life: 30, t: 0 }); },
+    airCount: () => airs.length,
     clear() {
       setCamUnder(false);
       for (const f of fish) removeFish(f);
       fish.length = 0;
       bubbles.length = 0;
       bubbleMesh.count = 0;
+      vents.length = 0;
+      airs.length = 0;
+      airMesh.count = 0;
     },
     isCameraUnder: () => camUnder,
     fishCount: () => fish.length,
@@ -446,13 +550,15 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  *   allowed() → may the player be under water now (Town, alive, not indoors…),
  *   putAway() → put whatever's in hand away, getNight() → 0…1,
  *   onChange() → the buttons / phone status, onDive(center) → a splash going under,
+ *   onAirBubble(gain, at) → an air bubble swum into: gain (of a full swim bar) back,
  *   the shark: onSharkAppear(), onSharkBite(mouthPos, damage), onSharkHit(at), onSnap(at),
  *   the night octopus: onOctopusAppear(), onOctopusArrive(at), onOctopusStrike(at, damage),
  *     onOctopusHit(at), onOctopusLeave(),
  * }
  */
 export function createTownDive(ctx) {
-  const look = createUnderwater({ scene: ctx.scene, getWaterLevel: ctx.getWaterLevel, getBottom: ctx.getBottom });
+  const look = createUnderwater({ scene: ctx.scene, getWaterLevel: ctx.getWaterLevel, getBottom: ctx.getBottom,
+    onAir: (gain, at) => ctx.onAirBubble?.(gain, at) });
   const ride = { y: 0, yaw: 0, pitch: 0, roll: 0, pivot: PIVOT, camPitch: 0 };
   const center = new THREE.Vector3();   // the body's middle (the pivot)
   const head = new THREE.Vector3();
@@ -463,6 +569,7 @@ export function createTownDive(ctx) {
   let vDown = 0;
   let baseYaw = 0, lastYaw = 0, basePitch = START_PITCH;
   let gyroYaw = 0, gyroPitch = 0, gyroOn = false;
+  let aimingWas = false;        // the bow out last frame (a change rebases the gyro)
   let stickPitch = START_PITCH;
   let aimPitch = START_PITCH;   // the way they face (ride.pitch = how far the body's shown tipped)
   let canWas = false;
@@ -532,6 +639,7 @@ export function createTownDive(ctx) {
     aimPitch = START_PITCH;
     gyroOn = false;
     gyroYaw = 0; gyroPitch = 0;
+    aimingWas = false;
     ctx.readGyro(true);
     center.set(c.playerX, c.playerY + pivot(), c.playerZ);
     ride.yaw = yaw;
@@ -1096,6 +1204,10 @@ export function createTownDive(ctx) {
       const grabbing = !drowning && !!grab;
       const aiming = !drowning && !towed && !grabbing && !!ctx.bowOut?.();
       if (!aiming) ctx.putAway?.();
+      // (the bow drawn / let down: the phone's pose now is the gyro's new rest, keeping the way
+      // they face — the pose at the dive's start, often the phone tipped back flat to press Dive,
+      // is a bad frame for a bow held up like a gun: its turn read as a tip, aim off or backwards)
+      if (aiming !== aimingWas) { aimingWas = aiming; gyroRebase(); }
       // (dragged along: the phone's tilt / the stick steers whatever's pulling)
       // (the octopus goes where it likes)
       const steerable = grabbing || (towed && !!shot.tower.steerable);
@@ -1216,6 +1328,7 @@ export function createTownDive(ctx) {
     debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
-      octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw) }),
+      octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw),
+      ventAt: (dx, dz) => look.ventAt(center, dx, dz), airCount: () => look.airCount() }),
   };
 }
