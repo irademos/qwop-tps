@@ -1461,8 +1461,14 @@ async function initCore(runtimeContext) {
     }
     material.needsUpdate = true;
   };
+  // (off: only on turning it off — every day / night switch (Town's dawn, Showdown's stages) used
+  // to put every material in the scene back to its colour / emissive when first seen, undoing
+  // whatever had changed since (the lamps' glow, faded or tinted materials) and recompiling them all)
+  let _highContrastApplied = false;
   const applyHighContrastToScene = (enabled) => {
     if (!scene) return;
+    if (!enabled && !_highContrastApplied) return;
+    _highContrastApplied = !!enabled;
     scene.traverse((child) => {
       if (!child?.isMesh) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
@@ -7940,7 +7946,9 @@ async function initCore(runtimeContext) {
   let _bowSnap = null;        // { enemy, until }
   const _startBowSnap = () => {
     _bowSnap = null;
-    if (!playerModel || _weaponAim.active) return;
+    // (not under water: Town's dive aims the bow itself — a snap there was taken into the dive's
+    // heading for good, turning the aim toward an enemy up on land, even behind them)
+    if (!playerModel || _weaponAim.active || _townDive?.isUnder()) return;
     const pp = playerModel.position;
     let ranged = null;
     let rangedD = BOW_SNAP_RANGE * BOW_SNAP_RANGE;
@@ -12512,6 +12520,12 @@ async function initCore(runtimeContext) {
       audioManager.playSound?.('splash', { volume: 0.5, at });
       _phoneBuzz('hit');
       town?.feed?.('Speared the octopus — hold on!');
+    },
+    // An air bubble swum into under water (townDive.js AIR_*): breath back on the swim bar
+    onAirBubble: (gain, at) => {
+      if (_swimDrown || playerDead) return;
+      _swimEnergy = Math.min(1, _swimEnergy + gain);
+      audioManager.playSound?.('splash', { volume: 0.2, at });
     },
     onChange: () => { playerControls?.refreshActionButtons?.(); _phoneSwordStatusNow?.(); },
     onDive: (c) => {

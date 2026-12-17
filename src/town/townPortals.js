@@ -162,23 +162,27 @@ export function renderCubeFaces(renderer, scene, capture, from = 0, to = 6, { la
   renderer.shadowMap.autoUpdate = false;  // (the sun's shadows stay round the player)
   renderer.xr.enabled = false;
   target.scissorTest = true;
-  for (let i = from; i < to; i++) {
-    const [f, u] = FACES[i];
-    const cam = cams[i];
-    cam.position.copy(position);
-    cam.up.set(u[0], u[1], u[2]);
-    cam.lookAt(_at.set(position.x + f[0], position.y + f[1], position.z + f[2]));
-    cam.updateMatrixWorld(true);
-    if (layer != null) cam.layers.set(layer);
-    else cam.layers.mask = 1;
-    const x = (i % 3) * size;
-    const y = Math.floor(i / 3) * size;
-    target.viewport.set(x, y, size, size);
-    target.scissor.set(x, y, size, size);
-    renderer.setRenderTarget(target);
-    renderer.render(scene, cam);
+  try {
+    for (let i = from; i < to; i++) {
+      const [f, u] = FACES[i];
+      const cam = cams[i];
+      cam.position.copy(position);
+      cam.up.set(u[0], u[1], u[2]);
+      cam.lookAt(_at.set(position.x + f[0], position.y + f[1], position.z + f[2]));
+      cam.updateMatrixWorld(true);
+      if (layer != null) cam.layers.set(layer);
+      else cam.layers.mask = 1;
+      const x = (i % 3) * size;
+      const y = Math.floor(i / 3) * size;
+      target.viewport.set(x, y, size, size);
+      target.scissor.set(x, y, size, size);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, cam);
+    }
+  } finally {
+    // (always put back — a throw left the sun's shadow map frozen for good)
+    renderer.setRenderTarget(prevTarget);
+    renderer.shadowMap.autoUpdate = prevShadow;
+    renderer.xr.enabled = prevXr;
   }
-  renderer.setRenderTarget(prevTarget);
-  renderer.shadowMap.autoUpdate = prevShadow;
-  renderer.xr.enabled = prevXr;
 }
