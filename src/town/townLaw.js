@@ -132,7 +132,8 @@ export function installTownLaw(T, ctx) {
       n.dying = { until: T.simT + DEAD_BODY_S };
     }
     const at = new THREE.Vector3(n.x, T.groundY(n) + 0.3, n.z);
-    if (n.money >= 1 && !noCoins) ctx.dropCoins(at, Math.min(3, 1 + Math.floor(n.money / 8)));
+    // (a bandit drops nothing — no coins for beating enemies; fishing's the way to coins)
+    if (n.money >= 1 && !noCoins && !n.def.outlaw) ctx.dropCoins(at, Math.min(3, 1 + Math.floor(n.money / 8)));
     T.endBrawl(n);
     const killer = byPlayer ? T.myId() : by;
     if (T.netMode === 'client') T.net.send(T.net.hostId(), { w: 1, op: 'died', id: n.id, by: killer });

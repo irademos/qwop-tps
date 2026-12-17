@@ -194,9 +194,79 @@ export function installTownHomes(T, ctx) {
     for (const [i, v] of Object.entries(h)) {
       const idx = Number(i);
       if (!Number.isInteger(idx) || idx < 0 || idx >= P().homes.length || typeof v?.k !== 'string') continue;
-      out[idx] = { k: v.k, n: typeof v.n === 'string' ? v.n.slice(0, 40) : '', b: !!v.b };
+      out[idx] = { k: T.ownerKey(v.k), n: typeof v.n === 'string' ? v.n.slice(0, 40) : '', b: !!v.b };
+    }
+    // (one house kept for each player — not counting extra ones: a town that dropped to just you
+    // can have kept the player a second one; the bought one stays, else the first)
+    const kept = {};
+    for (const [i, v] of Object.entries(out)) {
+      if (isExtra(Number(i))) continue;
+      const was = kept[v.k];
+      if (was == null) { kept[v.k] = i; continue; }
+      if (v.b && !out[was].b) { delete out[was]; kept[v.k] = i; } else delete out[i];
     }
     return out;
+  };
+
+  // ── The houses by the map's buildings (a save's home indices after the mappack changed) ──
+  // A home is its index in places.homes — the map's buildings in the order the map lists them,
+  // so a mappack with houses added / swapped / moved shifts them. Saves keep what each index
+  // was (homeIds: [building id, x, z]), and a save from another map has its houses, residents,
+  // ruins and rebuild jobs moved to where those buildings are now: the same building (its id),
+  // else one standing where it stood (another model in its place), else gone.
+  const HOME_MATCH_DIST = 4;  // m — a building this near where a saved one stood takes its place
+  const homeIdsSnapshot = () => P().homes.map((h) => (h.building
+    ? [h.building.id ?? null, Math.round(h.building.x * 10) / 10, Math.round(h.building.z * 10) / 10] : null));
+  // → old index → new index (-1: gone), or null when nothing moved
+  const homeMap = (saved) => {
+    if (!Array.isArray(saved) || !saved.length) return null;
+    const now = P().homes;
+    const map = new Map();
+    const used = new Set();
+    saved.forEach((s, i) => {
+      if (!Array.isArray(s) || s[0] == null) return;
+      const j = now.findIndex((h, k) => !used.has(k) && h.building?.id != null && h.building.id === s[0]);
+      if (j >= 0) { map.set(i, j); used.add(j); }
+    });
+    saved.forEach((s, i) => {
+      if (map.has(i) || !Array.isArray(s) || !Number.isFinite(s[1]) || !Number.isFinite(s[2])) return;
+      let best = -1;
+      let bd = HOME_MATCH_DIST;
+      now.forEach((h, k) => {
+        if (used.has(k) || !h.building) return;
+        const d = dist2(h.building.x, h.building.z, s[1], s[2]);
+        if (d < bd) { bd = d; best = k; }
+      });
+      if (best >= 0) { map.set(i, best); used.add(best); }
+    });
+    const moved = saved.some((s, i) => (map.has(i) ? map.get(i) !== i : !!s)) || saved.length !== now.length;
+    return moved ? (i) => (map.has(i) ? map.get(i) : -1) : null;
+  };
+  const HOME_ROOM = /^home(\d+)$/;
+  const remapRoomKey = (key, to) => {
+    const m = HOME_ROOM.exec(key);
+    if (!m) return key;
+    const j = to(Number(m[1]));
+    const k = j >= 0 ? `home${j}` : null;
+    return k && P().rooms[k] ? k : null;
+  };
+  // A save (the town's state, the player's own things) with its homes moved onto this map's
+  const remapHomes = (state, own) => {
+    const to = homeMap(state?.homeIds);
+    if (!to) return { state, own };
+    const houses = {};
+    for (const [i, v] of Object.entries(state.houses ?? {})) { const j = to(Number(i)); if (j >= 0) houses[j] = v; }
+    const ruins = {};
+    for (const [key, v] of Object.entries(state.ruins ?? {})) { const k = remapRoomKey(key, to); if (k) ruins[k] = v; }
+    const people = Array.isArray(state.people) ? state.people.map((p) => (Number.isInteger(p?.home) && p.home >= 0 ? { ...p, home: to(p.home) } : p)) : state.people;
+    const jobsOf = (list) => (Array.isArray(list) ? list.flatMap((j) => {
+      if (j?.kind !== 'rebuild' || typeof j.data?.key !== 'string') return [j];
+      const k = remapRoomKey(j.data.key, to);
+      return k ? [{ ...j, data: { ...j.data, key: k } }] : [];
+    }) : list);
+    const next = { ...state, houses, ruins, people, jobs: jobsOf(state.jobs) };
+    console.info('[Town] the map\'s houses changed since the save — homes moved onto the new ones');
+    return { state: next, own: own === state ? next : own && { ...own, jobs: jobsOf(own.jobs) } };
   };
 
   // spawnTown: the town's houses (world) and the player's own things back
@@ -643,7 +713,7 @@ export function installTownHomes(T, ctx) {
   const applyHouses = (h) => { T.houses = cleanHouses(h); };
 
   Object.assign(T, {
-    applyHouses, openStorage, storageKind: () => (source ?? chestSource).kind, bagCount, bagFullNote, bagRoom, bedActs, chestActs, doorAccess, doorActs, freeHome, handleHomesNet, homeKey: myKey, homesSnapshot,
+    applyHouses, homeIdsSnapshot, remapHomes, openStorage, storageKind: () => (source ?? chestSource).kind, bagCount, bagFullNote, bagRoom, bedActs, chestActs, doorAccess, doorActs, freeHome, handleHomesNet, homeKey: myKey, homesSnapshot,
     lockedNote, myHome, myHomes, reserveFirst, resetHomes, restoreHomes, settleAfterSpawn, storage, updateHomes,
   });
 }

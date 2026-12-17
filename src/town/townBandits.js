@@ -5,16 +5,16 @@
 // raider who runs into the player fights an armed one and holds up an unarmed one — pay or run,
 // a fight —), the gang (the camp's bandits are the raiders — and the night defense's wave: the
 // ones beaten are gone, one more turns up each morning, never fewer than GANG_MIN by nightfall nor
-// more than GANG_MAX, and a bigger gang carries more gear), and the sheriff's thanks the morning after the player beats some of them (he
-// comes over with a reward — townMissions.js 'nightThanks').
+// more than GANG_MAX, and a bigger gang carries more gear). No coins for beating them (fishing's
+// the way to coins).
 
 import { BANDIT_ROLES, ROLES, SHOUT_BANDIT, SHOUT_CAMP_COUNT, SHOUT_CAMP_DRAW_ARMED, SHOUT_CAMP_DRAW_UNARMED, SHOUT_CAMP_LAST, SHOUT_CAMP_ROB, SHOUT_CAMP_SPARE, SHOUT_CAMP_WARN, SHOUT_MUG, characterForRole, fillLine, firstName, randomName } from './townPeople.js';
 import { GOODS, GOOD_IDS } from './townEconomy.js';
 import {
   BANDIT_CAMP_R, BANDIT_GEAR_FROM, BANDIT_GEAR_SHARE, BURGLE_CHEST_MAX, BURGLE_CHEST_SHARE, BURGLE_GOODS, BURGLE_MAX, BURGLE_S, BURGLE_SHARE,
   CAMP_ATTACK_DIST, CAMP_DEFENDERS, CAMP_GRACE_S, CAMP_REMIND_S, CAMP_ROB, CAMP_WARN_DIST, CROP_REGROW_S,
-  DEFENSE_HOURS, GANG_GROW_HOUR, GANG_GROW_PER_DAY, GANG_MAX, GANG_MIN, GANG_TOPUP_HOUR, HOLDUP_REACH_S, NIGHT_KILL_REWARD, NIGHT_RAID_ACTS, NIGHT_RAID_HOURS, NIGHT_RAID_STAY,
-  NIGHT_ROB, NIGHT_ROB_EVERY_S, RAID_GATHER_R, RAID_NOTICE_DIST, RAID_PLAYER_HOUSE_CHANCE, RAID_TAKE, RAID_UNSEEN_DIST, SHERIFF_SEEK_S,
+  DEFENSE_HOURS, GANG_GROW_HOUR, GANG_GROW_PER_DAY, GANG_MAX, GANG_MIN, GANG_TOPUP_HOUR, HOLDUP_REACH_S, NIGHT_RAID_ACTS, NIGHT_RAID_HOURS, NIGHT_RAID_STAY,
+  NIGHT_ROB, NIGHT_ROB_EVERY_S, RAID_GATHER_R, RAID_NOTICE_DIST, RAID_PLAYER_HOUSE_CHANCE, RAID_TAKE, RAID_UNSEEN_DIST,
   TALK_RANGE, dist2, inHours, pickOf, rand,
 } from './townConfig.js';
 
@@ -536,20 +536,17 @@ export function installTownBandits(T, ctx) {
     return best;
   };
 
-  // ── The sheriff's thanks ──
-  // The player beat a bandit at night: the sheriff will hear of it (onJobDeath)
-  const noteNightKill = (n) => {
+  // Raiders out in town tonight (the wave light — townMode.js updateWaveLight)
+  const raidUnderway = () => T.isNight && T.npcs.some((n) => n.alive && n.def.outlaw && !n.inside
+    && (n.fighter || n.raidGather || n.raidsLeft > 0 || RAIDING.has(n.task?.type)));
+
+  // ── Bandits beaten at night ──
+  // (counted for the night — no coins for them: fishing's the way to coins)
+  const noteNightKill = () => {
     T.nightKills.n += 1;
-    T.nightKills.coins += NIGHT_KILL_REWARD * (n.role === 'banditBoss' ? 2 : 1);
-    if (T.nightKillNote !== nightOf()) {
-      T.nightKillNote = nightOf();
-      T.feedLine('The sheriff will want a word with you in the morning.');
-    }
     T.save();
   };
-  const sheriffOf = () => T.npcs.find((n) => n.alive && n.role === 'sheriff' && !n.fighter && n.jailedUntil <= T.simT) ?? null;
-  // Morning: the night's news, the sheriff's reward (a job ready to be paid — merged into one
-  // already waiting), and him going over to the player about it
+  // Morning: the night's news
   const updateMorning = () => {
     if (T.isNight || T.hour() < 6) return;
     const plan = T.raidPlan;
@@ -560,37 +557,7 @@ export function installTownBandits(T, ctx) {
         fields ? `raided the fields ${fields > 1 ? `${fields} times` : 'once'}` : null].filter(Boolean);
       if (parts.length) T.feedLine(`Last night the bandits ${parts.join(', ')}.`);
     }
-    const sheriff = sheriffOf();
-    if (!sheriff || !inHours(T.hour(), sheriff.def.hours)) return;
-    if (T.nightKills.n > 0) {
-      const { n: k, coins } = T.nightKills;
-      T.nightKills = { n: 0, coins: 0 };
-      const j = T.jobs.find((x) => x.giverId === sheriff.id && x.status === 'done' && x.kind === 'nightThanks');
-      if (j) {
-        j.data.beaten = (j.data.beaten ?? 0) + k;
-        j.reward = { ...j.reward, coins: (j.reward.coins ?? 0) + coins };
-        j.data.soughtFor = null;
-      } else {
-        T.jobs.push({
-          id: T.nextJobId++, kind: 'nightThanks', status: 'done', giverId: sheriff.id,
-          title: 'The sheriff\'s thanks', desc: '', data: { beaten: k },
-          reward: { coins, attitude: 0.15, town: Math.min(0.1, 0.02 * k) },
-        });
-      }
-      T.save();
-    }
-    seekPlayer(sheriff);
-  };
-  // The sheriff comes over: a reward waiting (once each)
-  const seekPlayer = (sheriff) => {
-    if (T.law.stars > 0 || T.inRoom || T.jail || ctx.isPlayerDead() || sheriff.inside || sheriff.questing || sheriff.following) return;
-    if (['seek', 'talk', 'respond', 'search', 'arrest', 'brawl', 'guide'].includes(sheriff.task?.type)) return;
-    const j = T.jobs.find((x) => x.giverId === sheriff.id && x.data.soughtFor !== x.status
-      && x.status === 'done' && x.kind === 'nightThanks');
-    if (!j || !T.take(sheriff)) return;
-    j.data.soughtFor = j.status;
-    T.clearTalk(sheriff);
-    T.setTask(sheriff, { type: 'seek', dur: Infinity, jobId: j.id, until: T.simT + SHERIFF_SEEK_S, greet: j.kind });
+    if (T.nightKills.n) T.nightKills = { n: 0, coins: 0 };
   };
   // (townReactions updateSpecialTask) walking up to the player, then the talk box (the job's)
   const updateSeek = (n, t, dt) => {
@@ -656,7 +623,7 @@ export function installTownBandits(T, ctx) {
   };
 
   Object.assign(T, {
-    banditGear, burgle, campFightAll, decideBandit, ensureGang, handleBanditNet, nearestRaider, noteNightKill, noteRaid,
+    banditGear, burgle, campFightAll, decideBandit, ensureGang, handleBanditNet, nearestRaider, noteNightKill, raidUnderway, noteRaid,
     onRaidHome, raidField, restoreBandits, standoffGang, startRaid, updateCampWatch, updateHoldup, updateNightRaid, updateSeek,
   });
 }

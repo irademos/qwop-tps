@@ -19,8 +19,8 @@
 //     that player ('standAsk' → 'standAns').
 
 import {
-  GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SHOP_GEAR, TRADE_SHOPS, buyBackPrice, goodPrice, keeperShop,
-  sellerGoodsOf, supplierShop,
+  FISH_SELL_PRICE, GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SHOP_GEAR, TRADE_SHOPS, buyBackPrice, buysAllFish,
+  goodPrice, keeperShop, sellerGoodsOf, supplierShop,
 } from './townEconomy.js';
 import { firstName } from './townPeople.js';
 import {
@@ -289,7 +289,7 @@ export function installTownMarket(T, ctx) {
   // ── The player and a seller (the buy card at their spot, the talk box anywhere) ──
   const shuns = (n) => n.attitude < GRUDGE_ATTITUDE;
   const buyPrice = (n, g) => Math.max(1, Math.round(goodPrice(g) * (n.attitude >= FRIEND_ATTITUDE ? 1 - FRIEND_DISCOUNT : 1)));
-  const sellPrice = (n, g) => Math.max(1, Math.round(buyBackPrice(g) * (n.attitude >= FRIEND_ATTITUDE ? 1 + FRIEND_DISCOUNT : 1)));
+  const sellPrice = (n, g) => Math.max(1, Math.round((buysAllFish(n.role, g) ? FISH_SELL_PRICE : buyBackPrice(g)) * (n.attitude >= FRIEND_ATTITUDE ? 1 + FRIEND_DISCOUNT : 1)));
   // (a client's trade goes to the host, who keeps everyone's purse and stock)
   const tellTrade = (n, g, d, cash) => {
     if (T.netMode === 'client') T.net.send(T.net.hostId(), { w: 1, op: 'trade', id: n.id, g, d, cash });
@@ -314,24 +314,51 @@ export function installTownMarket(T, ctx) {
   const sellBlock = (n, g) => {
     if (shuns(n)) return `${firstName(n.name)} won't trade with you`;
     if (T.goods[g] <= 0) return `You've no ${GOODS[g].label.toLowerCase()}`;
+    // (fish to the fishmonger / the fisher: always taken — FISH_BUYERS)
+    if (buysAllFish(n.role, g)) return null;
     if (n.money < sellPrice(n, g)) return `${firstName(n.name)} can't afford it`;
     if ((n.carry[g] || 0) >= (n.def.keeper ? KEEPER_STOCK_MAX : CARRY_MAX)) return `${firstName(n.name)} has plenty`;
     return null;
   };
-  const playerSell = (n, g) => {
+  const playerSell = (n, g, { quiet = false } = {}) => {
     if (!n.alive || sellBlock(n, g)) return false;
     const price = sellPrice(n, g);
     T.goods[g] -= 1;
     T.renderGoods();
-    n.carry[g] = (n.carry[g] || 0) + 1;
-    n.money -= price;
-    tellTrade(n, g, 1, -price);
+    if (buysAllFish(n.role, g)) {
+      // (the catch goes off to market: their purse isn't touched, their stock tops out)
+      const stocked = (n.carry[g] || 0) < (n.def.keeper ? KEEPER_STOCK_MAX : CARRY_MAX);
+      if (stocked) n.carry[g] = (n.carry[g] || 0) + 1;
+      tellTrade(n, g, stocked ? 1 : 0, 0);
+    } else {
+      n.carry[g] = (n.carry[g] || 0) + 1;
+      n.money -= price;
+      tellTrade(n, g, 1, -price);
+    }
     ctx.addCoins(price);
-    ctx.playSfx?.('coin');
     T.remember(n, 'customer');
     T.questNote('sell');
-    T.feedLine(`Sold ${GOODS[g].emoji} ${GOODS[g].label.toLowerCase()} to ${firstName(n.name)}. +${price} coins`);
+    if (!quiet) {
+      ctx.playSfx?.('coin');
+      T.feedLine(`Sold ${GOODS[g].emoji} ${GOODS[g].label.toLowerCase()} to ${firstName(n.name)}. +${price} coins`);
+    }
     return true;
+  };
+  // Everything of a good the player has that a seller will take (fish to the fishmonger) → coins
+  const playerSellAll = (n, g) => {
+    let sold = 0;
+    let coins = 0;
+    while (T.goods[g] > 0 && !sellBlock(n, g)) {
+      const price = sellPrice(n, g);
+      if (!playerSell(n, g, { quiet: true })) break;
+      sold += 1;
+      coins += price;
+    }
+    if (sold) {
+      ctx.playSfx?.('coin');
+      T.feedLine(`Sold ${sold} ${GOODS[g].emoji} ${GOODS[g].label.toLowerCase()} to ${firstName(n.name)}. +${coins} coins`);
+    }
+    return sold;
   };
   // The talk box's trade buttons for a seller (townActs.js chat): Buy / Sell their good, Buy
   // their gear (reopen: shows the talk again after a trade)
@@ -373,6 +400,16 @@ export function installTownMarket(T, ctx) {
           reopen(playerSell(n, sg) ? `I'll take that. ${GOODS[sg].emoji}` : why ? `${why.replace(`${firstName(n.name)} `, 'I ')}.` : 'No thanks.');
         },
       });
+      // (fish to the fishmonger / the fisher: the whole catch at once)
+      if (buysAllFish(n.role, sg) && T.goods[sg] > 1) {
+        out.push({
+          label: `Sell all ${T.goods[sg]} ${GOODS[sg].emoji} (${T.goods[sg] * sellPrice(n, sg)} 🪙)`, act: true,
+          onClick: () => {
+            const sold = playerSellAll(n, sg);
+            reopen(sold ? `That's a fine catch! ${GOODS[sg].emoji}` : 'No thanks.');
+          },
+        });
+      }
     }
     return out;
   };

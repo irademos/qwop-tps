@@ -72,6 +72,10 @@ export function installTownFolk(T, ctx) {
   // player (take) and gives them back when they go back to normal life (release, from decide)
   const mp = () => T.netMode === 'host' || T.netMode === 'client';
   const isHost = () => T.netMode !== 'client';
+  // Who-owns-what's key for a saved record (houses, fields, plots, the tower): a town of your own
+  // has no other players, so the player's own member key there — left by a shared town that
+  // dropped to just you, then saved — is the player's ('me')
+  const ownerKey = (k) => (!mp() && k === ctx.memberKey?.() ? 'me' : k);
   const myId = () => T.net?.id() ?? null;
   const mine = (n) => (T.netMode === 'client' ? n.ctrl === myId() : !n.ctrl || n.ctrl === myId());
   const take = (n) => {
@@ -484,7 +488,7 @@ export function installTownFolk(T, ctx) {
 
   Object.assign(T, {
     assignWork, clearBubble, decide, distToPlayer, faceToward, groundY, isHost, isWorking,
-    makeNpc, mine, mp, myId, npcMoney, planPath, playerPos, randomNear, releaseBody, say, sees,
+    makeNpc, mine, mp, myId, npcMoney, ownerKey, planPath, playerPos, randomNear, releaseBody, say, sees,
     setTask, startTask, stepPath, syncBody, take, updateLod, walkable, wet, wetGoal,
   });
 }
