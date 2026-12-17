@@ -341,7 +341,7 @@ export const WRECK_PER_RAIDERS = 4;
 export const WRECK_MAX = 3;
 export const WRECK_S = [6, 9];
 export const REBUILD_WOOD = 15;
-export const REBUILD_REWARD = 60;
+export const REBUILD_REWARD = 10;          // (small: fishing's the way to coins)
 export const REBUILD_S = 8;                 // s the owner works at the rubble (in a cloud of smoke) before it stands again
 export const BURGLE_S = [4, 7];             // s a burglar spends inside
 export const BURGLE_SHARE = 0.3;            // of a townsperson's money a break-in takes…
@@ -364,8 +364,6 @@ export const GANG_TOPUP_HOUR = 18;          // …nor at this hour (beaten down 
 // A bigger gang is better armed: from this many bandits, some carry this (the chief all of it)
 export const BANDIT_GEAR_FROM = { bombs: 8, shield: 10, gun: 12, wand: 15, bubble: 18 };
 export const BANDIT_GEAR_SHARE = 0.5;       // of the bandits who carry each piece unlocked
-// The sheriff's thanks: the morning after the player beats bandits at night, he comes over with a
-// reward (a job ready to be paid — townMissions.js 'nightThanks')
 // The night defense (townDefense.js): from the first hour, for three hours, the sheriff looks for
 // the player to help hold the bandits off — accepted, he leads them to a spot on the Endless walk
 // near where he asked and a wave comes at them along it (their own gear, no auto-buy). The wave
@@ -376,8 +374,6 @@ export const DEFENSE_HARDER_EVERY = 3;      // nights: every this many the wave 
 export const DEFENSE_LEVEL_MAX = 15;        // (the Endless wave it plays at most)
 export const DEFENSE_START_R = 3;           // m from the start spot: the wave begins
 export const DEFENSE_REASK_S = 10;          // s after walking off his question before he asks again
-export const DEFENSE_REWARD = [20, 10];     // coins for holding them off: base + per level
-export const NIGHT_KILL_REWARD = 15;        // coins a bandit beaten at night (the chief: double)
 export const SHERIFF_SEEK_S = 120;          // s the sheriff looks for the player before leaving it to them (❓ / ❗ stays)
 
 // ── Missions ──
@@ -388,7 +384,7 @@ export const ACT_DIST = 2.4;                // m — a job's 📦 / 💰 near it
 // fill the houses; each player has a house kept for them (bought before it's theirs)
 export const HOUSE_PRICE = 100;             // coins for the player's house
 export const MIN_TOWNSFOLK = 6;             // a player moving in never pushes the town below this (FOUNDING_ROLES' first ones)
-export const BAG_MAX = 15;                  // goods the player can carry (the rest stays in the chest at home)
+export const BAG_MAX = 40;                  // goods the player can carry (the rest stays in the chest at home)
 export const WALLET_MAX = 300;              // coins in the player's wallet (more stays on the ground / in the chest)
 export const LOCKPICK_MAX = 3;              // lock-picks carried (single use)
 // The jail (townRooms.js ROOM_TYPES.jail — home_interior.glb with a cell of bars and the

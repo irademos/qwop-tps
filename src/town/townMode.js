@@ -151,6 +151,8 @@ const GUEST_CARRY_KEY = 'sq:guestTownCarry';
 const CLOUD_LOAD_MS = 6000;
 const CLOUD_SAVE_MS = 10000;
 const HIDDEN_LEAVE_MS = 15000;
+const WAVE_LIGHT_CHECK_S = 0.5; // s between looks for a wave / raid on (the wave light)
+const WAVE_LIGHT_FADE_S = 2.5;  // s the wave light takes to come up / fade away
 
 const _talkFocus = new THREE.Vector3();
 
@@ -531,9 +533,11 @@ export function createTownMode(ctx) {
     departed: T.departed,
     nextId: T.nextId,
     houses: T.houses,
+    homeIds: T.homeIdsSnapshot(),
     fieldOwners: T.fieldOwners,
     plotOwners: T.plotOwners,
     tower: T.tower,
+    wizardTower: T.wizardTower,
     goods: { ...goods },
     items: ctx.getItems() ?? T.lastItems,
     ...T.homesSnapshot(),
@@ -556,9 +560,11 @@ export function createTownMode(ctx) {
     departed: T.departed,
     nextId: T.nextId,
     houses: T.houses,
+    homeIds: T.homeIdsSnapshot(),
     fieldOwners: T.fieldOwners,
     plotOwners: T.plotOwners,
     tower: T.tower,
+    wizardTower: T.wizardTower,
     raidNight: T.raidNight,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
@@ -687,6 +693,19 @@ export function createTownMode(ctx) {
     const k = Math.min(1, Math.min(h - NIGHT_TO_H, NIGHT_FROM_H - h) / TWILIGHT_H);
     return 1 - k * k * (3 - 2 * k);
   };
+  // The wave light: moonlight by night while the defense wave / a raid is on, so the fight can
+  // be seen (the sky stays black — bootstrapGameApp.js setSunHour's boost), eased in and out
+  T.waveLight = 0;
+  let waveLightWant = 0;
+  let waveLightAt = 0;
+  const updateWaveLight = (dt) => {
+    if (T.simT >= waveLightAt) {
+      waveLightAt = T.simT + WAVE_LIGHT_CHECK_S;
+      waveLightWant = T.isNight && !T.inRoom && (T.defenseFighting?.() || T.defense?.phase === 'lead' || T.raidUnderway?.()) ? 1 : 0;
+    }
+    const step = dt / WAVE_LIGHT_FADE_S;
+    T.waveLight = waveLightWant > T.waveLight ? Math.min(waveLightWant, T.waveLight + step) : Math.max(waveLightWant, T.waveLight - step);
+  };
   const applyTime = () => {
     const h = hour();
     const night = h >= NIGHT_FROM_H || h < NIGHT_TO_H;
@@ -696,7 +715,7 @@ export function createTownMode(ctx) {
       T.rooms.setNight(night);
     }
     T.nightLevel = nightLevelAt(h);
-    ctx.setSunHour?.(h, T.nightLevel);
+    ctx.setSunHour?.(h, T.nightLevel, T.waveLight);
     topClock.textContent = clockText({ day: false });
   };
   // From late dusk to early dawn, out past the houses, the player carries a lantern (a little nearer before it's
@@ -728,6 +747,8 @@ export function createTownMode(ctx) {
   // state: the town (a save of your own, or a shared town's world); own: the player's things
   // (the same save for a town of your own)
   const spawnTown = (state = load(), own = withOwn(state)) => {
+    // (a save from before the map's houses changed: its homes moved onto the new ones — townHomes.js)
+    ({ state, own } = T.remapHomes(state, own));
     T.npcs = [];
     T.gossip = [];
     T.arrivals = [];
@@ -742,7 +763,7 @@ export function createTownMode(ctx) {
     T.restoreHomes(state, own);
     // (the fields — whose they are — and the player's seeds / what they planted: townFarming.js)
     T.restoreFarm(state, own);
-    // (the archer tower, if the town has one — townTower.js)
+    // (the archer / wizard tower, if the town has them — townTower.js)
     T.restoreTower(state);
     // (the last raid night, the bandits the player beat last night — townBandits.js)
     T.restoreBandits(state, own);
@@ -961,6 +982,7 @@ export function createTownMode(ctx) {
     T.resetLights();
     ctx.setPropObstacles?.(null);
     ctx.setSunHour?.(null);
+    T.waveLight = 0;
     root.parent?.remove(root);
     hud.classList.add('hidden');
     document.body.classList.remove('town-mode');
@@ -981,6 +1003,7 @@ export function createTownMode(ctx) {
     // (the night holds while the sheriff leads the player out / they fight the wave — townDefense.js)
     if (!T.defenseHoldsClock()) clock.minutes += dt * MINUTES_PER_SEC;
     if (clock.minutes >= 1440) { clock.minutes -= 1440; clock.day += 1; }
+    updateWaveLight(dt);
     applyTime();
     updateLantern();
     if (T.mp()) { T.checkNetRole(); T.netTick(); }

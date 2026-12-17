@@ -20,7 +20,7 @@
 // • Rebuilding: a job (townMissions.js kind 'rebuild') from its owner — the resident, the
 //   weaponsmith (the shop), the sheriff (the jail) — who comes up to the player by day to ask
 //   (the `seek` task — townBandits.js updateSeek). Taken: REBUILD_WOOD wood brought to the rubble
-//   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 15, so one trip or
+//   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 40, so one trip or
 //   the cart), then the owner walks over and works at it REBUILD_S in a cloud of smoke, it stands
 //   again (T.rebuildBuilding(key, { now })) and they come over with the reward (REBUILD_REWARD).
 //   Jobs are the player's own (saved); a shared town's ruins are everyone's (townRuins.js 'ruin'
@@ -371,6 +371,10 @@ export function installTownRebuild(T, ctx) {
   const tendJobs = () => {
     for (const j of rebuildJobs()) {
       jobSeen[j.data.key] = T.simT;
+      // (the 📍 at the rubble's door as the map has it now — a save's from before the map's
+      // houses changed pointed at where the old one stood)
+      const d = doorOf(j.data.key);
+      if (d && (j.data.target?.x !== d.x || j.data.target?.z !== d.z)) j.data.target = { x: d.x, z: d.z, h: 1.6 };
       if (j.status === 'done' || builds.has(j.id) || T.isRuined(j.data.key)) continue;
       T.dropJob(j);
       if (j.status === 'active') T.feedLine(`${nameOf(j.data.key, { the: false })} has been rebuilt — ${j.title.toLowerCase()} is done with.`);

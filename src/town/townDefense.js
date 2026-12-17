@@ -23,7 +23,7 @@
 
 import { firstName, fillLine } from './townPeople.js';
 import {
-  DEAD_BODY_S, GANG_MAX, DEFENSE_HARDER_EVERY, DEFENSE_HOURS, DEFENSE_LEVEL_MAX, DEFENSE_REASK_S, DEFENSE_REWARD, DEFENSE_START_R,
+  DEAD_BODY_S, GANG_MAX, DEFENSE_HARDER_EVERY, DEFENSE_HOURS, DEFENSE_LEVEL_MAX, DEFENSE_REASK_S, DEFENSE_START_R,
   TALK_RANGE, dist2, inHours, pickOf,
 } from './townConfig.js';
 import { newLead } from './townGuide.js';
@@ -283,12 +283,10 @@ export function installTownDefense(T, ctx) {
     if (won) {
       D.phase = 'won';
       D.left = 0;
-      const coins = DEFENSE_REWARD[0] + DEFENSE_REWARD[1] * D.level;
-      ctx.addCoins(coins);
-      ctx.playSfx('coin');
+      // (no coins for it — fishing's the way to coins; holding them off keeps the town standing)
       if (ally && T.isAlly(ally)) T.say(ally, 'We did it! Nobody\'s raiding this town tonight.', { big: true });
-      ctx.showBanner('TOWN DEFENDED', `The bandits won't come tonight · 🪙 +${coins}`, 3200);
-      T.feedLine(`You held the bandits off — the sheriff pays you ${coins} coins.`);
+      ctx.showBanner('TOWN DEFENDED', 'The bandits won\'t come tonight', 3200);
+      T.feedLine('You held the bandits off — the town stands.');
       const s = sheriffById(D.sheriffId);
       if (s) s.attitude = Math.min(1, (s.attitude ?? 0) + 0.15);
     } else {

@@ -361,7 +361,7 @@ export function installTownFarming(T, ctx) {
     for (const [i, v] of Object.entries(p)) {
       const idx = Number(i);
       if (Number.isInteger(idx) && idx >= 0 && idx < plots().length && typeof v?.k === 'string') {
-        out[idx] = { k: v.k, n: typeof v.n === 'string' ? v.n.slice(0, 40) : '', b: Math.max(0, Math.min(PLOT_PLANTERS, Math.floor(Number(v.b) || 0))) };
+        out[idx] = { k: T.ownerKey(v.k), n: typeof v.n === 'string' ? v.n.slice(0, 40) : '', b: Math.max(0, Math.min(PLOT_PLANTERS, Math.floor(Number(v.b) || 0))) };
       }
     }
     return out;
@@ -405,7 +405,7 @@ export function installTownFarming(T, ctx) {
     if (!p || typeof p !== 'object') return out;
     for (const [i, v] of Object.entries(p)) {
       const idx = Number(i);
-      if (Number.isInteger(idx) && idx >= 0 && idx < fields().length && typeof v?.k === 'string') out[idx] = { k: v.k, n: typeof v.n === 'string' ? v.n.slice(0, 40) : '' };
+      if (Number.isInteger(idx) && idx >= 0 && idx < fields().length && typeof v?.k === 'string') out[idx] = { k: T.ownerKey(v.k), n: typeof v.n === 'string' ? v.n.slice(0, 40) : '' };
     }
     return out;
   };

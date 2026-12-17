@@ -511,6 +511,18 @@ export function installTownLayout(T, ctx) {
       avoid: [market, fire, camp, wizard, ...fields, ...plots],
     });
     if (tower) { nav.block(tower.x, tower.z, tower.blockR); nav.refresh(); }
+    // The wizard tower's spot (townTower.js — the same tower, a wizard on top): beside the archer
+    // tower's, a way off to one side of the way in from the woods (the other side if not there)
+    let wizardTower = null;
+    for (const side of [16, -16, 24, -24]) {
+      wizardTower = pickTowerSite({
+        nav, groundAt, center: C, woods: woodsAt, buildings, nearRoad, side,
+        avoid: [market, fire, camp, wizard, ...fields, ...plots, tower],
+      });
+      if (wizardTower && (!tower || dist2(wizardTower.x, wizardTower.z, tower.x, tower.z) > 10)) break;
+      wizardTower = null;
+    }
+    if (wizardTower) { nav.block(wizardTower.x, wizardTower.z, wizardTower.blockR); nav.refresh(); }
     const places = {
       center: C, market, marketStalls, shops, rooms, fire,
       // (the shop / the jail torn down by the bandits — townRebuild.js: the weaponsmith by its
@@ -520,7 +532,7 @@ export function installTownLayout(T, ctx) {
       get jail() { return T.jailCage?.()?.cell ?? jailPos; },
       get jailYaw() { return T.jailCage?.()?.yaw ?? jailYaw; },
       get officeSpot() { return T.jailCage?.()?.office ?? officeSpot; },
-      homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard, tower,
+      homes, treeSpots, fields, plots, shore, fishSpot, patrol, entrance, camp, campFire, wizard, tower, wizardTower,
       woods: woodsAt,
       // the player arrives between the shop and the fire
       spawn: (() => {
@@ -610,7 +622,7 @@ export function installTownLayout(T, ctx) {
     group.add(star);
     // The hoses' taps, the fields' signs, the plots' signposts and planter boxes (townFarming.js)
     T.buildFarm(group, places);
-    // The archer tower's spot: its signpost, the tower once bought (townTower.js)
+    // The towers' spots (the archer's, the wizard's): a signpost, the tower once bought (townTower.js)
     T.buildTower(group, places);
     // Fields: rows of crops in planter boxes (planter_box.glb)
     const soilY = planterSoilY(FIELD_PLANTER_HEIGHT);

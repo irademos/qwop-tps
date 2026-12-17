@@ -326,6 +326,14 @@ const SUN_LOW_AMBIENT = 0.45; // ambient at the horizon (× the day's)
 const SUN_LOW_SKY = 0.4;      // sky brightness at the horizon
 // The sea / lakes' brightness at night (× the day's): mostly dark, not black
 const WATER_NIGHT_BRIGHTNESS = 0.22;
+// Town's wave light (setSunHour's `boost`, 0…1 — a night defense wave / a raid on): a cool
+// moonlight so the fight can be seen, the sky left black. × the day preset's ambient / sun, by the night
+const MOON_AMBIENT = 0.3;
+const MOON_LIGHT = 0.25;
+const MOON_COLOR = new THREE.Color(0xb4c4ff);
+const MOON_AMBIENT_COLOR = new THREE.Color(0x8ea0d8);
+const MOON_OFFSET = new THREE.Vector3(-0.45, 0.8, 0.4).normalize();
+const WATER_MOON_BRIGHTNESS = 0.2; // the water lifted by it (on top of WATER_NIGHT_BRIGHTNESS)
 // Retro pixels (Settings → Retro Pixels, a slider): `displaySettings.retroPixels` = how many
 // pixels the 3D view renders across its shorter side whatever the screen (0 = off; the slider's
 // stops are RETRO_PIXEL_STEPS in settingsPanel.js), and the canvas is scaled up with `image-rendering: pixelated` — chunky
@@ -1618,6 +1626,7 @@ async function initCore(runtimeContext) {
   // null = no sun cycle (every other mode): the fixed offset, white light, full sky
   let _sunHour = null;
   let _sunNightLevel = 0; // Town's twilight: 0 day … 1 night (TWILIGHT_H in townConfig.js)
+  let _sunBoost = 0;      // Town's wave light: 0 … 1 (setSunHour's boost — MOON_*)
   // The active map's water materials (sea / lakes — MapLoader's createWaterMaterial, uBrightness)
   let _waterMatsOf = null;
   let _waterMats = [];
@@ -1696,7 +1705,9 @@ async function initCore(runtimeContext) {
   };
   const _applySun = () => {
     // (the water: dimmed with the night, whatever else applies)
-    const waterK = _sunHour == null ? 1 : 1 - (1 - WATER_NIGHT_BRIGHTNESS) * _sunNightLevel;
+    // (the wave light: how much moonlight there is — none by day)
+    const moon = _sunHour == null ? 0 : _sunBoost * _sunNightLevel;
+    const waterK = _sunHour == null ? 1 : 1 - (1 - WATER_NIGHT_BRIGHTNESS) * _sunNightLevel + WATER_MOON_BRIGHTNESS * moon;
     for (const m of _mapWaterMaterials()) m.uniforms.uBrightness.value = waterK;
     const off = displaySettings.highContrastMode || _sunHour == null
       || (lastAutoMode || getAutoMode()) === 'night';
@@ -1704,6 +1715,23 @@ async function initCore(runtimeContext) {
       if (_sunHour == null) _sunOffset.copy(SHADOW_LIGHT_OFFSET);
       dirLight?.color.copy(_sunWhite);
       ambientLight?.color.copy(_sunWhite);
+      // (Town's night: the night preset's lights — off — plus the wave light's moonlight; the
+      // background stays the night's black)
+      if (_sunHour != null && !displaySettings.highContrastMode) {
+        const moonA = DISPLAY_PRESETS.day.ambientIntensity * MOON_AMBIENT * moon;
+        const moonI = DISPLAY_PRESETS.day.directionalIntensity * MOON_LIGHT * moon;
+        if (ambientLight) {
+          ambientLight.intensity = clampValue(displaySettings.ambientIntensity, 0, 2) + moonA;
+          if (moonA > 0.001) ambientLight.color.copy(MOON_AMBIENT_COLOR);
+        }
+        if (dirLight) {
+          dirLight.intensity = clampValue(displaySettings.directionalIntensity, 0, 2) + moonI;
+          if (moonI > 0.001) {
+            dirLight.color.copy(MOON_COLOR);
+            _sunOffset.copy(MOON_OFFSET).multiplyScalar(SHADOW_LIGHT_OFFSET.length());
+          }
+        }
+      }
       if (scene) scene.backgroundIntensity = 1;
       _setSkyGlow(0);
       return;
@@ -1720,21 +1748,36 @@ async function initCore(runtimeContext) {
     const ease = k * k * (3 - 2 * k);
     const tw = 1 - _sunNightLevel; // 0 at the horizon (= night: lights off, black sky) … 1 out of twilight
     if (dirLight) {
-      dirLight.intensity = clampValue(displaySettings.directionalIntensity, 0, 2) * tw * (SUN_LOW_LIGHT + (1 - SUN_LOW_LIGHT) * ease);
+      const dayI = clampValue(displaySettings.directionalIntensity, 0, 2);
+      const sunI = dayI * tw * (SUN_LOW_LIGHT + (1 - SUN_LOW_LIGHT) * ease);
       if (ease < 0.5) dirLight.color.copy(SUN_LOW_COLOR).lerp(SUN_GOLD_COLOR, ease * 2);
       else dirLight.color.copy(SUN_GOLD_COLOR).lerp(_sunWhite, ease * 2 - 1);
+      const moonI = DISPLAY_PRESETS.day.directionalIntensity * MOON_LIGHT * moon;
+      dirLight.intensity = sunI + moonI;
+      if (moonI > 0.001) {
+        // (the moon's share of the light: its colour, and the shadows from where it hangs)
+        const share = moonI / (sunI + moonI);
+        dirLight.color.lerp(MOON_COLOR, share);
+        _sunOffset.normalize().lerp(MOON_OFFSET, share).normalize().multiplyScalar(SHADOW_LIGHT_OFFSET.length());
+      }
     }
     if (ambientLight) {
-      ambientLight.intensity = clampValue(displaySettings.ambientIntensity, 0, 2) * tw * (SUN_LOW_AMBIENT + (1 - SUN_LOW_AMBIENT) * ease);
+      const dayA = clampValue(displaySettings.ambientIntensity, 0, 2);
+      const sunA = dayA * tw * (SUN_LOW_AMBIENT + (1 - SUN_LOW_AMBIENT) * ease);
+      const moonA = DISPLAY_PRESETS.day.ambientIntensity * MOON_AMBIENT * moon;
+      ambientLight.intensity = sunA + moonA;
       ambientLight.color.copy(AMBIENT_LOW_COLOR).lerp(_sunWhite, ease);
+      if (moonA > 0.001) ambientLight.color.lerp(MOON_AMBIENT_COLOR, moonA / (sunA + moonA));
     }
     if (scene) scene.backgroundIntensity = tw * (SUN_LOW_SKY + (1 - SUN_LOW_SKY) * ease);
     // (the glow lingers a little into the dusk: √tw)
     _setSkyGlow(SKY_GLOW_STRENGTH * (1 - ease) * Math.sqrt(tw));
   };
-  const setSunHour = (h, nightLevel = 0) => {
+  // (boost: Town's wave light, 0…1 — moonlight by night while a wave / raid is on)
+  const setSunHour = (h, nightLevel = 0, boost = 0) => {
     _sunHour = Number.isFinite(h) ? h : null;
     _sunNightLevel = _sunHour == null ? 0 : clampValue(Number(nightLevel) || 0, 0, 1);
+    _sunBoost = _sunHour == null ? 0 : clampValue(Number(boost) || 0, 0, 1);
     _applySun();
   };
 
@@ -10433,7 +10476,7 @@ async function initCore(runtimeContext) {
   // the Endless walk (the stage routes joined up) and an Endless wave comes at them there — the
   // player auto-walks a stretch of the walk from it (one way or the other, at random), the
   // enemies spawning ahead of them as in Endless. Their own Town gear, no auto-buy (Town has
-  // none), no XP; kills drop coins. Not the camp's bandits: just there for the wave. ──
+  // none), no XP, no coins for kills. Not the camp's bandits: just there for the wave. ──
   const TOWN_WAVE_START_NEAR = [8, 60]; // m from where the sheriff asked: a start spot picked at random this far
   const TOWN_WAVE_START_MAX = 160;      // m — none that near: the nearest within this
   const TOWN_WAVE_PATH_LEN = 260;       // m of the walk the wave plays along
@@ -10611,17 +10654,15 @@ async function initCore(runtimeContext) {
       e._waveCounted = true;
       _psStageKills += 1;
       _psUpdateKillHud(true);
+      // (no coins from them — Town's coins come from fishing)
       W.onKill?.({ champion: !!e._waveChampion });
-      const pos = e.group.position.clone();
-      spawnCoinPickup(pos);
-      if (Math.random() < 0.4) spawnCoinPickup(pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.5, 0, (Math.random() - 0.5) * 1.5)));
     }
     const now = performance.now();
     if (W.toSpawn > 0 && now >= W.nextSpawnAt && alive < W.def.maxAlive) {
       const enemy = _endlessSpawnOne(W.toSpawn === 1 && W.def.champion, W);
       if (enemy) {
         enemy._town = true;       // (no Showdown kill stats)
-        enemy._coinDropped = true; // (counted / coins dropped above)
+        enemy._coinDropped = true; // (counted above; no coin drop)
         enemy._fightFoe = true;    // (what allies fight — townAllies.js)
         enemy._waveChampion = W.toSpawn === 1 && W.def.champion;
         // (a plain swordsman may go for an ally beside the player instead)
@@ -11946,6 +11987,9 @@ async function initCore(runtimeContext) {
     else if (kind === 'bow') { // (the archer tower's arrows — townTower.js: `at.d` m from the player, fainter further off)
       const v = 0.8 * Math.max(0, 1 - (at?.d ?? 0) / 50);
       if (v > 0.03) audioManager?.playSynth?.('bowRelease', v);
+    } else if (kind === 'magic') { // (the wizard tower's bolts — townTower.js: fainter further off, like the bow)
+      const v = 0.45 * Math.max(0, 1 - (at?.d ?? 0) / 50);
+      if (v > 0.03) audioManager?.playSFX('SFX/Spells/Spell Impact 1.ogg', v, { cooldownKey: 'town-tower-magic', cooldownMs: 150 });
     } else audioManager?.playSound(kind, { at });
   };
   // The cart rolling (townCart.js — level 0…1 by its speed, `at` = where it is): one loop,
@@ -12069,7 +12113,7 @@ async function initCore(runtimeContext) {
         hearts, characterUrl: url, swingChance, swordDamage: 1, yaw,
       });
       enemy._town = true;
-      enemy._coinDropped = true; // (no stage kill count / XP; the town drops their coins)
+      enemy._coinDropped = true; // (no stage kill count / XP / coins)
       if (gear && Object.values(gear).some(Boolean)) {
         const fighter = createBossFighter({ ..._bossFighterCtx(enemy), name, gear, hud: false, glow: false });
         enemy._townGear = fighter;

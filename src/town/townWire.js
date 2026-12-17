@@ -158,7 +158,7 @@ export function installTownWire(T, ctx) {
       n.dying = { until: T.simT + DEAD_BODY_S };
     }
     const byMe = !!killer && killer === T.myId();
-    if (byMe && n.money >= 1) ctx.dropCoins(new THREE.Vector3(n.x, T.groundY(n) + 0.3, n.z), Math.min(3, 1 + Math.floor(n.money / 8)));
+    if (byMe && n.money >= 1 && !n.def.outlaw) ctx.dropCoins(new THREE.Vector3(n.x, T.groundY(n) + 0.3, n.z), Math.min(3, 1 + Math.floor(n.money / 8)));
     if (byMe || T.distToPlayer(n) < 60) T.feedLine(n.def.outlaw ? `${n.name} is down.` : `${n.name} the ${n.def.label} is dead.`);
     if (!n.def.outlaw) T.gossip.push({ kind: 'murder', who: firstName(n.name), by: byMe ? 'player' : null, at: T.simT, fresh: true });
     if (byMe && !T.isOutlaw(n)) {
@@ -218,6 +218,7 @@ export function installTownWire(T, ctx) {
     if (s.fieldOwners) { T.applyFieldOwners(s.fieldOwners); T.assignWork(); }
     if (s.plotOwners) T.applyPlotOwners(s.plotOwners);
     if ('tower' in s) T.applyTower(s.tower);
+    if ('wizardTower' in s) T.applyWizardTower(s.wizardTower);
     T.restoreRuins(s, { live: true }); // (a building torn down — townRuins.js)
     if (Array.isArray(s.stands)) {
       T.dropRemoteStands();
@@ -433,6 +434,11 @@ export function installTownWire(T, ctx) {
       // (lost the room: everyone's ours, a town of our own from here)
       becomeHost();
       T.netMode = 'off';
+      // (what's the player's is keyed 'me' in a town of their own — townFolk.js ownerKey)
+      T.applyHouses(T.houses);
+      T.applyFieldOwners(T.fieldOwners);
+      T.applyPlotOwners(T.plotOwners);
+      T.applyTower(T.tower);
       T.topPlace.textContent = `${TOWN_NAME} · just you`;
       T.feedLine(T.leftWhileAway
         ? 'You were away, so you left the shared town — go back to the lobby and into Town to rejoin.'

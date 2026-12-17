@@ -65,6 +65,11 @@ export const MARKET_WARES = [...Object.keys(GOODS), 'seeds', 'rod'];
 const BUY_BACK_SHARE = 0.6; // what a seller pays the player for one of their own good, as a share of its price
 export const goodPrice = (g) => GOODS[g].price;
 export const buyBackPrice = (g) => Math.max(1, Math.floor(GOODS[g].price * BUY_BACK_SHARE));
+// Fish is the town's way to coins: the fishmonger and the fisher buy every fish the player brings,
+// whatever they have on hand or in their purse (the catch goes off to market), at FISH_SELL_PRICE
+export const FISH_BUYERS = new Set(['fishmonger', 'fisher']);
+export const FISH_SELL_PRICE = 5;
+export const buysAllFish = (role, g) => g === 'fish' && FISH_BUYERS.has(role);
 
 // The gear (townStalls.js — the weaponsmith's on the shop's back counter, but seeds — the
 // farmers' — and the rod — the fishers' — SELLER_GEAR). kind = what ctx.grantItem gets

@@ -266,7 +266,8 @@ export function installTownMissions(T, ctx) {
   };
   // Saved jobs back (only the kinds there still are: the jobs handed out round town before —
   // deliveries, debts, bounties, the authored chains… — are gone)
-  const KINDS = new Set(['nightThanks', 'rebuild']);
+  // (an old save's 'nightThanks' — the sheriff's pay for bandits beaten at night — is gone: no coins for kills now)
+  const KINDS = new Set(['rebuild']);
   const restoreJobs = (state) => {
     T.jobs = Array.isArray(state?.jobs) ? state.jobs.filter((j) => j && KINDS.has(j.kind) && j.data) : [];
     T.jobs = T.jobs.filter((j) => j.status !== 'open' || npcById(j.giverId));
