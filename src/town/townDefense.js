@@ -10,7 +10,8 @@
 // chief's tree looks; the chief is the wave's champion, last), and each one beaten in the wave is
 // one of them dead in town (`waveKill`).
 //   won     — no raid tonight (nobody's left to raid), the sheriff's reward
-//   lost    — (the player went down) the bandits they didn't beat raid the town
+//   lost    — (the player went down) the bandits they didn't beat raid the town — on from where
+//             they stood, no break (carryOn)
 //   missed  — (the window went by, or "Not tonight") the whole gang raids it
 // The raid itself is townBandits.js' (startRaidNight(max) — the gang's survivors, up to that many).
 // The sheriff fights beside the player with his bow (townAllies.js); badly hurt he runs home and
@@ -274,7 +275,37 @@ export function installTownDefense(T, ctx) {
     T.feedLine('The townsfolk bar their doors.');
     T.actsAt = 0;
   };
-  const endFight = (D, { won, killed = 0, total = D.total }) => {
+  // Lost: the wave's bandits still standing go on into town from right where they stood — the
+  // gang's survivors put there (the chief where the champion was), the ones the wave hadn't
+  // sent out yet just behind them (`ahead` — further along the walk, out of sight), all of them
+  // straight into the raid (townBandits.js startRaidNight: no gathering in the woods first)
+  const carryOn = (D, { standing = [], ahead = null } = {}) => {
+    const nav = T.layout.nav;
+    const ok = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.z) && nav.isWalkable(p.x, p.z);
+    const spots = standing.filter(ok);
+    const champ = spots.find((p) => p.champion) ?? null;
+    const rest = spots.filter((p) => p !== champ);
+    const back = ok(ahead) ? ahead : (rest[rest.length - 1] ?? champ);
+    const ids = [D.bossId, ...(D.queue ?? [])].filter((id) => id != null);
+    let i = 0;
+    for (const id of ids) {
+      const n = T.npcById?.(id);
+      if (!n?.alive || n.fighter || !T.mine(n)) continue;
+      const own = id === D.bossId ? champ : (rest[i++] ?? null);
+      // (no fighter of their own out there: a little apart from each other, behind the others)
+      const p = own ?? (back ? T.randomNear(back.x, back.z, 2.5) : null);
+      if (!p) continue;
+      n.x = p.x;
+      n.z = p.z;
+      n.path = null;
+      n.moving = false;
+      n.inside = false;
+      n.loot = 0;
+      n.fromWave = true;
+      n.task = null;
+    }
+  };
+  const endFight = (D, { won, killed = 0, total = D.total, standing, ahead }) => {
     if (D.phase !== 'fight') return;
     D.total = total;
     // (won: every one of them's down — any the kill count missed go too)
@@ -296,6 +327,11 @@ export function installTownDefense(T, ctx) {
       T.feedLine(D.left
         ? `${D.left} bandit${D.left > 1 ? 's' : ''} got past you — they're heading into town!`
         : 'You went down, but none of them got past you.');
+      // (no break: they carry on into town from where they are, now)
+      if (D.left) {
+        carryOn(D, { standing, ahead });
+        T.startRaidNight?.(D.left);
+      }
     }
     // (the fight's over: the sheriff back to his rounds, the others home)
     if (ally) T.allyLeave(ally);

@@ -1,7 +1,7 @@
 // Town: the bandits — their camp (warning, standoff, fight or robbery), the nightly raid on the
 // town (on a night the sheriff asks the player to defend it — townDefense.js — only as many as the
-// wave's bandits the player didn't stop come: `startRaidNight(max)`; held off, none; always out of
-// the woods first — `gatherInWoods`, places.woods) (break-ins — the player's house too, now and then: its chest —, robberies, the fields; a
+// wave's bandits the player didn't stop come: `startRaidNight(max)` — on from where the wave left
+// them, no break; held off, none; otherwise always out of the woods first — `gatherInWoods`, places.woods) (break-ins — the player's house too, now and then: its chest —, robberies, the fields; a
 // raider who runs into the player fights an armed one and holds up an unarmed one — pay or run,
 // a fight —), the gang (the camp's bandits are the raiders — and the night defense's wave: the
 // ones beaten are gone, one more turns up each morning, never fewer than GANG_MIN by nightfall nor
@@ -35,7 +35,7 @@ const HOLDUP_PAID = ['Pleasure doing business.', 'Smart. Now get lost.', 'See? N
 const HOLDUP_RUN = ['Running, are we? Get them!', 'Wrong answer!', 'Oh, you\'ll pay for that.'];
 const HOLDUP_SPARE = ['Not worth my time. Go.', 'Bah. Scram, before I change my mind.'];
 // Raiders at their night's work (camp watch / auto-aim / the job's 📍 skip or look for them)
-const RAIDING = new Set(['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'holdup', 'wreck']);
+const RAIDING = new Set(['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'holdup', 'wreck', 'siege']);
 // The gear a big gang carries, in the order it gets it (BANDIT_GEAR_FROM)
 const GEAR_ORDER = Object.keys(BANDIT_GEAR_FROM).sort((a, b) => BANDIT_GEAR_FROM[a] - BANDIT_GEAR_FROM[b]);
 // (the same bandit always draws the same pieces: a hash of their id and the piece)
@@ -49,7 +49,7 @@ export function installTownBandits(T, ctx) {
   const campGang = () => {
     const P = T.layout.places;
     return T.npcs.filter((n) => n.alive && n.def.outlaw && !n.fighter && !n.inside && n.jailedUntil <= T.simT
-      && !['raidGather', 'raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup', 'wreck'].includes(n.task?.type)
+      && !['raidGather', 'raid', 'raidHome', 'mug', 'brawl', 'burgle', 'prowl', 'holdup', 'wreck', 'siege'].includes(n.task?.type)
       && dist2(n.x, n.z, P.camp.x, P.camp.z) < CAMP_WARN_DIST);
   };
   const nearestOf = (list) => list.slice().sort((a, b) => T.distToPlayer(a) - T.distToPlayer(b))[0] ?? null;
@@ -306,17 +306,24 @@ export function installTownBandits(T, ctx) {
     T.raidNight = nightOf();
     const gang = T.npcs.filter((n) => n.alive && n.def.outlaw && T.mine(n) && !n.fighter && !n.campStandoff
       && n.jailedUntil <= T.simT && !n.following);
-    const stay = gang.slice().sort((a, b) => (b.role === 'banditBoss') - (a.role === 'banditBoss'))
+    // (the ones who got past the night defense's wave — townDefense.js carryOn, `fromWave` — go
+    // first, from where they are; the chief's the last to stay back)
+    const stay = gang.slice().sort((a, b) => (!!a.fromWave - !!b.fromWave) || ((b.role === 'banditBoss') - (a.role === 'banditBoss')))
       .slice(0, Number.isFinite(max) ? Math.max(0, gang.length - max) : Math.min(NIGHT_RAID_STAY, gang.length - 1));
     const raiders = gang.filter((n) => !stay.includes(n)).slice(0, Math.max(0, max));
+    for (const n of gang) if (stay.includes(n)) n.fromWave = false;
     const houses = Object.entries(T.houses).filter(([, h]) => h.b && Math.random() < RAID_PLAYER_HOUSE_CHANCE).map(([i]) => Number(i));
     T.raidPlan = { night: T.raidNight, houses, hit: new Set(), tally: { houses: 0, mugs: 0, fields: 0, wrecked: 0 }, reported: false };
     if (!raiders.length) return;
+    // (the town's towers with someone on top: the first raiders out go for them — townTower.js)
+    T.raidPlan.sieges = T.siegeTargets?.() ?? [];
     // (enough of them got into town: buildings to tear down — townRebuild.js)
     T.raidPlan.wrecks = T.planWrecks?.(raiders.length) ?? [];
     for (const n of raiders) {
       n.raidsLeft = NIGHT_RAID_ACTS;
-      n.raidGather = true;
+      // (past the wave already — out of the woods: straight on into town)
+      n.raidGather = !n.fromWave;
+      n.fromWave = false;
       if (!n.task || n.task.type === 'camp') T.decide(n);
     }
     const line = `${raiders.length} bandits are heading into town! Lock your doors.`;
@@ -326,7 +333,9 @@ export function installTownBandits(T, ctx) {
   const startNightRaid = (n) => {
     const P = T.layout.places;
     const plan = T.raidPlan;
-    // (the night's buildings to wreck first, one raider each — townRebuild.js)
+    // (a tower with someone on top first — bombed till they're gone, townTower.js —, then the
+    // night's buildings to wreck, one raider each — townRebuild.js)
+    while (plan?.sieges?.length) if (T.startSiege?.(n, plan.sieges.shift())) return true;
     while (plan?.wrecks?.length) if (T.startWreck?.(n, plan.wrecks.shift())) return true;
     if (plan?.houses.length && startBurgle(n, plan.houses.shift())) return true;
     const r = Math.random();
@@ -536,10 +545,6 @@ export function installTownBandits(T, ctx) {
     return best;
   };
 
-  // Raiders out in town tonight (the wave light — townMode.js updateWaveLight)
-  const raidUnderway = () => T.isNight && T.npcs.some((n) => n.alive && n.def.outlaw && !n.inside
-    && (n.fighter || n.raidGather || n.raidsLeft > 0 || RAIDING.has(n.task?.type)));
-
   // ── Bandits beaten at night ──
   // (counted for the night — no coins for them: fishing's the way to coins)
   const noteNightKill = () => {
@@ -623,7 +628,7 @@ export function installTownBandits(T, ctx) {
   };
 
   Object.assign(T, {
-    banditGear, burgle, campFightAll, decideBandit, ensureGang, handleBanditNet, nearestRaider, noteNightKill, raidUnderway, noteRaid,
-    onRaidHome, raidField, restoreBandits, standoffGang, startRaid, updateCampWatch, updateHoldup, updateNightRaid, updateSeek,
+    banditGear, burgle, campFightAll, decideBandit, ensureGang, handleBanditNet, nearestRaider, noteNightKill, noteRaid,
+    onRaidHome, raidField, restoreBandits, standoffGang, startRaid, startRaidNight, updateCampWatch, updateHoldup, updateNightRaid, updateSeek,
   });
 }

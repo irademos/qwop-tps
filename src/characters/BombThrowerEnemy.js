@@ -194,6 +194,8 @@ export class BombThrowerEnemy {
    *                          – throws the player back when caught in a blast
    * @param {string}        [options.characterUrl] – character GLB (default glbCharacterConfig.url)
    * @param {number}        [options.bombDamage] – health segments its blast takes from the player (BOMB_EXPLOSION_DAMAGE)
+   * @param {() => THREE.Object3D|null} [options.getPlayer] – the player, when the target is something
+   *   else (`userData.towerTarget` — a Town tower: no shield / bubble there; the blast hurts the player only if they're in it)
    */
   constructor(scene, rapier, rapierWorld, options = {}) {
     this.scene       = scene;
@@ -208,6 +210,7 @@ export class BombThrowerEnemy {
     this._getBlastTargets = options.getBlastTargets ?? null;
     this._onBlastPlayer   = options.onBlastPlayer ?? null;
     this.bombDamage = options.bombDamage ?? BOMB_EXPLOSION_DAMAGE;
+    this._getPlayer = options.getPlayer ?? null;
     // Tutorial controls: never walks; throws only while `throwsHeld` is false; `aimAt()`
     // (if it returns a point) replaces aiming at the player
     this.stationary = !!options.stationary;
@@ -635,7 +638,9 @@ export class BombThrowerEnemy {
 
       // Protective bubble: any bomb touching the bubble (from any direction)
       // is deflected back toward the thrower.
-      if (!bomb.deflected && targetModel) {
+      // (thrown at a Town tower: the player's bubble / shield aren't what it's after)
+      const atPlayer = targetModel && !targetModel.userData?.towerTarget;
+      if (!bomb.deflected && atPlayer) {
         const bubbleRadius = window.getPlayerBubbleRadius?.() || 0;
         if (bubbleRadius > 0 && window.getPlayerBubbleCenter) {
           const bubbleCenter = window.getPlayerBubbleCenter(_bubbleCenter);
@@ -651,7 +656,7 @@ export class BombThrowerEnemy {
 
       // Shield intercept: if the player has shield equipped and the bomb is
       // close enough, deflect it back toward the thrower instead of exploding.
-      if (!bomb.deflected && targetModel) {
+      if (!bomb.deflected && atPlayer) {
         const distToPlayer = bomb.mesh.position.distanceTo(targetModel.position);
         if (distToPlayer < 0.9) {
           const shieldBlocked = typeof window.tryBlockLocalPlayerHitWithShield === 'function' &&
@@ -707,6 +712,8 @@ export class BombThrowerEnemy {
 
     this._blastEnemies(pos);
 
+    // (thrown at a Town tower: the player's hurt only if they're there)
+    if (targetModel?.userData?.towerTarget) targetModel = this._getPlayer?.() ?? null;
     // The player's own deflected bomb never hurts them
     if (bomb.deflected || !targetModel) return;
     // Protective bubble: explosions can't hurt or knock back the player

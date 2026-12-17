@@ -693,15 +693,17 @@ export function createTownMode(ctx) {
     const k = Math.min(1, Math.min(h - NIGHT_TO_H, NIGHT_FROM_H - h) / TWILIGHT_H);
     return 1 - k * k * (3 - 2 * k);
   };
-  // The wave light: moonlight by night while the defense wave / a raid is on, so the fight can
-  // be seen (the sky stays black — bootstrapGameApp.js setSunHour's boost), eased in and out
+  // The wave light: moonlight by night while the defense wave is on (or the sheriff's leading the
+  // player to it), so the fight can be seen (the sky stays black — bootstrapGameApp.js
+  // setSunHour's boost), eased in and out — over (won or lost, the raiders in town or not): the
+  // night's own dark again
   T.waveLight = 0;
   let waveLightWant = 0;
   let waveLightAt = 0;
   const updateWaveLight = (dt) => {
     if (T.simT >= waveLightAt) {
       waveLightAt = T.simT + WAVE_LIGHT_CHECK_S;
-      waveLightWant = T.isNight && !T.inRoom && (T.defenseFighting?.() || T.defense?.phase === 'lead' || T.raidUnderway?.()) ? 1 : 0;
+      waveLightWant = T.isNight && !T.inRoom && (T.defenseFighting?.() || T.defense?.phase === 'lead') ? 1 : 0;
     }
     const step = dt / WAVE_LIGHT_FADE_S;
     T.waveLight = waveLightWant > T.waveLight ? Math.min(waveLightWant, T.waveLight + step) : Math.max(waveLightWant, T.waveLight - step);
@@ -1282,6 +1284,9 @@ export function createTownMode(ctx) {
       if (!T.active || !T.ready) return false;
       return kind === 'building' ? !!T.blastBuilding?.(object, pos) : kind === 'tree' ? !!T.blastTree?.(object, pos) : false;
     },
+    // Any bomb going off (the explosion listener): the archer / wizard tower takes a hit if it's
+    // by it (townTower.js)
+    blastAt: (pos) => { if (T.active && T.ready) T.towerBlast?.(pos); },
     // Who's out to hurt the player, for the sword / wand's camera auto-aim (bootstrapGameApp.js):
     // whoever's fighting them within `range` m, and raiding bandits close by at night — feet positions
     threats: (range) => {
@@ -1291,7 +1296,7 @@ export function createTownMode(ctx) {
         if (!n.alive || n.dying) continue;
         if (n.fighter) {
           if (!n.fighter.isDead && T.distToPlayer(n) < range) out.push(n.fighter.group.position);
-        } else if (n.def.outlaw && T.isNight && n.body && !n.inside && ['raidGather', 'raid', 'burgle', 'prowl', 'mug'].includes(n.task?.type)
+        } else if (n.def.outlaw && T.isNight && n.body && !n.inside && ['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'siege'].includes(n.task?.type)
           && T.distToPlayer(n) < Math.min(range, RAID_NOTICE_DIST + 3) && !T.rooms.roomAt(n.x, n.z)) {
           out.push(new THREE.Vector3(n.x, T.groundY(n), n.z));
         }

@@ -21,6 +21,22 @@
 // burst on it and hurt those round it too (`splash`). They hurt only those: a wave foe / a
 // fighting bandit's fighter through applyDamage (not counted as the player's), a raider through
 // T.npcHit. The town's authority only (own town / a shared town's host).
+//
+// Under attack: the bandits go for a tower with someone on it. In a wave (the night defense's,
+// a job's) a bomber or an archer coming within SIEGE_RANGE of it may turn on it instead of the
+// player (SIEGE_CHANCE, at most SIEGE_MAX a tower — ctx.aimFoeAt: the bomber lobs its bombs at
+// the tower's foot, the archer shoots at the one on top — its arrows drawn here, `incoming`);
+// a raid's first raiders each take a tower (`siege` task — startSiege / updateSiege: a spot
+// toward the woods, a fuse, a bomb lobbed at it, again, SIEGE_THROWS times). A bomb going off
+// within BLAST_R of it (anyone's — townMode blastAt, from the explosion listener) takes one of its
+// TOWER_HP; an arrow that reaches the one on top one of their KEEPER_HP. Down to KEEPER_LEAVE_HP
+// they climb down and run for town (keeper 'fled'); out of hits they fall (keeper 'dead'); either
+// way the bandits leave the tower be from then on and go back to the fight. At 0 the tower comes
+// down (a heap of rubble — src/environment/ruins.js — no ground, no archer). A tower that stands
+// gets its archer / wizard back in the morning (KEEPER_BACK_HOUR — a new one if theirs fell);
+// 🪵 Repair (REPAIR_WOOD wood a hit, from the bag) puts it back up — and the one on top back on it
+// once it's whole. Its hits and the one on top are saved with it (`hp`, `keeper` on T.tower /
+// T.wizardTower); a shared town's player sends `towerFix` to the host for a repair.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -30,6 +46,7 @@ import { createGLBCharacterInstance, glbCharacterConfig } from '../models/glbCha
 import { createArrowMesh, createBowMesh, loadBowAssets, setBowDraw } from '../items/bowModel.js';
 import { createWandModel, disposeWandModel, setWandGlow } from '../items/magicWand.js';
 import { makeTextSprite } from '../village/villageMode.js';
+import { createRuin, disposeRuin, ruinSeed } from '../environment/ruins.js';
 import { dist2 } from './townConfig.js';
 
 export const TOWER_MODEL_URL = '/assets/props/archer_tower.glb?v=1';
@@ -56,7 +73,28 @@ const SIGN_OUT = 3.2;                    // m out from its middle (the ladder si
 const SHOOTER_AT = -0.95;                // m along the platform from its middle (away from the ladder)
 const PICK_S = 0.35;                     // s between looks for a target
 const SHOT_MAX_S = 3;                    // s an arrow / a bolt flies at most
-const RAID_TASKS = ['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'raidHome', 'wreck'];
+const RAID_TASKS = ['raidGather', 'raid', 'burgle', 'prowl', 'mug', 'raidHome', 'wreck', 'siege'];
+// Under attack (see the header)
+const TOWER_HP = 4;                      // bombs it takes to bring it down
+const KEEPER_HP = 3;                     // arrows the one on top takes
+const KEEPER_LEAVE_HP = 1;               // the tower this battered: the one on top runs for it
+const BLAST_R = 4;                       // m from its middle a bomb going off hits it
+const BLAST_GAP_S = 0.3;                 // s — one blast, one hit
+const REPAIR_WOOD = 5;                   // 🪵 a hit
+const KEEPER_BACK_HOUR = 7;              // the morning: the one on top back (a standing tower)
+const SIEGE_RANGE = 30;                  // m: a wave's bomber / archer this near may turn on it…
+const SIEGE_CHANCE = 0.6;                // …this likely (once each)
+const SIEGE_MAX = 3;                     // at most this many on one tower at once
+const SIEGE_THROW_DIST = 10;             // m from it a raider lobs bombs from (toward the woods)
+const SIEGE_FUSE_S = [2.5, 4];           // s a raider takes over each bomb
+const SIEGE_THROWS = 4;                  // bombs a raider throws before getting on with the raid
+const SIEGE_HIT_CHANCE = 0.65;           // an archer's arrow at the one on top: a hit
+const ARROW_IN_SPEED = 26;               // m/s an archer's arrow flies at the tower
+const FLEE_DROP_S = 0.6;                 // s down off the platform…
+const FLEE_RUN_S = 7;                    // …then running for town this long
+const FLEE_SPEED = 4.2;                  // m/s
+const FALLEN_S = 5;                      // s the one shot down lies there
+const SAY_SIEGE = ['Bring that tower down!', 'Light it — aim for the legs!', 'Smoke that archer out!', 'Boom goes the tower!'];
 // The kinds: the archer (quick single arrows) and the wizard (slower bolts that burst — `splash`
 // m round where they hit, one blow to each foe there too)
 export const TOWER_KINDS = {
@@ -170,7 +208,14 @@ export function installTownTower(T, ctx) {
     buildTower: (g, places) => { for (const t of towers) t.build(g, places); },
     towerActs: () => towers.flatMap((t) => t.acts()),
     towerObstacles: () => towers.flatMap((t) => t.obstacles()),
-    handleTowerNet: (from, d) => towers.some((t) => t.handleNet(from, d)),
+    handleTowerNet: (from, d) => {
+      // (a shared town's player repaired one — the host takes it)
+      if (d.op === 'towerFix') {
+        if (T.netMode === 'host' && T.ready) towers.find((t) => t.K.stateKey === d.s)?.fixFrom(d.hp);
+        return true;
+      }
+      return towers.some((t) => t.handleNet(from, d));
+    },
     // (the town's save / a shared town's world)
     restoreTower: (state) => { for (const t of towers) t.apply(state?.[t.K.stateKey]); },
     applyTower: (v) => byKind('archer').apply(v),
@@ -179,6 +224,12 @@ export function installTownTower(T, ctx) {
     resetTower: () => { for (const t of towers) t.reset(); },
     // (where the night defense starts its wave near — townDefense.js): a tower's spot once built
     towerSpot: () => towers.map((t) => t.spot()).find(Boolean) ?? null,
+    // (a bomb went off at pos — townMode blastAt)
+    towerBlast: (pos) => { for (const t of towers) t.blast(pos); },
+    // (tonight's raid: the towers with someone on top to go for — townBandits.js startRaidNight)
+    siegeTargets: () => towers.filter((t) => t.keeperUp()).map((t) => t.K.stateKey),
+    startSiege: (n, key) => !!towers.find((t) => t.K.stateKey === key)?.startSiege(n),
+    updateSiege: (n, t, dt) => towers.find((w) => w.K.stateKey === t.key)?.updateSiege(n, t, dt) ?? (n.task = null, T.decide(n), true),
     towerDebug: () => Object.fromEntries(towers.map((t) => [t.K.stateKey, t.debug()])),
     buyTowerDebug: () => byKind('archer').buy(),
     buyWizardTowerDebug: () => byKind('wizard').buy(),
@@ -194,7 +245,12 @@ function makeTower(T, ctx, K) {
   let loading = null;
   let geo = null;             // where it stands: { x, z, yaw, cos, sin, base, floor }
   let unregister = [];        // its ground (while Town's on)
-  let shooter = null;         // { inst, gear, yaw, draw, nextAt, pickAt, target, night, dead }
+  let shooter = null;         // { inst, gear, yaw, draw, nextAt, pickAt, target, night, dead, hp, leaving }
+  let ruin = null;            // its rubble, brought down: { group, obstacles }
+  let blastAt = -1e9;         // T.simT of the last blast that hit it
+  const siegers = new Set();  // a wave's foes turned on it (ctx.aimFoeAt)
+  let aim = null;             // what they go for: { model (its foot), keeper (the one on top), onShot }
+  const incoming = [];        // an archer's arrows at the one on top: { mesh, to, t, hit }
   const shots = [];           // { mesh, target, t }
   const bursts = [];          // { mesh, t } — a wizard's bolt bursting
   const _v = new THREE.Vector3();
@@ -206,6 +262,13 @@ function makeTower(T, ctx, K) {
   const setOwner = (v) => { T[K.stateKey] = v; };
   const myKey = () => (T.mp() ? ctx.memberKey() : 'me');
   const built = () => !!owner() && !!geo;
+  // (its hits left; brought down at 0 — still the town's, a heap of rubble to build back up)
+  const hp = () => (Number.isFinite(owner()?.hp) ? owner().hp : TOWER_HP);
+  const standing = () => built() && hp() > 0;
+  // (someone on top: not run off / shot down)
+  const keeperUp = () => standing() && !owner().keeper;
+  const Name = K.name[0].toUpperCase() + K.name.slice(1);
+  const keeperWord = wand ? 'wizard' : 'archer';
   // (world ↔ the tower's own frame, in m — three.js rotation.y = yaw)
   const toLocal = (x, z) => {
     const dx = x - geo.x;
@@ -227,7 +290,7 @@ function makeTower(T, ctx, K) {
   const platformLayers = (x, z) => (onPlatform(x, z) ? [geo.floor] : EMPTY);
   const ladderHeight = (x, z) => (onLadder(x, z) ? geo.floor : NaN);
   const registerGround = () => {
-    if (!built() || unregister.length) return;
+    if (!standing() || unregister.length) return;
     unregister = [
       registerTerrainHeightResolver(platformHeight, { layers: platformLayers }),
       registerTerrainHeightResolver(ladderHeight),
@@ -241,6 +304,7 @@ function makeTower(T, ctx, K) {
   // ── Solid: the posts, the rails (not the ladder side), the one on top ──
   const obstacles = () => {
     if (!built() || !T.active) return [];
+    if (!standing()) return ruin?.obstacles ?? [];
     const out = [];
     const r = M.postR * SCALE + 0.04;
     for (const [sx, sz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -263,6 +327,8 @@ function makeTower(T, ctx, K) {
   // ── Props: the signpost (for sale), the tower (built) ──
   const mat = (color) => new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
   const build = (g, places) => {
+    showRuin(false);
+    aim = null;
     group = g;
     site = places[K.place] ?? null;
     geo = null;
@@ -334,14 +400,23 @@ function makeTower(T, ctx, K) {
     if (!has) {
       if (geo) { unregisterGround(); geo = null; T.refreshObstacles?.(); }
       if (model) model.visible = false;
+      showRuin(false);
       dropShooter();
       return;
     }
     if (!geo) {
       geo = placeGeo();
-      if (T.active) registerGround();
       T.refreshObstacles?.();
     }
+    // (brought down: its rubble, no ground to stand on; standing: the tower)
+    const up = standing();
+    if (up === !!ruin) {
+      showRuin(!up);
+      if (!up) unregisterGround();
+      T.refreshObstacles?.();
+    }
+    if (up && T.active) registerGround();
+    if (!up) { if (model) model.visible = false; return; }
     if (model) { model.visible = true; return; }
     load().then((scene) => {
       if (!scene || model || !geo || !group) return;
@@ -349,8 +424,19 @@ function makeTower(T, ctx, K) {
       model.scale.setScalar(SCALE);
       model.position.set(geo.x, geo.base - M.foot * SCALE, geo.z);
       model.rotation.y = geo.yaw;
+      model.visible = standing();
       group.add(model);
     });
+  };
+
+  const showRuin = (on) => {
+    if (on && !ruin && geo && group) {
+      ruin = createRuin({ radius: HALF + 0.6, groundAt: (x, z) => T.groundAt(x, z), x: geo.x, z: geo.z, seed: ruinSeed(K.stateKey) });
+      group.add(ruin.group);
+    } else if (!on && ruin) {
+      disposeRuin(ruin.group);
+      ruin = null;
+    }
   };
 
   // ── Buying it ──
@@ -370,14 +456,23 @@ function makeTower(T, ctx, K) {
     T.actsAt = 0;
   };
   const acts = () => {
-    if (!site || owner() || T.inRoom) return [];
+    if (owner()) return repairActs();
+    if (!site || T.inRoom) return [];
     const p = T.playerPos();
     const s = signAt();
     if (Math.min(dist2(p.x, p.z, site.x, site.z), dist2(p.x, p.z, s.x, s.z)) > TOWER_ACT_DIST) return [];
     return [{ key: K.stateKey, label: `${K.emoji} Build a ${K.name} (${K.price} 🪙)`, onClick: buy }];
   };
-  const clean = (t) => (t && typeof t === 'object' && typeof t.k === 'string'
-    ? { k: T.ownerKey(t.k.slice(0, 80)), n: typeof t.n === 'string' ? t.n.slice(0, 40) : '' } : null);
+  const clean = (t) => {
+    if (!t || typeof t !== 'object' || typeof t.k !== 'string') return null;
+    const out = { k: T.ownerKey(t.k.slice(0, 80)), n: typeof t.n === 'string' ? t.n.slice(0, 40) : '' };
+    if (Number.isFinite(t.hp) && t.hp < TOWER_HP) out.hp = Math.max(0, Math.round(t.hp));
+    if (t.keeper === 'fled' || t.keeper === 'dead') {
+      out.keeper = t.keeper;
+      if (Number.isFinite(t.gone)) out.gone = Math.round(t.gone * 100) / 100;
+    }
+    return out;
+  };
   const handleNet = (from, d) => {
     if (d.op === K.op) {
       if (T.netMode === 'client' && from === T.net.hostId()) { setOwner(clean(d.t)); render(); }
@@ -391,6 +486,213 @@ function makeTower(T, ctx, K) {
   };
   const apply = (v) => { setOwner(clean(v)); render(); };
 
+  // ── Under attack (see the header) — the authority's ──
+  const setState = (patch) => {
+    const v = { ...owner(), ...patch };
+    if (v.hp >= TOWER_HP) delete v.hp;
+    if (!v.keeper) { delete v.keeper; delete v.gone; }
+    // (when they went, in town hours — back the next morning: keeperBack)
+    else if (!Number.isFinite(v.gone)) v.gone = nowH();
+    setOwner(v);
+    render();
+    send();
+    T.save();
+    T.actsAt = 0;
+  };
+  // The one on top gone: run off down the ladder ('fled') or shot down ('dead') — the bandits
+  // after the tower let it be
+  const keeperGone = (how) => {
+    if (!keeperUp()) return;
+    releaseAll();
+    setState({ keeper: how });
+    T.feedLine(how === 'dead'
+      ? `${K.who} has been shot down!`
+      : `${K.who} has had enough — down the ladder and off toward town!`);
+  };
+  // A bomb went off at pos (anyone's: a bandit's, the player's own)
+  const blast = (pos) => {
+    if (!T.isHost() || !standing() || !pos || T.simT - blastAt < BLAST_GAP_S) return;
+    if (dist2(pos.x, pos.z, geo.x, geo.z) > BLAST_R || pos.y > geo.floor + 3) return;
+    blastAt = T.simT;
+    const left = hp() - 1;
+    if (left <= 0) {
+      // (down it comes — with the one on top, if they were still up there)
+      if (keeperUp()) shooterFall();
+      releaseAll();
+      T.smokeAt?.({ x: geo.x, z: geo.z, radius: HALF * 2.2 }, { big: true });
+      setState({ hp: 0, keeper: owner().keeper ?? 'dead' });
+      T.feedLine(`The ${K.name} comes crashing down!`);
+      ctx.showBanner?.(`${Name.toUpperCase()} DESTROYED`, `${REPAIR_WOOD * TOWER_HP} wood builds it back up`, 2600);
+      return;
+    }
+    setState({ hp: left });
+    T.smokeAt?.({ x: geo.x, z: geo.z });
+    if (left <= KEEPER_LEAVE_HP) keeperGone('fled');
+    else T.feedLine(`The ${K.name} is hit! (${left}/${TOWER_HP})`);
+  };
+  // 🪵 Repair: REPAIR_WOOD wood from the bag a hit (as much as it holds); whole again, the one on
+  // top's back on it
+  const repairCost = () => (TOWER_HP - hp()) * REPAIR_WOOD;
+  const repair = () => {
+    const can = Math.min(TOWER_HP - hp(), Math.floor((T.goods.wood ?? 0) / REPAIR_WOOD));
+    if (can <= 0) { T.feedLine(`Each hit to mend takes ${REPAIR_WOOD} wood — you have ${T.goods.wood ?? 0}.`); return; }
+    T.goods.wood -= can * REPAIR_WOOD;
+    T.renderGoods?.();
+    ctx.playSfx?.('chop', { x: geo.x, y: T.groundAt(geo.x, geo.z) + 1, z: geo.z, d: 0 });
+    T.smokeAt?.({ x: geo.x, z: geo.z }, { big: hp() === 0 });
+    const was = hp();
+    if (T.netMode === 'client') {
+      // (the host's to say: a guess here till it answers)
+      T.net.send(T.net.hostId(), { w: 1, op: 'towerFix', s: K.stateKey, hp: was + can });
+      setOwner({ ...owner(), hp: was + can });
+      render();
+    } else fixFrom(was + can);
+    T.feedLine(hp() >= TOWER_HP ? `The ${K.name} is good as new.` : `The ${K.name} is patched up (${hp()}/${TOWER_HP}).`);
+    T.actsAt = 0;
+  };
+  const fixFrom = (to) => {
+    if (!built() || !Number.isFinite(to)) return;
+    const v = Math.max(hp(), Math.min(TOWER_HP, Math.round(to)));
+    if (v === hp()) return;
+    const whole = v >= TOWER_HP;
+    if (whole && owner().keeper) T.feedLine(owner().keeper === 'dead' ? `A new ${keeperWord} takes up the post at the ${K.name}.` : `${K.who} climbs back up to the post.`);
+    setState({ hp: v, ...(whole ? { keeper: null } : {}) });
+  };
+  // Mornings: a standing tower has its one on top back (a new one if theirs fell) — the first
+  // KEEPER_BACK_HOUR after they went
+  const nowH = () => T.clock.day * 24 + T.hour();
+  const keeperBack = () => {
+    if (!T.isHost() || !standing() || !owner().keeper) return;
+    const gone = owner().gone;
+    if (Number.isFinite(gone)) {
+      const day = Math.floor(gone / 24);
+      if (nowH() < (gone - day * 24 < KEEPER_BACK_HOUR ? day : day + 1) * 24 + KEEPER_BACK_HOUR) return;
+    }
+    T.feedLine(owner().keeper === 'dead' ? `A new ${keeperWord} takes up the post at the ${K.name}.` : `${K.who} is back at the post.`);
+    setState({ keeper: null });
+  };
+  const repairActs = () => {
+    if (!built() || T.inRoom || (hp() >= TOWER_HP && !(owner().keeper && !standing()))) return [];
+    const p = T.playerPos();
+    const foot = toWorld(LADDER_OUT + 0.8, 0);
+    if (Math.min(dist2(p.x, p.z, geo.x, geo.z), dist2(p.x, p.z, foot.x, foot.z)) > TOWER_ACT_DIST + (standing() ? 0 : 1.5)) return [];
+    const label = standing() ? `🪵 Repair the ${K.name} (${repairCost()} wood)` : `🪵 Rebuild the ${K.name} (${repairCost()} wood)`;
+    return [{ key: `${K.stateKey}Fix`, label, onClick: repair }];
+  };
+
+  // ── A wave's bombers / archers turning on it ──
+  const makeAim = () => {
+    if (aim || !geo) return aim;
+    const model = new THREE.Object3D();
+    model.userData.towerTarget = true; // (BombThrowerEnemy: not the player — its blast hurts them only if they're there)
+    const keeper = new THREE.Object3D();
+    keeper.userData.towerTarget = true;
+    aim = { model, keeper, onShot: (origin) => arrowIn(origin) };
+    return aim;
+  };
+  const placeAim = () => {
+    const a = makeAim();
+    a.model.position.set(geo.x, T.groundAt(geo.x, geo.z), geo.z);
+    const at = shooterSpot();
+    // (the archer aims PLAYER_CENTER_Y over this: their middle)
+    a.keeper.position.set(at.x, geo.floor, at.z);
+  };
+  const release = (e) => {
+    siegers.delete(e);
+    if (e._towerSiege === K.stateKey) { e._towerSiege = null; ctx.aimFoeAt?.(e, null); }
+  };
+  const releaseAll = () => { for (const e of [...siegers]) release(e); };
+  const updateSiegers = () => {
+    if (!T.isHost() || !ctx.aimFoeAt) return;
+    const up = keeperUp();
+    const foes = up ? ctx.fightFoes?.() ?? [] : [];
+    for (const e of [...siegers]) {
+      const q = e.group?.position;
+      if (!up || e.isDead || !e.group?.parent || !foes.includes(e) || dist2(q.x, q.z, geo.x, geo.z) > SIEGE_RANGE * 1.6) release(e);
+    }
+    if (!up) return;
+    placeAim();
+    for (const e of foes) {
+      if (siegers.size >= SIEGE_MAX) break;
+      if (e._towerSiege || e._towerRolled?.[K.stateKey] || !ctx.foeKind?.(e)) continue;
+      const q = e.group.position;
+      if (dist2(q.x, q.z, geo.x, geo.z) > SIEGE_RANGE) continue;
+      (e._towerRolled ??= {})[K.stateKey] = true;
+      if (Math.random() >= SIEGE_CHANCE) continue;
+      e._towerSiege = K.stateKey;
+      siegers.add(e);
+      ctx.aimFoeAt(e, aim);
+      if (siegers.size === 1) T.feedLine(`The bandits are going for the ${K.name}!`);
+    }
+  };
+  // An archer's arrow at the one on top (drawn here; most hit — a hit is one of their KEEPER_HP)
+  const arrowIn = (origin) => {
+    if (!keeperUp() || !T.root) return;
+    const mesh = createArrowMesh({ own: false });
+    mesh.position.set(origin.x, origin.y, origin.z);
+    const at = shooterSpot();
+    const hit = Math.random() < SIEGE_HIT_CHANCE;
+    const side = hit ? 0 : (Math.random() < 0.5 ? -1 : 1) * rand(0.9, 1.6);
+    const to = new THREE.Vector3(at.x + geo.cos * side, geo.floor + (hit ? 1.0 : rand(1.2, 2.2)), at.z - geo.sin * side);
+    mesh.lookAt(to);
+    T.root.add(mesh);
+    incoming.push({ mesh, to, t: 0, hit });
+    const p = T.playerPos();
+    ctx.playSfx?.('bow', { x: origin.x, y: origin.y, z: origin.z, d: dist2(p.x, p.z, origin.x, origin.z) });
+  };
+  const updateIncoming = (dt) => {
+    for (let i = incoming.length - 1; i >= 0; i--) {
+      const A = incoming[i];
+      A.t += dt;
+      _v.copy(A.to).sub(A.mesh.position);
+      const d = _v.length();
+      const step = ARROW_IN_SPEED * dt;
+      if (d <= step || A.t > SHOT_MAX_S) {
+        A.mesh.removeFromParent();
+        incoming.splice(i, 1);
+        if (A.hit && d <= step && keeperUp() && shooter && !shooter.leaving) {
+          shooter.hp -= 1;
+          shooter.inst?.character.playReaction?.(glbCharacterConfig.smallHitClip);
+          ctx.playSfx?.('hit', { x: A.to.x, y: A.to.y, z: A.to.z });
+          if (shooter.hp <= 0) { shooterFall(); keeperGone('dead'); }
+        }
+        continue;
+      }
+      A.mesh.position.addScaledVector(_v.normalize(), step);
+    }
+  };
+
+  // ── A raid's raider bombing it (the `siege` task — townReactions.js updateSpecialTask) ──
+  const startSiege = (n) => {
+    if (!keeperUp()) return false;
+    const W = T.layout.places.woods;
+    const dx = W ? W.x - geo.x : 1;
+    const dz = W ? W.z - geo.z : 0;
+    const l = Math.hypot(dx, dz) || 1;
+    const at = T.randomNear(geo.x + (dx / l) * SIEGE_THROW_DIST, geo.z + (dz / l) * SIEGE_THROW_DIST, 2.5);
+    T.setTask(n, { type: 'siege', to: at, dur: rand(...SIEGE_FUSE_S), run: true, key: K.stateKey, throws: 0 });
+    return true;
+  };
+  const updateSiege = (n, t) => {
+    if (t.phase === 'go') return false;
+    const done = () => { n.task = null; T.decide(n); return true; };
+    if (!keeperUp() || t.throws >= SIEGE_THROWS) return done();
+    n.moving = false;
+    n.yaw = Math.atan2(geo.x - n.x, geo.z - n.z);
+    if (!t.said && T.distToPlayer(n) < 35) { t.said = true; T.say(n, pick(SAY_SIEGE)); }
+    if (t.t < t.dur) return true;
+    t.t = 0;
+    t.dur = rand(...SIEGE_FUSE_S);
+    t.throws += 1;
+    n.body?.character.playAction(glbCharacterConfig.throwClip);
+    if (!ctx.throwBomb) { blast({ x: geo.x, y: T.groundAt(geo.x, geo.z), z: geo.z }); return true; }
+    const gy = T.groundY(n);
+    const from = new THREE.Vector3(n.x + Math.sin(n.yaw) * 0.4, gy + 1.4, n.z + Math.cos(n.yaw) * 0.4);
+    const to = new THREE.Vector3(geo.x + rand(-0.8, 0.8), T.groundAt(geo.x, geo.z) + 0.2, geo.z + rand(-0.8, 0.8));
+    ctx.throwBomb(from, to);
+    return true;
+  };
+
   // ── The one on top ──
   const dropShooter = () => {
     if (!shooter) return;
@@ -403,8 +705,8 @@ function makeTower(T, ctx, K) {
     shooter = null;
   };
   const spawnShooter = () => {
-    if (shooter || !built()) return;
-    const a = { inst: null, gear: null, yaw: geo.yaw + Math.PI, draw: 0, nextAt: 0, pickAt: 0, target: null, night: null, dead: false };
+    if (shooter || !keeperUp()) return;
+    const a = { inst: null, gear: null, yaw: geo.yaw + Math.PI, draw: 0, nextAt: 0, pickAt: 0, target: null, night: null, dead: false, hp: KEEPER_HP, leaving: null };
     shooter = a;
     if (!wand) loadBowAssets();
     createGLBCharacterInstance({ targetHeight: 1.0, url: glbCharacterConfig[K.url], armIK: false }).then((inst) => {
@@ -418,6 +720,56 @@ function makeTower(T, ctx, K) {
     }).catch((e) => console.warn(`[townTower] the ${K.name}'s ${wand ? 'wizard' : 'archer'} failed to load:`, e));
   };
   const shooterSpot = () => toWorld(SHOOTER_AT, 0);
+  // Off the tower: shot down (falls where they stand — to the ground if it's come down) or run off
+  const shooterFall = () => { if (shooter && !shooter.leaving) startLeaving(shooter, 'dead'); };
+  const startLeaving = (a, how) => {
+    if (!a.inst) { dropShooter(); return; }
+    const at = shooterSpot();
+    a.leaving = { how, t: 0, x: at.x, z: at.z, y: geo.floor };
+    a.target = null;
+    a.draw = 0;
+    if (a.gear) {
+      a.gear.removeFromParent();
+      if (wand) disposeWandModel(a.gear);
+      a.gear = null;
+    }
+    if (how === 'dead') a.inst.character.playDeath();
+  };
+  // (each frame while they go: true — done with them)
+  const updateLeaving = (a, dt) => {
+    const L = a.leaving;
+    L.t += dt;
+    const c = a.inst.container;
+    if (L.how === 'dead') {
+      // (lying there — on the platform, or fallen with the tower)
+      const gy = T.groundAt(L.x, L.z);
+      const y = standing() ? L.y : Math.max(gy, L.y - 9 * L.t * L.t);
+      c.position.set(L.x, y, L.z);
+      a.inst.character.animate(dt);
+      return L.t > FALLEN_S;
+    }
+    // (down off the ladder side, then running for town)
+    const foot = toWorld(LADDER_OUT + 0.7, 0);
+    if (L.t < FLEE_DROP_S) {
+      const k = L.t / FLEE_DROP_S;
+      const x = L.x + (foot.x - L.x) * k;
+      const z = L.z + (foot.z - L.z) * k;
+      c.position.set(x, L.y + (T.groundAt(foot.x, foot.z) - L.y) * k * k + Math.sin(Math.PI * k) * 0.6, z);
+      c.rotation.set(0, geo.yaw + Math.PI / 2, 0);
+    } else {
+      const yaw = geo.yaw + Math.PI / 2; // (the ladder side — toward the middle of town)
+      a.inst.character.setMoving(true);
+      a.inst.character.setForcedRun?.(1);
+      const run = (L.t - FLEE_DROP_S) * FLEE_SPEED;
+      const x = foot.x + Math.sin(yaw) * run;
+      const z = foot.z + Math.cos(yaw) * run;
+      c.position.set(x, T.groundAt(x, z), z);
+      c.rotation.set(0, yaw, 0);
+    }
+    a.inst.character.animate(dt);
+    a.inst.character.stepFluff(dt);
+    return L.t > FLEE_DROP_S + FLEE_RUN_S;
+  };
 
   // Who they shoot: { e (an EnemyPlayer), n? (the bandit it's for) } | { n (a raiding bandit) }
   const aimOf = (t, out) => {
@@ -545,8 +897,14 @@ function makeTower(T, ctx, K) {
   };
   const updateShooter = (dt) => {
     if (!built()) { dropShooter(); return; }
+    if (shooter && !shooter.leaving && !keeperUp()) startLeaving(shooter, owner().keeper === 'fled' && standing() ? 'fled' : 'dead');
+    if (shooter?.leaving) {
+      if (updateLeaving(shooter, dt)) dropShooter();
+      return;
+    }
     spawnShooter();
     const a = shooter;
+    if (!a) return;
     const at = shooterSpot();
     // (the authority's game shoots — a shared town's others see them stand watch)
     if (T.isHost() && T.simT > a.pickAt) {
@@ -595,12 +953,23 @@ function makeTower(T, ctx, K) {
   // ── Each frame (townMode update), entering / leaving Town ──
   const update = (dt) => {
     if (!T.ready || !site) return;
-    if (built() && !unregister.length) registerGround();
+    if (standing() && !unregister.length) registerGround();
+    if (built() && T.simT >= siegeAt) {
+      siegeAt = T.simT + PICK_S;
+      updateSiegers();
+      keeperBack();
+    }
     updateShooter(dt);
     updateShots(dt);
+    updateIncoming(dt);
   };
+  let siegeAt = 0;
   const reset = () => {
     unregisterGround();
+    releaseAll();
+    for (const A of incoming) A.mesh.removeFromParent();
+    incoming.length = 0;
+    showRuin(false);
     dropShooter();
     for (const A of shots) { if (wand) disposeBolt(A.mesh); else A.mesh.removeFromParent(); }
     shots.length = 0;
@@ -609,8 +978,15 @@ function makeTower(T, ctx, K) {
   };
 
   return {
-    K, build, acts, obstacles, handleNet, apply, update, reset, buy,
-    spot: () => (built() ? { x: geo.x, z: geo.z } : null),
-    debug: () => ({ site, owner: owner(), geo, shooter: shooter && { target: shooter.target, draw: shooter.draw, loaded: !!shooter.inst }, shots: shots.length }),
+    K, build, acts, obstacles, handleNet, apply, update, reset, buy, blast, keeperUp, startSiege, updateSiege, fixFrom,
+    spot: () => (standing() ? { x: geo.x, z: geo.z } : null),
+    debug: () => ({
+      site, owner: owner(), geo, hp: hp(), keeperUp: keeperUp(), siegers: siegers.size, incoming: incoming.length,
+      shooter: shooter && { target: shooter.target, draw: shooter.draw, loaded: !!shooter.inst, hp: shooter.hp, leaving: shooter.leaving?.how ?? null },
+      shots: shots.length,
+      // (dev: a bomb going off at its foot / an arrow at the one on top)
+      bomb: () => blast({ x: geo.x, y: T.groundAt(geo.x, geo.z), z: geo.z }),
+      arrow: () => arrowIn({ x: geo.x + 12, y: T.groundAt(geo.x, geo.z) + 1.4, z: geo.z }),
+    }),
   };
 }
