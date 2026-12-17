@@ -135,6 +135,7 @@ import { installTownRebuild } from './townRebuild.js';
 import { installTownBook } from './townBook.js';
 import { installTownAccount } from './townAccount.js';
 import { installTownDefense } from './townDefense.js';
+import { installTownAlarm } from './townAlarm.js';
 import { installTownAllies } from './townAllies.js';
 import { installTownDiver } from './townDiver.js';
 
@@ -224,6 +225,7 @@ export function createTownMode(ctx) {
   const topClock = el('span', 'town-top-clock');
   top.append(topPlace, topSep, topClock);
   const stars = el('div', 'town-stars hidden');
+  const alarmChip = el('div', 'town-alarm ui-panel hidden'); // (the raid countdown — townAlarm.js)
   const jailChip = el('div', 'town-jail ui-panel hidden');
   const campChip = el('div', 'town-jail town-camp ui-panel hidden');
   const feed = el('div', 'town-feed');
@@ -289,7 +291,7 @@ export function createTownMode(ctx) {
     walletEl.textContent = text;
     walletEl.classList.toggle('town-wallet-full', coins >= WALLET_MAX || carried >= BAG_MAX);
   };
-  hud.append(top, stars, jailChip, campChip, feed, goodsEl, actsEl, logBtn, logPanel);
+  hud.append(top, stars, alarmChip, jailChip, campChip, feed, goodsEl, actsEl, logBtn, logPanel);
   document.body.append(hud, fade);
   (document.getElementById('health-display') ?? hud).append(walletEl);
   const renderGoods = () => {
@@ -879,6 +881,7 @@ export function createTownMode(ctx) {
       root.add(T.layout.props.group);
       T.refreshObstacles(); // (the market stalls + the wizard's are solid, and a ruin's heap — townRuins.js)
       T.addLights(root);
+      T.addAlarm(root);
       const P = T.layout.places;
       const nav = T.layout.nav;
       const a = arrival ? nav.nearestWalkable(arrival.x, arrival.z) : -1;
@@ -982,6 +985,7 @@ export function createTownMode(ctx) {
     T.resetBook();
     T.resetAccount();
     T.resetLights();
+    T.resetAlarm();
     ctx.setPropObstacles?.(null);
     ctx.setSunHour?.(null);
     T.waveLight = 0;
@@ -1047,6 +1051,7 @@ export function createTownMode(ctx) {
     T.updateCanoe(dt);
     T.updateQuests(dt);
     T.updateDefense(dt);
+    T.updateAlarm(dt, alarmChip);
     T.updateAccount(dt); // (a guest asked to sign up and keep their town — townAccount.js)
     T.updatePirates(dt);
     T.updateOctopus(dt);
@@ -1162,6 +1167,7 @@ export function createTownMode(ctx) {
   installTownAllies(T, ctx);
   installTownDiver(T, ctx);
   installTownDefense(T, ctx);
+  installTownAlarm(T, ctx);
 
   // ── The town book's Town page (townBook.js): everyone in town, their coins and a few stats ──
   const TASK_STATUS = {

@@ -12012,6 +12012,9 @@ async function initCore(runtimeContext) {
     } else if (kind === 'magic') { // (the wizard tower's bolts — townTower.js: fainter further off, like the bow)
       const v = 0.45 * Math.max(0, 1 - (at?.d ?? 0) / 50);
       if (v > 0.03) audioManager?.playSFX('SFX/Spells/Spell Impact 1.ogg', v, { cooldownKey: 'town-tower-magic', cooldownMs: 150 });
+    } else if (kind === 'alarm') { // (the raid alarm's siren — townAlarm.js: loud by the jail, still heard across town)
+      const v = 0.7 * Math.max(0.2, audioManager?.gainAt?.(at, { ref: 10, rolloff: 0.12, max: 160 }) ?? 1);
+      audioManager?.playSynth?.('siren', v);
     } else audioManager?.playSound(kind, { at });
   };
   // The cart rolling (townCart.js — level 0…1 by its speed, `at` = where it is): one loop,

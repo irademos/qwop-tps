@@ -375,6 +375,12 @@ export const DEFENSE_LEVEL_MAX = 15;        // (the Endless wave it plays at mos
 export const DEFENSE_START_R = 3;           // m from the start spot: the wave begins
 export const DEFENSE_REASK_S = 10;          // s after walking off his question before he asks again
 export const SHERIFF_SEEK_S = 120;          // s the sheriff looks for the player before leaving it to them (❓ / ❗ stays)
+// The raid alarm (townAlarm.js): a red beacon by the jail flashes and wails for the last
+// ALARM_LEAD_S real seconds before the bandits come (a countdown under the clock)
+export const ALARM_LEAD_S = 60;
+export const ALARM_FLASH_HZ = 2;            // flashes a second
+export const ALARM_SIREN_EVERY_S = 1.6;     // s between the siren's wails (each ~1.5 s)
+export const ALARM_LIGHT = Object.freeze({ color: 0xff1a1a, intensity: 9, distance: 34, decay: 0.8, halo: 3.2, haloOpacity: 0.95 });
 
 // ── Missions ──
 export const JOB_REFRESH_S = 120;           // s between new jobs being handed out

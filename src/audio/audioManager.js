@@ -227,8 +227,9 @@ export class AudioManager {
     }
   }
 
-  // Little synthesised sounds with no sample of their own: 'bowDraw' (the string creaking back)
-  // and 'bowRelease' (the twang + the arrow's whoosh)
+  // Little synthesised sounds with no sample of their own: 'bowDraw' (the string creaking back),
+  // 'bowRelease' (the twang + the arrow's whoosh), 'comboWhoosh' / 'comboReady' and 'siren' (one
+  // wail of Town's raid alarm, ~1.5 s)
   playSynth(kind, volume = 1) {
     this.ensureAudioContext();
     const ctx = this.context;
@@ -288,6 +289,29 @@ export class AudioManager {
       src.connect(hp).connect(ng).connect(out);
       src.start(t);
       src.stop(t + 0.35);
+    } else if (kind === 'siren') {
+      // a wail: two detuned saw / square tones sweeping up and back down, softened by a low-pass
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2200;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.22, t + 0.08);
+      g.gain.setValueAtTime(0.22, t + 1.3);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+      lp.connect(g).connect(out);
+      [['sawtooth', 1], ['square', 1.007]].forEach(([type, k]) => {
+        const osc = ctx.createOscillator();
+        osc.type = type;
+        osc.frequency.setValueAtTime(520 * k, t);
+        osc.frequency.linearRampToValueAtTime(900 * k, t + 0.7);
+        osc.frequency.linearRampToValueAtTime(520 * k, t + 1.45);
+        const og = ctx.createGain();
+        og.gain.value = type === 'square' ? 0.35 : 0.6;
+        osc.connect(og).connect(lp);
+        osc.start(t);
+        osc.stop(t + 1.52);
+      });
     } else if (kind === 'comboWhoosh' || kind === 'comboReady') {
       // comboWhoosh: a big sword whoosh (swordCombo.js' combo attacks) — band-passed noise
       // sweeping down; comboReady: a short bright chime (two notes up)
@@ -321,7 +345,7 @@ export class AudioManager {
         });
       }
     }
-    setTimeout(() => { try { out.disconnect(); } catch (_) { /* ignore */ } }, 1200);
+    setTimeout(() => { try { out.disconnect(); } catch (_) { /* ignore */ } }, kind === 'siren' ? 1800 : 1200);
   }
 
   setMasterVolume(value) {
