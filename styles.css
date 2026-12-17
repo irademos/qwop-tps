@@ -5030,6 +5030,28 @@ body.mobile-block-bar .classic-combo {
   backdrop-filter: none;
 }
 .town-top-sep { color: var(--text-dim); }
+.town-alarm {
+  position: absolute;
+  top: calc(56px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  white-space: nowrap;
+  color: var(--danger);
+  border-color: var(--danger-soft);
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.15s, color 0.15s;
+}
+/* (wanted: under the stars) */
+.town-stars:not(.hidden) + .town-alarm { top: calc(98px + env(safe-area-inset-top, 0px)); }
+.town-alarm.town-alarm-flash {
+  background: var(--danger-strong);
+  color: var(--text);
+}
 .town-stars {
   position: absolute;
   top: calc(54px + env(safe-area-inset-top, 0px));

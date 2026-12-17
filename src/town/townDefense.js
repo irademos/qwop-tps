@@ -392,6 +392,8 @@ export function installTownDefense(T, ctx) {
     tickDefense, updateDefense, hideFromWave, updateDefenseNpc, defenseDown, resetDefense, defenseRaid,
     defenseEntry, defenseMarkers, defenseActs,
     defenseBusy: busy,
+    // (will the sheriff come asking tonight — tickDefense's own test; the raid alarm's countdown, townAlarm.js)
+    defenseWillAsk: () => !!sheriffOf() && !!ctx.hasWeapon() && waveGang().length > 0,
     defenseFighting: () => T.defense?.phase === 'fight',
     // (the clock holds while the player's led / fighting — their own town only)
     defenseHoldsClock: () => busy() && !T.mp(),
