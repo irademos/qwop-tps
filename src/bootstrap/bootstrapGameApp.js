@@ -4225,6 +4225,8 @@ async function initCore(runtimeContext) {
     if (scale >= 0.7 && dist <= PHONE_BUZZ_BOMB_DIST) window._phoneBuzz?.('bomb');
     // (a bomb — not the wand's small blasts: the buildings it hits come down, the trees round it fall)
     if (scale >= 0.7) _blastDamage?.blast(pos);
+    // (Town's archer / wizard tower takes a hit from one by it — src/town/townTower.js)
+    if (scale >= 0.7 && town?.isActive?.()) town.blastAt?.(pos);
   });
   const comboMeter = createComboMeter({
     onCashOut: (coins) => {
@@ -4879,6 +4881,7 @@ async function initCore(runtimeContext) {
         onBlastPlayer: _blastPlayer,
         characterUrl: opts.characterUrl,
         bombDamage: opts.bombDamage,
+        getPlayer: () => playerModel, // (bombing something else — a Town tower: its blast still hurts the player there)
       });
     } else {
       enemy = new EnemyPlayer(scene, RAPIER, rapierWorld, {
@@ -4901,11 +4904,13 @@ async function initCore(runtimeContext) {
       else if (opts.archer) {
         // An archer (always a tree creature): the bow only — the boss fighter logic with a gun
         // (aimAt: where to shoot instead of at the player's feet — a Town job's pirates leading the canoe)
+        // (_towerAim: shooting at the one on top of a Town tower instead — src/town/townTower.js)
         const aimAt = opts.archer.aimAt;
+        enemy._archer = true;
         const fighter = createBossFighter({
           ..._bossFighterCtx(enemy), name: '', hud: false, glow: false, bowOnly: true,
           gear: { gun: true, bombs: !!opts.archer.bombs },
-          ...(aimAt ? { getTarget: () => (_attacksHeld() ? null : { position: aimAt() }) } : {}),
+          getTarget: () => (enemy._towerAim ? enemy._towerAim.keeper : _attacksHeld() ? null : aimAt ? { position: aimAt() } : playerModel),
         });
         enemy.onAfterUpdate = () => fighter.update();
       } else if (opts.wand && opts.wandBubble) {
@@ -5018,8 +5023,10 @@ async function initCore(runtimeContext) {
     enemy,
     getTarget: () => (_attacksHeld() ? null : playerModel),
     getWeaponGear: () => matchCtx.getWeaponGear(),
-    fireBullet: (origin, dir, shooter = enemy) => spawnProjectileWithPerfFlags(scene, projectiles, origin, dir, 'pemberton',
-      arrowShotOptions({ speed: PEMBERTON_BULLET_SPEED, gravityScale: 0, hostile: true, shooter })),
+    // (an archer shooting at a Town tower's one on top: the tower draws that arrow — townTower.js)
+    fireBullet: (origin, dir, shooter = enemy) => (enemy._towerAim ? enemy._towerAim.onShot(origin)
+      : spawnProjectileWithPerfFlags(scene, projectiles, origin, dir, 'pemberton',
+        arrowShotOptions({ speed: PEMBERTON_BULLET_SPEED, gravityScale: 0, hostile: true, shooter }))),
     holdAttacks: () => !!_psRangedTurn && _psRangedTurn !== enemy, // (another enemy's ranged turn)
     throwBomb: (origin, target) => playerBombs.throw(origin, target, { getBlastTargets: () => _pembertonBombTargets, keepHeld: true, speed: BOMB_SPEED }),
     onShieldBlock: () => duelCtx.onShieldHit(),
@@ -6210,11 +6217,13 @@ async function initCore(runtimeContext) {
     const now = performance.now();
     for (const e of hordeEnemies) {
       if (e instanceof BombThrowerEnemy || e._ownTurns) continue; // (_ownTurns: a Town job hands its turns out — townPirates.js)
-      e.rangedTurns = on;
-      e.lineOfFire = on ? hordeEnemies : null;
+      // (shooting at a Town tower, not the player: no turns — it just shoots)
+      const own = on && !e._towerAim;
+      e.rangedTurns = own;
+      e.lineOfFire = own ? hordeEnemies : null;
     }
     const t = _psRangedTurn;
-    if (t && (!on || t.isDead || !t.group?.parent || !t.rangedTurn || t.isFrozen?.() || now - t.rangedTurn > PS_RANGED_TURN_MAX_MS)) {
+    if (t && (!on || t._towerAim || t.isDead || !t.group?.parent || !t.rangedTurn || t.isFrozen?.() || now - t.rangedTurn > PS_RANGED_TURN_MAX_MS)) {
       t.releaseRangedTurn?.();
       _psRangedTurn = null;
       _psRangedTurnGapUntil = now + PS_RANGED_TURN_GAP_MS;
@@ -10629,12 +10638,17 @@ async function initCore(runtimeContext) {
     return _townWave.total;
   };
   // Over: won (all beaten), lost (the player went down — town.onPlayerDown) or dropped (silent:
-  // leaving Town). The ones still standing are taken away.
+  // leaving Town). The ones still standing are taken away — where they stood goes to onEnd
+  // (`standing`: [{ x, z, champion }]; `ahead`: where the ones not out yet would have come from),
+  // so the night defense can carry on with them as raiders right there (townDefense.js endFight)
   const _townWaveEnd = (won, { silent = false } = {}) => {
     const W = _townWave;
     if (!W) return null;
     _townWave = null;
     const killed = W.enemies.filter((e) => e.isDead).length;
+    const standing = W.enemies.filter((e) => !e.isDead && e.group?.parent)
+      .map((e) => ({ x: e.group.position.x, z: e.group.position.z, champion: !!e._waveChampion }));
+    const ahead = _psPath ? { x: _psPathEnd.x, z: _psPathEnd.z } : null;
     if (_psBoss && W.enemies.includes(_psBoss.enemy)) { _psBoss.dispose(); _psBoss = null; }
     for (const e of W.enemies) if (!e.isDead) _tutorialRemoveEnemy(e);
     _psPath = null;
@@ -10644,7 +10658,7 @@ async function initCore(runtimeContext) {
     _psEnemyQueue = [];
     comboMeter.end();
     _psUpdateKillHud(false);
-    const res = { won: !!won, killed, total: W.total };
+    const res = { won: !!won, killed, total: W.total, standing, ahead, toSpawn: W.toSpawn };
     if (!silent) W.onEnd?.(res);
     return res;
   };
@@ -12143,6 +12157,21 @@ async function initCore(runtimeContext) {
     waveState: () => (_townWave ? { killed: _townWave.enemies.filter((e) => e.isDead).length, total: _townWave.total } : null),
     // Who allies fight (townAllies.js): a wave's enemies + a job's ambush bandits, alive
     fightFoes: () => hordeEnemies.filter((e) => e._fightFoe && !e.isDead && e.group?.parent),
+    // One that could go for a tower (townTower.js): 'bomber' / 'archer', else null
+    foeKind: (e) => (e instanceof BombThrowerEnemy ? 'bomber' : e._archer ? 'archer' : null),
+    // A fight foe going for a Town tower (aim: { model — its foot, keeper — the one on top,
+    // onShot(origin) — an archer's arrow at them }) instead of the player, or back (null): the
+    // horde loop moves it / a bomber throws at `model` (questTarget); an archer shoots `keeper`
+    aimFoeAt: (e, aim) => {
+      e._towerAim = aim ?? null;
+      if (aim) {
+        e._preTowerTarget ??= e.questTarget ?? null;
+        e.questTarget = () => (e._towerAim ? { model: e._towerAim.model, hitRadius: null, onHit: null } : e._preTowerTarget?.() ?? null);
+      } else if (e._preTowerTarget !== undefined) {
+        e.questTarget = e._preTowerTarget;
+        delete e._preTowerTarget;
+      }
+    },
     // An ally's arrow (the sheriff's bow) from `origin` at `foe` (one of fightFoes): homes in on
     // it and hits only fight foes — never the player, townsfolk or other players
     allyShoot: (origin, foe) => {

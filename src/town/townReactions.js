@@ -74,7 +74,7 @@ export function installTownReactions(T, ctx) {
       return;
     }
     if (n.attitude < GRUDGE_ATTITUDE && d < AVOID_DIST && T.simT > n.avoidAt && !n.def.law
-      && !['flee', 'sleep', 'brawl', 'arrest', 'mug', 'raidGather', 'raid', 'burgle', 'prowl', 'holdup'].includes(n.task?.type)) {
+      && !['flee', 'sleep', 'brawl', 'arrest', 'mug', 'raidGather', 'raid', 'burgle', 'prowl', 'holdup', 'siege'].includes(n.task?.type)) {
       n.avoidAt = T.simT + 20;
       T.say(n, pickOf(SHOUT_STAY_BACK));
       T.flee(n);
@@ -267,6 +267,7 @@ export function installTownReactions(T, ctx) {
       case 'quest': return T.updateQuestNpc(n, t, dt); // (the first day / a job — townQuests.js)
       case 'seek': return T.updateSeek(n, t, dt); // (the sheriff coming over — townBandits.js)
       case 'wreck': return T.updateWreck(n, t, dt); // (a raider tearing a building down — townRebuild.js)
+      case 'siege': return T.updateSiege(n, t, dt); // (a raider bombing a tower — townTower.js)
       case 'rebuild': return T.updateRebuildTask(n, t, dt); // (its owner building it back up)
       case 'defend': return T.updateDefenseNpc(n, t, dt); // (the sheriff's night defense — townDefense.js)
       case 'ally': return T.updateAllyNpc(n, t, dt); // (fighting beside the player — townAllies.js)
