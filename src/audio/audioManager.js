@@ -229,15 +229,22 @@ export class AudioManager {
 
   // Little synthesised sounds with no sample of their own: 'bowDraw' (the string creaking back),
   // 'bowRelease' (the twang + the arrow's whoosh), 'comboWhoosh' / 'comboReady' and 'siren' (one
-  // wail of Town's raid alarm, ~1.5 s)
-  playSynth(kind, volume = 1) {
+  // wail of Town's raid alarm, ~1.5 s). opts.at = where it sounds (panned to that side);
+  // opts.far = 0…1, how far off (the siren's low-pass closes — a distant wail sounds muffled)
+  playSynth(kind, volume = 1, { at = null, far = 0 } = {}) {
     this.ensureAudioContext();
     const ctx = this.context;
     if (!ctx || !this.sfxGain || ctx.state !== 'running') return;
     const t = ctx.currentTime;
     const out = ctx.createGain();
     out.gain.value = Math.max(0, Math.min(1, volume));
-    out.connect(this.sfxGain);
+    const pan = at ? this._panAt(at) : 0;
+    if (pan && ctx.createStereoPanner) {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = pan;
+      out.connect(panner).connect(this.sfxGain);
+      setTimeout(() => { try { panner.disconnect(); } catch (_) { /* ignore */ } }, 1900);
+    } else out.connect(this.sfxGain);
     const noise = (seconds) => {
       const buf = ctx.createBuffer(1, Math.max(1, Math.floor(ctx.sampleRate * seconds)), ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -293,7 +300,7 @@ export class AudioManager {
       // a wail: two detuned saw / square tones sweeping up and back down, softened by a low-pass
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = 2200;
+      lp.frequency.value = 2200 - 1500 * Math.max(0, Math.min(1, far));
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.0001, t);
       g.gain.exponentialRampToValueAtTime(0.22, t + 0.08);
