@@ -19,8 +19,8 @@
 //     that player ('standAsk' → 'standAns').
 
 import {
-  GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, SHOP_GEAR, TRADE_SHOPS, buyBackPrice, alwaysBuysPrice,
-  goodPrice, keeperShop, sellerGoodsOf, supplierShop,
+  GOODS, GOOD_IDS, FOOD_IDS, RAW_IDS, SELLER_BUYS, SELLER_GEAR, TRADE_SHOPS, buyBackPrice, alwaysBuysPrice,
+  gearItem, gearListOf, goodPrice, keeperShop, sellerGoodsOf, supplierShop,
 } from './townEconomy.js';
 import { firstName } from './townPeople.js';
 import {
@@ -91,7 +91,7 @@ export function installTownMarket(T, ctx) {
   // ── Who's selling where ──
   // A townsperson at their spot (theirs: the task; someone else's game's: where they stand + the wire's flag)
   const sellingAt = (n, sp) => {
-    if (!n.alive || n.fighter || n.inside || n.dying || !sellerGood(n)) return false;
+    if (!n.alive || n.fighter || n.inside || n.dying || (!sellerGood(n) && !sellerGear(n).length)) return false;
     if (T.mine(n)) return n.task?.type === 'sell' && n.task.phase === 'do' && n.task.stall === sp.key;
     return !!n.netSelling && dist2(n.x, n.z, sp.keeper.x, sp.keeper.z) < STALL_KEEPER_DIST * 2;
   };
@@ -307,9 +307,11 @@ export function installTownMarket(T, ctx) {
     T.feedLine(`Bought ${GOODS[g].emoji} ${GOODS[g].label.toLowerCase()} from ${firstName(n.name)}.`);
     return true;
   };
-  // A seller's gear (a rod, seeds): the money's theirs
-  const gearOf = (id) => SHOP_GEAR.find((x) => x.id === id);
-  const gearBlock = (n, id) => (shuns(n) ? `${firstName(n.name)} won’t sell to you` : T.gearState(SHOP_GEAR, id).blocked);
+  // A seller's gear (a rod, seeds, the Wizard Shop's potions and wand): the money's theirs
+  const gearOf = (id) => gearItem(id);
+  const gearBlock = (n, id) => (shuns(n) ? `${firstName(n.name)} won’t sell to you` : T.gearState(gearListOf(id), id).blocked);
+  // (what a seller says once the player's bought one)
+  const GEAR_THANKS = { rod: 'Tight lines!', seeds: 'Water them and they come up quick.', life: 'Drink up — every drop.', mana: 'Fresh from the cauldron.', wand: 'Mind where you point it.' };
   const playerBuyGear = (n, id) => !gearBlock(n, id) && T.buyGear('shop', id, n);
   // (why the player can't sell a seller their good, or null)
   const sellBlock = (n, g) => {
@@ -365,7 +367,7 @@ export function installTownMarket(T, ctx) {
   // their gear (reopen: shows the talk again after a trade)
   const tradeChoices = (n, reopen) => {
     const goods = sellerGoods(n);
-    if (!goods.length || n.fear > 0) return [];
+    if ((!goods.length && !sellerGear(n).length) || n.fear > 0) return [];
     const out = [];
     for (const g of goods) {
       if (!(n.carry[g] > 0)) continue;
@@ -381,13 +383,13 @@ export function installTownMarket(T, ctx) {
     }
     for (const id of sellerGear(n)) {
       const item = gearOf(id);
-      if (!item || T.gearState(SHOP_GEAR, id).blocked) continue;
+      if (!item || T.gearState(gearListOf(id), id).blocked) continue;
       out.push({
         label: `Buy ${item.label.toLowerCase()} (${item.price} 🪙)`, act: true,
         onClick: () => {
           const ok = playerBuyGear(n, id);
           if (ok) ctx.playSfx?.('buy');
-          reopen(ok ? (id === 'rod' ? 'Tight lines!' : 'Water them and they come up quick.') : shuns(n) ? 'Not to you.' : 'You can\'t afford it.');
+          reopen(ok ? (GEAR_THANKS[id] ?? 'Pleasure.') : shuns(n) ? 'Not to you.' : 'You can\'t afford it.');
         },
       });
     }
@@ -419,7 +421,7 @@ export function installTownMarket(T, ctx) {
     const seller = stallSeller(key);
     const n = seller?.npc ?? null;
     if (!GOODS[id]) {
-      const g = T.gearState(SHOP_GEAR, id);
+      const g = T.gearState(gearListOf(id), id);
       return { ...g, blocked: !n ? 'Nobody’s selling' : gearBlock(n, id) };
     }
     const g = GOODS[id];

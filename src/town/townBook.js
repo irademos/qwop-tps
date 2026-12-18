@@ -14,6 +14,7 @@
 // Someone in a room (under the map — townRooms.js) is drawn at their house's door, faded.
 // Nothing here pauses the town. DOM + canvas only; installed onto T like the other town modules.
 import { NAV_BOUNDS, el } from './townConfig.js';
+import { TRADE_SHOPS } from './townEconomy.js';
 
 const PAGES = [
   { id: 'map', label: 'Map' },
@@ -366,11 +367,14 @@ export function installTownBook(T, ctx) {
     };
     for (const f of P.fields ?? []) place(f, '🌾', null);
     (P.plots ?? []).forEach((pl, i) => { if (T.ownsPlot?.(i)) place(pl, '🌱', null); });
-    place(P.rooms?.shop?.door, '🛒', 'Shop');
+    // (the shops by name, as their signs say — townLayout.js buildProps)
+    const trades = TRADE_SHOPS.filter((d) => P.shops?.[d.key]);
+    place(P.rooms?.shop?.door, trades.length ? '⚒️' : '🛒', trades.length ? 'Weapons' : 'Shop');
+    for (const d of trades) place(P.shops[d.key].door, d.emoji, d.label);
     place(P.rooms?.jail?.door, '🔒', 'Jail');
     place(P.fire, '🔥', null);
     place(P.fishSpot, '🎣', null);
-    place(P.wizard, '🔮', 'Wizard');
+    place(P.wizard, '🧙', 'Old Wizard');
     place(P.camp, '⛺', 'Bandit camp');
     for (const m of myHouses) place(m, '🏠', 'Home');
 

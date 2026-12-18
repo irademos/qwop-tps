@@ -4,7 +4,7 @@
 // buying food and selling — are townMarket.js), and the stand-ins bullets / bombs / spells hit
 // townsfolk through.
 
-import { ELIXIR_S, GOODS, RAW_IDS, SHOP_GEAR, WIZARD_WARES, tradeShopOf } from './townEconomy.js';
+import { ELIXIR_S, GOODS, OLD_WIZARD_WARES, RAW_IDS, SHOP_GEAR, gearItem, tradeShopOf } from './townEconomy.js';
 import { el } from './townConfig.js';
 import { firstName } from './townPeople.js';
 import * as THREE from 'three';
@@ -358,7 +358,7 @@ export function installTownTrade(T, ctx) {
   const keeperOf = (key) => (key === 'wizard' ? workingWizard() : workingMerchant());
   const keeperBlock = (key) => {
     const k = keeperOf(key);
-    if (!k) return key === 'wizard' ? 'The wizard isn’t here' : 'The weaponsmith isn’t here';
+    if (!k) return key === 'wizard' ? 'The old wizard isn’t here' : 'The weaponsmith isn’t here';
     if (k.attitude < GRUDGE_ATTITUDE) return `${firstName(k.name)} won’t sell to you`;
     return null;
   };
@@ -371,7 +371,7 @@ export function installTownTrade(T, ctx) {
         price: CHEST_PRICE, verb: 'Open', blocked: keeperBlock(key),
       };
     }
-    const g = gearState(key === 'wizard' ? WIZARD_WARES : SHOP_GEAR, id);
+    const g = gearState(key === 'wizard' ? OLD_WIZARD_WARES : SHOP_GEAR, id);
     return { ...g, blocked: keeperBlock(key) ?? g.blocked };
   };
   // A piece of gear's buy card, whoever's selling it (the weaponsmith, the wizard, a seller at a
@@ -418,7 +418,8 @@ export function installTownTrade(T, ctx) {
   // Gear from the shop / the wizard (the money goes to whoever's behind the counter — or payTo:
   // a seller at a selling spot, townMarket.js)
   const buyGear = (key, id, payTo = null) => {
-    const item = (key === 'wizard' ? WIZARD_WARES : SHOP_GEAR).find((x) => x.id === id);
+    // (a seller's — payTo: any gear of theirs, the Wizard Shop's potions / wand too)
+    const item = payTo ? gearItem(id) : (key === 'wizard' ? OLD_WIZARD_WARES : SHOP_GEAR).find((x) => x.id === id);
     if (!item || ctx.getCoins() < item.price) return false;
     // (a lock-pick, seeds, a life potion are the town's own: townHomes.js, townFarming.js)
     if (item.kind === 'lockpick') {

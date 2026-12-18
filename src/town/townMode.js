@@ -17,7 +17,7 @@
 // stands behind a free stall and sells to whoever comes up. One of the houses is the shop (the
 // weaponsmith's — townStalls.js): walking in through the door puts the player in its room,
 // shopped like the Showdown village's (seeds behind the counter, the gear on the side counters,
-// a mystery chest); the wizard sells the wand and potions at his stall out in the woods;
+// a mystery chest); the Wizard Shop sells the wand and potions, the old wizard up the mountain the broom;
 // townsfolk walk in and out of the shop too. In Town the player owns only what they bought here,
 // starting with nothing at all (ctx.startLoadout — the real inventory waits outside), and the
 // guards take it all on an arrest.
@@ -781,8 +781,10 @@ export function createTownMode(ctx) {
       clock.minutes = state.minutes ?? START_MINUTES;
       for (const p of state.people) {
         if (!ROLES[p.role]) continue;
-        // (Miis are Classic's only: an old save's Mii townsperson gets another body)
-        const n = T.makeNpc(isMiiCharacterUrl(p.url) ? { ...p, url: characterForRole(p.role, residentUrls()) } : p);
+        // (Miis are Classic's only: an old save's Mii townsperson gets another body; the wizards
+        // always look the part — an old save's mountain wizard is the old guy now)
+        const fixed = p.role === 'wizard' || p.role === 'mage';
+        const n = T.makeNpc(fixed || isMiiCharacterUrl(p.url) ? { ...p, url: characterForRole(p.role, residentUrls()) } : p);
         // (a shared town's world: still in the cell / wanted for this long)
         if (p.jl > 0) { n.jailedUntil = T.simT + p.jl; n.x = T.layout.places.jail.x; n.z = T.layout.places.jail.z; }
         if (p.ol > 0) n.outlawUntil = T.simT + p.ol;

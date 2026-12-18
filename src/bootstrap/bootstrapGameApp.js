@@ -12635,7 +12635,7 @@ async function initCore(runtimeContext) {
     if (!_broomRide.isRiding() || on === _broomRide.isBoosting()) return;
     if (on && _broomRide.isHolding()) return; // (held still while a gyro item's out)
     if (!on) _broomRide.setBoost(false);
-    else if (!_broomRide.setBoost(true)) showPickupToast('mana_potion', 1, '', { text: 'No mana to boost — buy a mana potion from the wizard' });
+    else if (!_broomRide.setBoost(true)) showPickupToast('mana_potion', 1, '', { text: 'No mana to boost — buy a mana potion at the Wizard Shop' });
     playerControls?.refreshActionButtons?.();
     _phoneSwordStatusNow?.();
   };
