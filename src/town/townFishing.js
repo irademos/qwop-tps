@@ -711,7 +711,8 @@ export function installTownFishing(T, ctx) {
   const setExtReel = (reel) => { T.extReel = reel || null; refreshHud(); };
   // A fish speared under water brought in (len: its length in m — koi 0.5 … 0.9)
   // (info: { id, golden } — a job's fish: beats/dive.js counts it; the golden one is no goods;
-  // landed: grabbed and steered onto the shore — townDive.js — rather than speared)
+  // landed: grabbed and steered onto the shore — townDive.js — rather than speared;
+  // kind / icon: a sea creature's name and emoji — diveCreatures.js — for the popup)
   const landDiveFish = (len, info = {}) => {
     const verb = info?.landed ? 'Caught' : 'Speared';
     // (a wild golden fish — rare, townDive.js DIVE_GOLD_CHANCE: a Golden Fish in the bag)
@@ -734,10 +735,11 @@ export function installTownFishing(T, ctx) {
     const n = size.n;
     ctx.playSfx?.('splash');
     const got = T.gain('fish', n);
-    const kind = size.kinds[Math.floor(Math.random() * size.kinds.length)];
+    const kind = info?.kind || size.kinds[Math.floor(Math.random() * size.kinds.length)];
     const cm = Math.round(len * 100 * rand(0.95, 1.05));
-    say(`${verb} ${size.label}! ${got > 1 ? `+${got} fish` : got ? '+1 fish' : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
-    if (got > 0) T.popup?.({ icon: '🐟', title: kind, sub: `${cm} cm · +${got} fish` });
+    const what = info?.kind ? `a ${info.kind.toLowerCase()}` : size.label;
+    say(`${verb} ${what}! ${got > 1 ? `+${got} fish` : got ? '+1 fish' : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
+    if (got > 0) T.popup?.({ icon: info?.icon || '🐟', title: kind, sub: `${cm} cm · +${got} fish` });
     T.questNote('fish');
     T.questNote('diveFish', info ?? {});
     return got;

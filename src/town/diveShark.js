@@ -21,13 +21,19 @@
 //     (`leave`).
 // Only the player's own (a shared town's others don't see it).
 //
+// The hammerhead (diveCreatures.js HAMMERHEAD — the Aquatic Animal Models pack's) is this same
+// beast with its own model: ctx { name, url, len, headNegZ (its head is −Z swimming), meshopt }.
+// Unlit materials (the jaguar shark's) are dimmed at night by hand; lit ones (the
+// hammerhead's) are left to the scene's light.
+//
 // Dev console: townDive.debug().shark() — { state, … }; townDive.debug().spawnShark().
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 export const SHARK_MODEL_URL = '/assets/props/jaguar_shark.glb?v=1';
-const SHARK_LEN = 4.2;             // m nose to tail (the model's ~7 m scaled down)
+const DEFAULT_LEN = 4.2;           // m nose to tail (the jaguar shark's ~7 m scaled down — ctx.len)
 const SHARK_FIRST_S = 15;          // s under water (all dives together) before the first roll
 const SHARK_CHECK_S = 8;           // s under water between rolls…
 const SHARK_CHANCE = 0.14;         // …this likely each
@@ -84,6 +90,8 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
  *   getGround(x, z) → the ground's Y on land (beached), onAppear(), onBite(mouthPos, damage) }
  */
 export function createDiveShark(ctx) {
+  const SHARK_LEN = ctx.len || DEFAULT_LEN;
+  const url = ctx.url || SHARK_MODEL_URL;
   let model = null;          // the loaded scene, its head turned to +Z, centred, scaled
   let mixer = null, swimAction = null;
   let loading = null;
@@ -92,20 +100,27 @@ export function createDiveShark(ctx) {
   const materials = [];
   const _box = new THREE.Box3();
   const load = () => {
-    loading ??= new GLTFLoader().loadAsync(SHARK_MODEL_URL).then((g) => {
+    const loader = new GLTFLoader();
+    if (ctx.meshopt) loader.setMeshoptDecoder(MeshoptDecoder);
+    loading ??= loader.loadAsync(url).then((g) => {
       const m = g.scene;
       m.traverse((o) => {
         if (!o.isMesh) return;
         o.castShadow = false;
         o.frustumCulled = false;
         (Array.isArray(o.material) ? o.material : [o.material]).forEach((mat) => {
-          if (mat && !materials.includes(mat)) { mat.userData.sharkColor = mat.color.clone(); materials.push(mat); }
+          // (only an unlit one's dimmed by hand at night — a lit one darkens with the scene)
+          if (mat && mat.isMeshBasicMaterial && !materials.includes(mat)) { mat.userData.sharkColor = mat.color.clone(); materials.push(mat); }
         });
       });
       // (measured posed — the Swim clip's first frame: its rest pose lies on its side, long
       // along Y; swimming, its head is +Z. Centred on its middle, scaled to SHARK_LEN)
       const inner = new THREE.Group();
-      inner.add(m);
+      // (head −Z: turned round so it's +Z like the jaguar shark's)
+      const turn = new THREE.Group();
+      if (ctx.headNegZ) turn.rotation.y = Math.PI;
+      turn.add(m);
+      inner.add(turn);
       mixer = new THREE.AnimationMixer(m);
       const clip = g.animations.find((a) => /swim/i.test(a.name)) || g.animations[0];
       if (clip) { swimAction = mixer.clipAction(clip); swimAction.play(); mixer.update(0); }
@@ -123,7 +138,7 @@ export function createDiveShark(ctx) {
       inner.position.copy(mid).multiplyScalar(-s);
       holder.add(inner);
       model = inner;
-    }).catch((err) => { console.warn('[diveShark] model failed to load:', err); });
+    }).catch((err) => { console.warn(`[diveShark] ${url} failed to load:`, err); });
     return loading;
   };
 
@@ -389,6 +404,7 @@ export function createDiveShark(ctx) {
   };
 
   return {
+    name: ctx.name || 'shark',
     update,
     hitBy,
     /** Speared (hitBy was true): it bolts away from `from` (the player), dragging them along. */

@@ -63,6 +63,7 @@ import * as THREE from 'three';
 import { createGoldenFishMesh, createKoiFishMesh } from '../items/fishModels.js';
 import { createDiveShark } from './diveShark.js';
 import { createDiveOctopus } from './diveOctopus.js';
+import { SEA_CREATURES, KOI_WEIGHT, BOTTOM_NEAR, HAMMERHEAD, preloadSeaCreatures, isSeaCreatureReady, createSeaCreature } from './diveCreatures.js';
 
 // ── Movement ──
 const SWIM_SPEED = 2.4;         // m/s holding Dive
@@ -111,7 +112,7 @@ const FOG_CLEAR_FAR = 48;
 const CLEAR_EASE_S = 1.2;
 const DAY_COLOR = new THREE.Color(0x1f6f8b);
 const NIGHT_COLOR = new THREE.Color(0x05172a);
-const FISH_MAX = 2;
+const FISH_MAX = 3;
 // (swimming faster than SWIM_SPEED — Town's golden elixir: fish turn up ahead of the player, in
 // the way they're going, more of them and sooner — else they're left behind before they're seen)
 const FISH_FAST = 1.2;          // × SWIM_SPEED: this fast counts
@@ -124,6 +125,11 @@ const FISH_LIFE_S = [12, 22];
 const FISH_GONE_DIST = 16;
 const FISH_SPEED = [0.7, 1.4];  // m/s
 const FISH_LEN = [0.5, 0.9];   // m
+// The other sea creatures among them (diveCreatures.js — picked by weight against the koi's):
+const CREATURE_GRABBED_ANIM = 2.4;  // × its clip's speed held / hooked (thrashing)
+const CREATURE_BOTTOM_UP = 0.5;     // × its height its middle walks over the bottom (a crab / lobster)
+const CREATURE_HOLD_FROM = 1;       // m long or more: held toward its tail (it's too big to hold by its middle)
+const CREATURE_HOLD_BACK = 0.38;    // × its length back from its middle they hold on
 // A wild golden fish now and then among them (this share of the fish turning up — not while a
 // job's fish is out): speared and landed, a Golden Fish in the bag (townFishing.js landDiveFish)
 const DIVE_GOLD_CHANCE = 0.03;
@@ -266,6 +272,21 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       const level = getWaterLevel(x, z);
       const bottom = getBottom(x, z);
       if (!Number.isFinite(level) || !Number.isFinite(bottom) || level - bottom < 1.2) continue;
+      // (a sea creature now and then instead of a koi — one that suits the water here)
+      const sid = pickCreature(level - bottom, center.y - bottom);
+      if (sid) {
+        const sp = SEA_CREATURES[sid];
+        if (sp.near && tries === 0) {
+          // (a big one: farther out — it'd fill the view turning up close)
+          const r2 = rand(sp.near[0], sp.near[1]);
+          const x2 = center.x + Math.sin(a) * r2, z2 = center.z + Math.cos(a) * r2;
+          const l2 = getWaterLevel(x2, z2), b2 = getBottom(x2, z2);
+          if (!Number.isFinite(l2) || !Number.isFinite(b2) || l2 - b2 < (sp.minDepth || 1.2)) continue;
+          if (addCreature(sid, x2, center.y, z2, center, l2, b2)) return;
+          continue;
+        }
+        if (!sp.near && addCreature(sid, x, center.y, z, center, level, bottom)) return;
+      }
       const gold = Math.random() < DIVE_GOLD_CHANCE && !fish.some((f) => f.quest || f.wildGold);
       const len = gold ? DIVE_GOLD_LEN : rand(FISH_LEN[0], FISH_LEN[1]);
       const lo = bottom + 0.4, hi = level - 0.4;
@@ -274,9 +295,42 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       return;
     }
   };
-  const addFish = (x, y, z, len, center, quest = null, wildGold = false) => {
+  // A creature for water `depth` deep, the player `overBottom` over its bottom — or null (a koi)
+  const creatureIds = Object.keys(SEA_CREATURES);
+  let creaturesLoading = false;
+  const pickCreature = (depth, overBottom) => {
+    if (!creaturesLoading) { creaturesLoading = true; preloadSeaCreatures(); }
+    let total = KOI_WEIGHT;
+    const ok = [];
+    for (const id of creatureIds) {
+      const sp = SEA_CREATURES[id];
+      if (!isSeaCreatureReady(id) || depth < (sp.minDepth || 1.2)) continue;
+      if (sp.bottom && overBottom > BOTTOM_NEAR) continue;
+      // (only one whale at a time)
+      if (sp.near && fish.some((f) => f.species === id)) continue;
+      ok.push(id); total += sp.weight;
+    }
+    let r = Math.random() * total - KOI_WEIGHT;
+    if (r < 0) return null;
+    for (const id of ok) { r -= SEA_CREATURES[id].weight; if (r < 0) return id; }
+    return null;
+  };
+  const addCreature = (id, x, y, z, center, level, bottom) => {
+    const sp = SEA_CREATURES[id];
+    const len = rand(sp.len[0], sp.len[1]);
+    const c = createSeaCreature(id, len);
+    if (!c) return null;
+    const half = c.height * len * 0.5;
+    const lo = bottom + Math.max(0.4, half), hi = level - Math.max(0.4, half);
+    const py = sp.bottom ? bottom + c.height * len * CREATURE_BOTTOM_UP : THREE.MathUtils.clamp(y + rand(-1.5, 1.5), lo, Math.max(lo, hi));
+    const f = addFish(x, py, z, len, center, null, false, { id, c });
+    if (sp.speed) { f.speed = f.baseSpeed = rand(sp.speed[0], sp.speed[1]); }
+    if (sp.life) f.life = rand(sp.life[0], sp.life[1]);
+    return f;
+  };
+  const addFish = (x, y, z, len, center, quest = null, wildGold = false, creature = null) => {
     const holder = new THREE.Group();
-    const mesh = quest?.golden || wildGold ? createGoldenFishMesh(len) : createKoiFishMesh(len);
+    const mesh = creature ? creature.c.mesh : quest?.golden || wildGold ? createGoldenFishMesh(len) : createKoiFishMesh(len);
     holder.add(mesh);
     holder.position.set(x, y, z);
     scene.add(holder);
@@ -296,10 +350,25 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     nf.baseSpeed = nf.speed;
     nf.grabbed = false;
     nf.fleeT = 0;
+    // (a sea creature: its kind, its clip; catchable — a koi always is)
+    const sp = creature ? SEA_CREATURES[creature.id] : null;
+    nf.species = creature?.id ?? null;
+    nf.sp = sp;
+    nf.mixer = creature?.c.mixer ?? null;
+    nf.anim = sp?.anim ?? 1;
+    nf.catchable = !sp || sp.kind === 'fish';
+    nf.bottom = !!sp?.bottom;
+    nf.walkY = creature ? creature.c.height * len * CREATURE_BOTTOM_UP : 0;
+    nf.radius = creature ? creature.c.girth * len * 0.5 : 0;
+    nf.holdBack = len >= CREATURE_HOLD_FROM ? len * CREATURE_HOLD_BACK : 0;
+    nf.gone = sp?.gone ?? FISH_GONE_DIST;
+    if (nf.mixer) nf.mixer.timeScale = nf.anim;
     return nf;
   };
   const removeFish = (f) => {
     f.holder.removeFromParent();
+    // (a sea creature's geometry is its template's, shared by every one of its kind)
+    if (f.species) { f.mixer?.stopAllAction(); return; }
     f.holder.traverse((o) => { if (o.isMesh) o.geometry?.dispose?.(); });
   };
   const updateFish = (dt, center, under, swimSpeed = 0, heading = 0) => {
@@ -315,12 +384,14 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     for (let i = fish.length - 1; i >= 0; i--) {
       const f = fish[i];
       f.life -= dt;
+      // (a sea creature's clip — faster held, thrashing)
+      if (f.mixer) { f.mixer.timeScale = f.anim * (f.grabbed ? CREATURE_GRABBED_ANIM : f.fleeT > 0 ? 1.8 : 1); f.mixer.update(dt); }
       // (held by the player: townDive.js moves it)
       if (f.grabbed) continue;
       // (let go: swimming off fast for a while)
       if (f.fleeT > 0) { f.fleeT -= dt; if (f.fleeT <= 0) f.speed = f.baseSpeed; }
       const p = f.holder.position;
-      const far = !center || Math.hypot(p.x - center.x, p.z - center.z) > FISH_GONE_DIST;
+      const far = !center || Math.hypot(p.x - center.x, p.z - center.z) > f.gone;
       if (!f.quest && (!under || f.life <= 0 || far)) { removeFish(f); fish.splice(i, 1); continue; }
       // (a gentle wander, turning back from shallows / the bottom / the surface)
       f.turnT -= dt;
@@ -334,7 +405,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       const ahead = 1.5;
       const ax = p.x + Math.sin(f.heading) * ahead, az = p.z + Math.cos(f.heading) * ahead;
       const levA = getWaterLevel(ax, az), botA = getBottom(ax, az);
-      const shallow = !Number.isFinite(levA) || !Number.isFinite(botA) || levA - botA < 1;
+      const shallow = !Number.isFinite(levA) || !Number.isFinite(botA) || levA - botA < (f.sp?.minDepth ? f.sp.minDepth * 0.7 : 1);
       f.heading += (shallow ? 1.6 : f.turn) * dt;
       f.ph += dt * (6 + f.speed * 5);
       const step = f.speed * dt;
@@ -342,10 +413,17 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       p.z += Math.cos(f.heading) * step;
       const lev = getWaterLevel(p.x, p.z), bot = getBottom(p.x, p.z);
       if (Number.isFinite(lev) && Number.isFinite(bot)) {
-        p.y = THREE.MathUtils.clamp(p.y + Math.sin(f.ph * 0.15) * 0.08 * dt, bot + 0.3, lev - 0.3);
+        // (a crab / lobster walks the bottom; a big one keeps its body clear of it / the surface)
+        if (f.bottom) p.y += (bot + f.walkY - p.y) * Math.min(1, dt * 4);
+        else {
+          const r = Math.max(0.3, f.radius);
+          p.y = THREE.MathUtils.clamp(p.y + Math.sin(f.ph * 0.15) * 0.08 * dt, bot + r, Math.max(bot + r, lev - r));
+        }
       }
-      // (model head = +X: turned so it heads along `heading`; the tail wags it)
-      f.holder.rotation.y = f.heading - Math.PI / 2 + Math.sin(f.ph) * 0.18;
+      // (model head = +X: turned so it heads along `heading`; a koi's tail wags it — a sea
+      // creature's clip swims it; let go, it's levelled out again)
+      f.holder.rotation.y = f.heading - Math.PI / 2 + (f.mixer ? 0 : Math.sin(f.ph) * 0.18);
+      if (f.mixer) f.holder.rotation.z *= Math.exp(-3 * dt);
     }
   };
 
@@ -498,17 +576,30 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
   // owns it now: its holder / mesh / len), or null
   const _seg = new THREE.Vector3();
   const _toF = new THREE.Vector3();
+  // (catchable: a koi / a catchable sea creature, speared — taken out; else one the arrow just
+  // glances off — a turtle, a whale…: `bounce`, left where it is)
+  const segHits = (f, a) => {
+    _toF.subVectors(f.holder.position, a);
+    const lenSq = _seg.lengthSq();
+    const t = lenSq > 1e-8 ? THREE.MathUtils.clamp(_toF.dot(_seg) / lenSq, 0, 1) : 0;
+    _toF.addScaledVector(_seg, -t);
+    // (a long one: from its body line, not just its middle — the closest point along it)
+    const r = Math.max(0.2, f.len * HOOK_RADIUS, f.radius);
+    if (f.len >= CREATURE_HOLD_FROM) {
+      const h = f.heading;
+      const along = THREE.MathUtils.clamp(_toF.x * Math.sin(h) + _toF.z * Math.cos(h), -f.len * 0.45, f.len * 0.45);
+      _toF.x -= Math.sin(h) * along; _toF.z -= Math.cos(h) * along;
+    }
+    return _toF.lengthSq() <= r * r;
+  };
   const takeFishOn = (a, b) => {
     _seg.subVectors(b, a);
-    const lenSq = _seg.lengthSq();
     for (let i = 0; i < fish.length; i++) {
       const f = fish[i];
-      if (f.grabbed) continue;
-      _toF.subVectors(f.holder.position, a);
-      const t = lenSq > 1e-8 ? THREE.MathUtils.clamp(_toF.dot(_seg) / lenSq, 0, 1) : 0;
-      _toF.addScaledVector(_seg, -t);
-      const r = Math.max(0.2, f.len * HOOK_RADIUS);
-      if (_toF.lengthSq() <= r * r) { fish.splice(i, 1); return f; }
+      if (f.grabbed || !segHits(f, a)) continue;
+      if (!f.catchable) return { bounce: f };
+      fish.splice(i, 1);
+      return f;
     }
     return null;
   };
@@ -519,7 +610,15 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     for (const f of fish) {
       // (not one held, nor one just let go — swimming off)
       if (f.grabbed || f.fleeT > 0) continue;
-      const d = f.holder.position.distanceToSquared(p);
+      // (from its body line, less its thickness — a big one can be grabbed anywhere along it)
+      _toF.subVectors(p, f.holder.position);
+      if (f.len >= CREATURE_HOLD_FROM) {
+        const h = f.heading;
+        const along = THREE.MathUtils.clamp(_toF.x * Math.sin(h) + _toF.z * Math.cos(h), -f.len * 0.45, f.len * 0.45);
+        _toF.x -= Math.sin(h) * along; _toF.z -= Math.cos(h) * along;
+      }
+      const d0 = Math.max(0, _toF.length() - f.radius);
+      const d = d0 * d0;
       if (d <= bd) { bd = d; best = f; }
     }
     return best;
@@ -557,6 +656,12 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     questFishPos: (id) => fish[questIndex(id)]?.holder.position ?? null,
     clearQuestFish: () => {
       for (let i = fish.length - 1; i >= 0; i--) if (fish[i].quest) { removeFish(fish[i]); fish.splice(i, 1); }
+    },
+    /** (dev) a sea creature (diveCreatures.js id) at x, y, z — townDive.debug().creatureAt(id, dx, dz) */
+    creatureAt: (id, x, y, z, center) => {
+      preloadSeaCreatures();
+      const lev = getWaterLevel(x, z), bot = getBottom(x, z);
+      return addCreature(id, x, y, z, center, lev, bot);
     },
     /** (dev) a fish at x, y, z — townDive.debug().fishAt(…) */
     fishAt: (x, y, z, len = 0.7) => addFish(x, y, z, len, new THREE.Vector3(x, y, z - 1)),
@@ -627,14 +732,21 @@ export function createTownDive(ctx) {
   let towSteer = 0;             // −1 … 1 (+ = left): the phone's tilt / the stick steering what drags them
   let towSteerV = 0;            // −1 … 1 (+ = up): the phone's tip / the stick steering it up or down
   let haul = null;              // steered ashore: { kind: 'fish' | 'shark', dry, t } — hauled up the land
-  const shark = createDiveShark({
+  // The jaguar shark and the hammerhead (diveCreatures.js HAMMERHEAD): the same beast, each
+  // rolling for itself — never both at once (nor with the octopus: `quiet`)
+  const makeShark = (kind) => createDiveShark({
+    ...kind,
     scene: ctx.scene,
     getWaterLevel: ctx.getWaterLevel,
     getBottom: (x, z, level) => bottomAt(x, z, level),
     getGround: (x, z) => groundAt(x, z),
-    onAppear: () => ctx.onSharkAppear?.(),
+    onAppear: () => ctx.onSharkAppear?.(kind.name || 'shark'),
     onBite: (at, damage) => ctx.onSharkBite?.(at, damage),
   });
+  const shark = makeShark({});
+  const hammerhead = makeShark(HAMMERHEAD);
+  const sharks = [shark, hammerhead];
+  const sharkHere = () => sharks.some((k) => k.isHere());
   const octopus = createDiveOctopus({
     scene: ctx.scene,
     getWaterLevel: ctx.getWaterLevel,
@@ -844,9 +956,15 @@ export function createTownDive(ctx) {
       _prev.copy(s.pos);
       s.vel.multiplyScalar(Math.exp(-SHOT_DRAG * dt));
       s.pos.addScaledVector(s.vel, dt);
-      const tower = shark.hitBy(_prev, s.pos) ? shark : octopus.hitBy(_prev, s.pos) ? octopus : null;
-      const f = tower ? null : look.takeFishOn(_prev, s.pos);
-      if (tower) {
+      const tower = sharks.find((k) => k.hitBy(_prev, s.pos)) || (octopus.hitBy(_prev, s.pos) ? octopus : null);
+      let f = tower ? null : look.takeFishOn(_prev, s.pos);
+      // (one that can't be caught — a turtle, a whale…: the arrow glances off it and comes back)
+      if (f?.bounce) {
+        ctx.onGlance?.(f.bounce.sp?.label || 'it', s.pos);
+        f = null;
+        s.phase = 'back';
+        s.mesh.position.copy(s.pos);
+      } else if (tower) {
         // Into the shark / octopus: the arrow sticks in it and it bolts, dragging them along the string
         s.phase = 'towed';
         s.tower = tower;
@@ -859,7 +977,7 @@ export function createTownDive(ctx) {
         s.rope = THREE.MathUtils.clamp(_to.distanceTo(center), TOW_ROPE_MIN, STRING_LEN);
         tower.hook(center);
         startSteer();
-        if (tower === shark) ctx.onSharkHit?.(s.pos); else ctx.onOctopusHit?.(s.pos);
+        if (tower === octopus) ctx.onOctopusHit?.(s.pos); else ctx.onSharkHit?.(s.pos, tower.name);
         ctx.onChange?.();
       } else if (f) {
         // Speared: the arrow stays in it (moved with it from now on), the reel comes up
@@ -871,7 +989,7 @@ export function createTownDive(ctx) {
         setReel(true);
         ctx.onSpear?.(f.holder.position);
         ctx.onChange?.();
-      } else {
+      } else if (s.phase === 'fly') {
         const level = ctx.getWaterLevel(s.pos.x, s.pos.z);
         const bottom = Number.isFinite(level) ? bottomAt(s.pos.x, s.pos.z, level) : -Infinity;
         if (!Number.isFinite(level) || s.pos.y > level - 0.05) { s.pos.y = Number.isFinite(level) ? level - 0.05 : s.pos.y; s.phase = 'back'; }
@@ -917,15 +1035,16 @@ export function createTownDive(ctx) {
       s.reel = 0;
       const nd = THREE.MathUtils.clamp(d + HOOK_PULL_SPEED * dt - wound, 0, STRING_LEN);
       f.ph += dt * 16;
+      if (f.mixer) { f.mixer.timeScale = f.anim * CREATURE_GRABBED_ANIM; f.mixer.update(dt); }
       const side = Math.sin(f.ph * 0.35) * 0.35 * dt;
       p.set(center.x + _away.x * nd + _away.z * side, center.y + _away.y * nd, center.z + _away.z * nd - _away.x * side);
       const level = ctx.getWaterLevel(p.x, p.z);
       if (Number.isFinite(level)) p.y = THREE.MathUtils.clamp(p.y, bottomAt(p.x, p.z, level) + 0.3, level - 0.3);
       // (head = +X, turned to swim away from the player, thrashing)
-      f.holder.rotation.y = Math.atan2(_away.x, _away.z) - Math.PI / 2 + Math.sin(f.ph) * 0.45;
-      if (nd <= HOOK_LAND_DIST) {
+      f.holder.rotation.y = Math.atan2(_away.x, _away.z) - Math.PI / 2 + Math.sin(f.ph) * (f.mixer ? 0.25 : 0.45);
+      if (nd <= HOOK_LAND_DIST + f.len * 0.3) {
         const len = f.len;
-        const info = f.quest ? { id: f.quest.id, golden: f.quest.golden } : f.wildGold ? { wildGold: true } : {};
+        const info = catchInfo(f);
         cutLine();
         ctx.onCatch?.(len, info);
         return;
@@ -1013,6 +1132,11 @@ export function createTownDive(ctx) {
     return towSteerV;
   };
 
+  // What's landed: a job's fish, a wild golden one, a sea creature (its name / icon) or a koi
+  const catchInfo = (f) => (f.quest ? { id: f.quest.id, golden: f.quest.golden }
+    : f.wildGold ? { wildGold: true }
+    : f.sp ? { kind: f.sp.label, icon: f.sp.icon } : {});
+
   // ── Grabbing a fish ──
   const _grabFwd = new THREE.Vector3();
   const _grabOff = new THREE.Vector3();
@@ -1031,7 +1155,8 @@ export function createTownDive(ctx) {
     grab = {
       fish: f, t: 0, dur: rand(GRAB_S[0], GRAB_S[1]),
       heading: away + wrap(f.heading - away) * 0.5, pitch: aimPitch * 0.5, pitchWant: 0,
-      speed: GRAB_SPEED * 0.6, wander: 0, wanderT: 0,
+      speed: GRAB_SPEED * 0.6 * (f.sp?.grabSpeed ?? 1), wander: 0, wanderT: 0,
+      mul: f.sp?.grabSpeed ?? 1,
     };
     held = false;
     startSteer();
@@ -1046,8 +1171,7 @@ export function createTownDive(ctx) {
     look.removeFish(f, true);
     setReelHands(false);
     gyroRebase();
-    const info = f.quest ? { id: f.quest.id, golden: f.quest.golden } : f.wildGold ? { wildGold: true } : {};
-    ctx.onCatch?.(f.len, { ...info, landed: true });
+    ctx.onCatch?.(f.len, { ...catchInfo(f), landed: true });
     ctx.onChange?.();
   };
   function letGo() {
@@ -1071,7 +1195,8 @@ export function createTownDive(ctx) {
       _grabE.set(-ride.pitch, ride.yaw, -ride.roll, 'YXZ');
       out.set(_shL.x, _shL.y - pivot(), _shL.z).applyEuler(_grabE);
     } else out.set(0, 0, 0).addScaledVector(_grabFwd, 0.5 * h);
-    return out.addScaledVector(_grabFwd, GRAB_ARM * h);
+    // (a big one's held toward its tail — its middle farther on)
+    return out.addScaledVector(_grabFwd, GRAB_ARM * h + (grab?.fish.holdBack || 0));
   };
   // It swims on (weaving, tiring, steered; turned back from shallows / the surface / the
   // bottom) and they come along behind, facing it — nx/ny/nz: where the body's middle goes
@@ -1080,7 +1205,7 @@ export function createTownDive(ctx) {
     const g = grab;
     const f = g.fish;
     g.t += dt;
-    const want = THREE.MathUtils.lerp(GRAB_SPEED, GRAB_SPEED_END, Math.min(1, g.t / g.dur));
+    const want = THREE.MathUtils.lerp(GRAB_SPEED, GRAB_SPEED_END, Math.min(1, g.t / g.dur)) * g.mul;
     g.speed += (want - g.speed) * (1 - Math.exp(-3 * dt));
     g.wanderT -= dt;
     if (g.wanderT <= 0) {
@@ -1091,8 +1216,10 @@ export function createTownDive(ctx) {
     const p = f.holder.position;
     const ax = p.x + Math.sin(g.heading) * 1.5, az = p.z + Math.cos(g.heading) * 1.5;
     const levA = ctx.getWaterLevel(ax, az);
-    // (shallows ahead: it turns back on its own — unless it's being steered there)
-    if (!Number.isFinite(levA) || levA - bottomAt(ax, az, levA) < 1.2) g.heading += 1.8 * dt * (1 - Math.abs(steerS));
+    // (shallows ahead: it turns back on its own — unless it's being steered there; one that
+    // can't be caught — a turtle, a whale… — always turns back: it won't be run ashore)
+    const shoal = f.sp?.minDepth ? f.sp.minDepth * 0.6 : 1.2;
+    if (!Number.isFinite(levA) || levA - bottomAt(ax, az, levA) < shoal) g.heading += (f.catchable ? 1.8 * (1 - Math.abs(steerS)) : 2.6) * dt;
     // (steered up / down: it points that way — less of its own wandering the more it's steered)
     const av = Math.abs(steerV);
     let pw = g.pitchWant * (1 - av) + steerV * GRAB_STEER_PITCH;
@@ -1106,7 +1233,9 @@ export function createTownDive(ctx) {
     _grabPos.set(p.x + Math.sin(g.heading) * cp * g.speed * dt, p.y + Math.sin(g.pitch) * g.speed * dt, p.z + Math.cos(g.heading) * cp * g.speed * dt);
     // (into water too shallow for it — the shore: landed)
     const levN = ctx.getWaterLevel(_grabPos.x, _grabPos.z);
-    if (!Number.isFinite(levN) || levN - ctx.getBottom(_grabPos.x, _grabPos.z) < GRAB_LAND_DEPTH) g.landed = true;
+    if (f.catchable && (!Number.isFinite(levN) || levN - ctx.getBottom(_grabPos.x, _grabPos.z) < GRAB_LAND_DEPTH)) g.landed = true;
+    // (one that can't be: kept off the shore — it only swims where it's deep enough)
+    else if (!f.catchable && (!Number.isFinite(levN) || levN - ctx.getBottom(_grabPos.x, _grabPos.z) < Math.max(GRAB_LAND_DEPTH * 1.5, f.radius * 2))) _grabPos.copy(p);
     // (they face it — eased, so a sharp turn swings them round behind it)
     const k = 1 - Math.exp(-TOW_TURN * 1.4 * dt);
     ride.yaw += wrap(g.heading - ride.yaw) * k;
@@ -1360,9 +1489,11 @@ export function createTownDive(ctx) {
         center.y + Math.sin(aimPitch) * 0.45 + 0.1, center.z + Math.cos(ride.yaw) * Math.cos(aimPitch) * 0.45);
       const sdt = Math.min(Math.max(dt || 0, 0), 0.1);
       const night = ctx.getNight?.() ?? 0;
-      shark.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: octopus.isHere() });
+      for (const k of sharks) {
+        k.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: octopus.isHere() || sharks.some((o) => o !== k && o.isHere()) });
+      }
       // (holding on to a grabbed fish, they're pulled away from the octopus: it lets them go)
-      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: shark.isHere(), escape: !!grab });
+      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: sharkHere(), escape: !!grab });
       if (under) updateShot(sdt);
       look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night, swimSpeed: speed, heading: ride.yaw, clear: (ctx.speedScale?.() ?? 1) > 1 });
     },
@@ -1384,19 +1515,21 @@ export function createTownDive(ctx) {
     hasQuestFish: (id) => look.hasQuestFish(id),
     questFishPos: (id) => look.questFishPos(id),
     clearQuestFish: () => look.clearQuestFish(),
-    clear() { end(); held = false; look.clear(); shark.clear(); octopus.clear(); },
+    clear() { end(); held = false; look.clear(); for (const k of sharks) k.clear(); octopus.clear(); },
     /** Being dragged by a speared shark / octopus. */
     isTowed: () => shot?.phase === 'towed',
     /** A fish held, pulling them along. */
     isGrabbing: () => !!grab,
     /** The town's interact bar under water: Grab fish (one within reach) / Let go (holding one). */
     grabActs: () => (grab ? [{ key: 'divelet', label: 'Let go', onClick: letGo }]
-      : grabTarget() ? [{ key: 'divegrab', label: 'Grab fish', onClick: grabFish }] : []),
+      : grabTarget() ? [{ key: 'divegrab', label: `Grab ${grabTarget().sp?.label.toLowerCase() || 'fish'}`, onClick: grabFish }] : []),
     grabFish,
     letGo,
     debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed, pitch: grab.pitch }, roll: ride.roll, steer: towSteer, steerV: towSteerV, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
+      hammerhead: hammerhead.debug, spawnHammerhead: () => hammerhead.spawnNow(center, ride.yaw),
+      creatureAt: (id, dx = 0, dz = 2) => look.creatureAt(id, center.x + dx, center.y, center.z + dz, center),
       octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw),
       ventAt: (dx, dz) => look.ventAt(center, dx, dz), airCount: () => look.airCount(), vents: () => look.ventList() }),
   };
