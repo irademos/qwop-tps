@@ -3,8 +3,10 @@
 // the last one), a big shark (`jaguar_shark.glb` — one clip, Swim; swimming, its head is the model's +Z)
 // turns up out in the murk in front of them (SHARK_SPAWN_R, SHARK_SPAWN_SPREAD of the way they
 // face) and crosses their view out there (`prowl`, SHARK_PROWL_S — kept in front of them as they
-// swim, SHARK_PROWL_R off) before it turns and charges in (`charge`, the Swim clip sped up).
-//   - It reaches them: a bite (SHARK_DAMAGE — ctx.onBite), on past them (`pass`, SHARK_PASS_S),
+// swim, SHARK_PROWL_R off) before it turns and charges in (`charge`, the Swim clip sped up) — at
+// where they were when it set off (`chargeAt`, fixed then: it doesn't follow them, so swimming out
+// of its way dodges it; it bites only if its mouth comes within SHARK_BITE_DIST of them).
+//   - It reaches them (or that spot): a bite if they're still there (SHARK_DAMAGE — ctx.onBite), on past them (`pass`, SHARK_PASS_S),
 //     round in front again (`prowl`, SHARK_REPROWL_S) and another charge — SHARK_ATTACKS charges
 //     (bitten or missed) and it swims off (`leave`).
 //   - An arrow on its string (townDive.js `shoot`) hits it first (`hitBy`): it sticks in it and
@@ -30,7 +32,7 @@ const SHARK_FIRST_S = 15;          // s under water (all dives together) before 
 const SHARK_CHECK_S = 8;           // s under water between rolls…
 const SHARK_CHANCE = 0.14;         // …this likely each
 const SHARK_COOLDOWN_S = 100;      // s under water after one's gone before the next roll
-const SHARK_SPAWN_R = [12, 15];    // m off it turns up (the fog's at ~22: a shape in the murk)
+const SHARK_SPAWN_R = [12, 15];    // m off it turns up (the fog's at ~30: a shape in the murk)
 const SHARK_SPAWN_SPREAD = 0.6;    // rad either side of the way the player faces
 const SHARK_MIN_DEPTH = 3;         // m of water where it turns up
 const SHARK_PROWL_S = [3.5, 6];    // s crossing their view out there before it charges
@@ -44,7 +46,8 @@ const SHARK_PROWL_CATCH = 7;       // m/s
 const SHARK_ATTACKS = 3;           // charges (bitten or missed) before it swims off
 const SHARK_PASS_S = 1.3;          // s on past them after a charge
 const SHARK_CHARGE_SPEED = 6.5;    // m/s
-const SHARK_CHARGE_TURN = 2.2;     // rad/s it turns toward them charging
+const SHARK_CHARGE_TURN = 4;       // rad/s it turns toward the spot it's charging at (`chargeAt`)
+const SHARK_CHARGE_REACH = 1;      // m from that spot: it's there (or once it's gone on past it)
 const SHARK_CHARGE_MAX_S = 7;      // s: not there by then, it gives up (leave)
 const SHARK_BITE_DIST = 1.3;       // m from its mouth to the player's middle: the bite
 const SHARK_DAMAGE = 2;            // health segments a bite takes
@@ -141,6 +144,8 @@ export function createDiveShark(ctx) {
   const pos = holder.position;
   const fwd = new THREE.Vector3();
   const mouth = new THREE.Vector3();
+  const chargeAt = new THREE.Vector3();   // where the player was when it set off charging
+  let chargeMin = Infinity;               // m: the closest it's come to that spot (flat)
   const _a = new THREE.Vector3();
   const _p = new THREE.Vector3();
   const _seg = new THREE.Vector3();
@@ -222,15 +227,26 @@ export function createDiveShark(ctx) {
       speed += (want - speed) * Math.min(1, dt * 2);
       wantPitch = THREE.MathUtils.clamp(Math.atan2(center.y - pos.y, Math.max(flat, 1)), -0.4, 0.4) * 0.5;
       const inFront = flat >= SHARK_PROWL_R * 0.7 && Math.abs(wrap(Math.atan2(-toX, -toZ) - facing)) <= SHARK_PROWL_FRONT;
-      if ((t >= stateS && inFront) || t >= stateS + SHARK_PROWL_MAX_S) setState('charge', SHARK_CHARGE_MAX_S);
+      if ((t >= stateS && inFront) || t >= stateS + SHARK_PROWL_MAX_S) {
+        // (the spot it charges at: where they are now — it doesn't follow them after)
+        chargeAt.copy(center);
+        chargeMin = Infinity;
+        setState('charge', SHARK_CHARGE_MAX_S);
+      }
     } else if (state === 'charge') {
-      turnToward(toward, SHARK_CHARGE_TURN, dt);
+      const cx = chargeAt.x - pos.x, cz = chargeAt.z - pos.z;
+      const cFlat = Math.hypot(cx, cz);
+      chargeMin = Math.min(chargeMin, cFlat);
+      // (straight on through once it's close — no circling round the spot)
+      if (chargeMin > 2.5) turnToward(Math.atan2(cx, cz), SHARK_CHARGE_TURN, dt);
       speed += (SHARK_CHARGE_SPEED - speed) * Math.min(1, dt * 1.5);
-      wantPitch = THREE.MathUtils.clamp(Math.atan2(center.y - pos.y, Math.max(flat, 0.5)), -0.9, 0.9);
+      wantPitch = THREE.MathUtils.clamp(Math.atan2(chargeAt.y - pos.y, Math.max(cFlat, 0.5)), -0.9, 0.9);
       mouthPos(mouth);
       const bit = mouth.distanceTo(center) <= SHARK_BITE_DIST;
       if (bit) ctx.onBite?.(mouth, SHARK_DAMAGE);
-      if (bit || t >= stateS) {
+      // (there, or gone on past the spot: a miss if they swam out of the way)
+      const there = cFlat <= SHARK_CHARGE_REACH || (chargeMin < 4 && cFlat > chargeMin + 0.5);
+      if (bit || there || t >= stateS) {
         // (off past them, the way it was going — then round for another, or gone)
         attacks++;
         if (attacks >= SHARK_ATTACKS) setState('leave', SHARK_LEAVE_S);

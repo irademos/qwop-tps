@@ -5892,7 +5892,8 @@ body.player-diving #jump-button {
     radial-gradient(ellipse at 50% 40%, rgba(40, 140, 170, 0.10) 0%, rgba(6, 40, 70, 0.55) 100%),
     linear-gradient(180deg, rgba(120, 210, 230, 0.22) 0%, rgba(10, 60, 100, 0.30) 100%);
 }
-.underwater-tint.on { opacity: 1; }
+.underwater-tint.on { opacity: 0.85; }
+.underwater-tint.on.clear { opacity: 0.55; }  /* the golden elixir drunk: clearer water (townDive.js) */
 .underwater-tint::after {
   content: '';
   position: absolute;
