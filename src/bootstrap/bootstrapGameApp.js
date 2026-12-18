@@ -12575,8 +12575,10 @@ async function initCore(runtimeContext) {
       _phoneBuzz('kill');
     },
     onFree: () => town?.feed?.('It shook free of the arrow.'),
-    // The jaguar shark (src/town/diveShark.js)
-    onSharkAppear: () => town?.feed?.('Something big is circling out there…'),
+    // An arrow into a sea creature that can't be caught (a turtle, a whale… — diveCreatures.js 'ride')
+    onGlance: (label) => town?.feed?.(`The arrow glanced off the ${label.toLowerCase()} — grab on to ride it instead.`),
+    // The jaguar shark / the hammerhead (src/town/diveShark.js — name: 'shark' | 'hammerhead')
+    onSharkAppear: (name) => town?.feed?.(name === 'hammerhead' ? 'A hammerhead is circling out there…' : 'Something big is circling out there…'),
     onSharkBite: (at, damage = 1) => {
       if (playerDead) return;
       window.localHealth = Math.max(0, statsState.health - damage);
@@ -12584,10 +12586,10 @@ async function initCore(runtimeContext) {
       _townSfx('hit', at);
       _phoneBuzz('hit');
     },
-    onSharkHit: (at) => {
+    onSharkHit: (at, name = 'shark') => {
       audioManager.playSound?.('splash', { volume: 0.5, at });
       _phoneBuzz('hit');
-      town?.feed?.('Speared the shark — hold on!');
+      town?.feed?.(`Speared the ${name} — hold on!`);
     },
     // The shark steered onto the shore: they let go there, it flops a while, then wriggles back in
     onSharkBeached: () => {
