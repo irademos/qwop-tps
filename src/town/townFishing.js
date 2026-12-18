@@ -731,6 +731,17 @@ export function installTownFishing(T, ctx) {
       T.questNote('diveFish', info);
       return 0;
     }
+    // (a deep catch with a good of its own — the squid, diveCreatures.js `good`: worth more)
+    if (info?.good && T.goods?.[info.good] != null) {
+      ctx.playSfx?.('splash');
+      const got = T.gain(info.good, 1);
+      const what = (info.kind || 'catch').toLowerCase();
+      say(got ? `${verb} a ${what}! (${T.goods[info.good]})` : `A ${what} — but no room in your bag!`);
+      if (got) T.popup?.({ icon: info.icon || '🐟', title: info.kind || 'Catch', sub: `${Math.round(len * 100)} cm · from the deep` });
+      T.questNote('fish');
+      T.questNote('diveFish', info);
+      return got;
+    }
     const size = FISH_SIZES[len < 0.62 ? 0 : len < 0.78 ? 1 : 2];
     const n = size.n;
     ctx.playSfx?.('splash');
