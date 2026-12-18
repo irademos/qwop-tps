@@ -3,6 +3,7 @@
 // context `c` (src/quest/questRunner.js); `W` is Town's quest world (townQuests.js).
 
 const ARRIVE_FAR = 60; // m off before `arrive` brings them in by its place
+const CART_TALK = 4.5; // m: the player in the cart, a giver this close talks
 
 export const peopleBeats = (W) => {
   const { T, ctx, P, placeOf, mayApproach, hasItem, dist2, roleNpc, roleGone, canTake, control, release, stand, fill, calm, isNight, npcMark, actors, open, talker, firstName, SNOOZE_S, SEEK_STOP, SEEK_STUCK_S } = W;
@@ -50,7 +51,8 @@ export const peopleBeats = (W) => {
         // (no walk from their place to the player — the wizard's mountain: they wait there)
         if (d < s.best - 0.3) { s.best = d; s.bestAt = T.simT; }
         else if (n.qmode.kind === 'seek' && T.simT - s.bestAt > SEEK_STUCK_S && d > 12) control(n, 'wait');
-        const reach = Math.max(SEEK_STOP + 0.6, sameRoom && pRoom ? b.talkFrom ?? 0 : 0);
+        // (the player up in the cart: a word from beside it — talkFrom, or a cart's length)
+        const reach = Math.max(SEEK_STOP + 0.6, sameRoom && pRoom ? b.talkFrom ?? 0 : 0, T.inCart?.() ? Math.max(b.talkFrom ?? 0, CART_TALK) : 0);
         return sameRoom && d < reach && !!n.body && calm();
       },
       talkTo: (c, n) => (n === c.s.n ? (c.next(), true) : false),

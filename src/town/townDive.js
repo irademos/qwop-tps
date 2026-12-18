@@ -46,7 +46,7 @@
 // Dragged along (the speared shark / octopus, or a grabbed fish): the Swimming clip with both
 // arms on the IK ('swimAim'), the hands on the string (or round the fish); the phone's tilt / turn
 // (or the stick) steers the shark / the fish — it veers that way and the body leans into it
-// (`ride.roll`). The string's tied in toward the shark's / octopus's back (`tailLocal`).
+// (`ride.roll`); the phone tipped up / down (or the stick forward / back) points it up / down. The string's tied in toward the shark's / octopus's back (`tailLocal`).
 //
 // Grabbing a fish: under water within GRAB_DIST of one, the town's interact bar offers 🐟 Grab
 // (`grabActs` — townActs.js): both hands close round it and it bolts, pulling them along behind
@@ -136,6 +136,16 @@ const AIR_VENT_NEAR = [4, 11];      // m from the player they turn up
 const AIR_VENT_LIFE_S = [18, 30];
 const AIR_VENT_MIN_DEPTH = 2.2;     // m of water over a vent
 const AIR_VENT_GONE_DIST = 26;
+// Moving fast (pulled along by a fish / the shark): vents turn up ahead, the way they're going,
+// at about their depth — not around (behind) them where they're past before they're seen
+const AIR_AHEAD_SPEED = 2.5;        // m/s over the ground this fast or more: ahead of them
+const AIR_AHEAD_CONE = 0.45;        // rad either side of the way they're going
+const AIR_AHEAD_S = [1.6, 2.6];     // s of travel ahead they turn up
+const AIR_AHEAD_MIN = 6;            // m ahead at least
+const AIR_AHEAD_EVERY_S = [2.5, 4.5]; // s between vents turning up
+const AIR_AHEAD_MAX = 3;            // vents at once
+const AIR_BEHIND_GONE = 6;          // m behind them (moving fast) a vent's given up on
+const AIR_SWIM_CONE = 1.1;          // rad either side of the way they're swimming (slower): mostly in front
 const AIR_RISE_EVERY_S = 1.6;       // s between a vent's big bubbles
 const AIR_MAX = 24;
 const AIR_R = [0.22, 0.34];         // m, a big bubble's radius
@@ -163,6 +173,8 @@ const TOW_TURN = 5;             // 1/s the player's turned to face the shark whi
 const TOW_STEER_DEAD = THREE.MathUtils.degToRad(5);   // the phone's tilt + turn within this: straight on
 const TOW_STEER_FULL = THREE.MathUtils.degToRad(30);  // …past the dead zone by this: all the way over
 const TOW_STEER_SMOOTH = 8;     // 1/s
+const TOW_STEER_V_DEAD = THREE.MathUtils.degToRad(6);   // the phone's tip up / down within this: level
+const TOW_STEER_V_FULL = THREE.MathUtils.degToRad(25);  // …past the dead zone by this: all the way up / down
 const TOW_ROLL_MAX = 0.6;       // rad the body leans into the turn, all the way over
 const TOW_ROLL_RATE = 5;        // 1/s
 // ── Grabbing a fish (a ride: it pulls them along) ──
@@ -174,6 +186,7 @@ const GRAB_SPEED_END = 3.6;     // …tiring to this by the end
 const GRAB_STEER = 1.6;         // rad/s the steer turns it, all the way over
 const GRAB_WANDER = 0.9;        // rad/s it weaves about on its own
 const GRAB_PITCH = 0.35;        // rad up / down it wanders
+const GRAB_STEER_PITCH = 0.9;   // rad up / down the steer points it, all the way over
 const GRAB_ARM = 0.42;          // m from the shoulders out to the fish (× the height scale)
 const GRAB_HAND_GAP = 0.08;     // m each hand sits either side of the fish
 const GRAB_FLEE_SPEED = [2.2, 2.8]; // m/s it swims off let go…
@@ -378,17 +391,36 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
   const vents = [];             // { x, y, z, life, t }
   const airs = [];              // { x, y, z, r, ph }
   let ventWait = rand(1.5, 3);
+  // (the player's travel over the ground, eased — from where the middle goes frame to frame)
+  let travelX = 0, travelZ = 0, lastCX = NaN, lastCZ = NaN;
+  const trackTravel = (dt, center) => {
+    if (!center || !(dt > 0)) { lastCX = NaN; travelX = 0; travelZ = 0; return; }
+    if (Number.isFinite(lastCX)) {
+      const vx = (center.x - lastCX) / dt, vz = (center.z - lastCZ) / dt;
+      const k = 1 - Math.exp(-4 * dt);
+      if (Math.hypot(vx, vz) < 30) { travelX += (vx - travelX) * k; travelZ += (vz - travelZ) * k; }
+    }
+    lastCX = center.x; lastCZ = center.z;
+  };
   const spawnVent = (center) => {
-    for (let tries = 0; tries < 10; tries++) {
-      const a = Math.random() * Math.PI * 2;
-      const d = rand(AIR_VENT_NEAR[0], AIR_VENT_NEAR[1]);
+    const sp = Math.hypot(travelX, travelZ);
+    const fast = sp >= AIR_AHEAD_SPEED;
+    const dir = Math.atan2(travelX, travelZ);
+    for (let tries = 0; tries < 12; tries++) {
+      // (fast: straight ahead; swimming: mostly in front; still: anywhere round them)
+      const a = fast ? dir + rand(-AIR_AHEAD_CONE, AIR_AHEAD_CONE)
+        : sp > 0.5 ? dir + rand(-AIR_SWIM_CONE, AIR_SWIM_CONE)
+        : Math.random() * Math.PI * 2;
+      const d = fast ? Math.max(AIR_AHEAD_MIN, sp * rand(AIR_AHEAD_S[0], AIR_AHEAD_S[1]))
+        : rand(AIR_VENT_NEAR[0], AIR_VENT_NEAR[1]);
       const x = center.x + Math.sin(a) * d, z = center.z + Math.cos(a) * d;
       const level = getWaterLevel(x, z);
       const bottom = getBottom(x, z);
       if (!Number.isFinite(level) || !Number.isFinite(bottom) || level - bottom < AIR_VENT_MIN_DEPTH) continue;
       // (a deep sea's vent: no lower than a little under the player, so its bubbles are reachable)
-      const y = Math.max(bottom, Math.min(level - AIR_VENT_MIN_DEPTH, center.y - 3));
-      vents.push({ x, y, z, life: rand(AIR_VENT_LIFE_S[0], AIR_VENT_LIFE_S[1]), t: rand(0, 0.5) });
+      // (fast: about their depth, its bubbles right in their path as they come by)
+      const y = Math.max(bottom, Math.min(level - AIR_VENT_MIN_DEPTH, center.y - (fast ? 0.8 : 3)));
+      vents.push({ x, y, z, life: rand(AIR_VENT_LIFE_S[0], AIR_VENT_LIFE_S[1]), t: fast ? 0 : rand(0, 0.5) });
       return;
     }
   };
@@ -399,17 +431,24 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     }
   };
   const updateAir = (dt, under, center) => {
+    trackTravel(under ? dt : 0, under ? center : null);
+    const sp = Math.hypot(travelX, travelZ);
+    const fast = sp >= AIR_AHEAD_SPEED;
     if (under && center) {
       ventWait -= dt;
-      if (ventWait <= 0 && vents.length < AIR_VENT_MAX) {
+      // (pulled along fast: sooner, and the first one ahead of them right away)
+      if (fast && ventWait > AIR_AHEAD_EVERY_S[1]) ventWait = rand(0, 0.6);
+      if (ventWait <= 0 && vents.length < (fast ? AIR_AHEAD_MAX : AIR_VENT_MAX)) {
         spawnVent(center);
-        ventWait = rand(AIR_VENT_EVERY_S[0], AIR_VENT_EVERY_S[1]);
+        ventWait = fast ? rand(AIR_AHEAD_EVERY_S[0], AIR_AHEAD_EVERY_S[1]) : rand(AIR_VENT_EVERY_S[0], AIR_VENT_EVERY_S[1]);
       }
     }
     for (let i = vents.length - 1; i >= 0; i--) {
       const v = vents[i];
       v.life -= dt;
-      const far = !center || Math.hypot(v.x - center.x, v.z - center.z) > AIR_VENT_GONE_DIST;
+      let far = !center || Math.hypot(v.x - center.x, v.z - center.z) > AIR_VENT_GONE_DIST;
+      // (left well behind while pulled along fast: given up on, so another turns up ahead)
+      if (!far && fast && ((v.x - center.x) * travelX + (v.z - center.z) * travelZ) / sp < -AIR_BEHIND_GONE) far = true;
       if (!under || v.life <= 0 || far) { vents.splice(i, 1); continue; }
       v.t -= dt;
       if (v.t <= 0 && airs.length < AIR_MAX) {
@@ -525,6 +564,8 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     },
     /** (dev) an air vent 2 m under c (+ dx, dz) — townDive.debug().ventAt(dx, dz) */
     ventAt: (c, dx = 0, dz = 0) => { vents.push({ x: c.x + dx, y: c.y - 2, z: c.z + dz, life: 30, t: 0 }); },
+    /** (dev) the vents now, and the travel they were placed by */
+    ventList: () => ({ vents: vents.map((v) => ({ x: v.x, y: v.y, z: v.z })), travel: { x: travelX, z: travelZ } }),
     airCount: () => airs.length,
     clear() {
       setCamUnder(false);
@@ -577,6 +618,7 @@ export function createTownDive(ctx) {
   let shot = null;              // the arrow on its string (shoot) — { phase, pos, vel, mesh, fish, rope, … }
   let grab = null;              // a fish held, pulling them along — { fish, t, dur, heading, pitch, … }
   let towSteer = 0;             // −1 … 1 (+ = left): the phone's tilt / the stick steering what drags them
+  let towSteerV = 0;            // −1 … 1 (+ = up): the phone's tip / the stick steering it up or down
   let haul = null;              // steered ashore: { kind: 'fish' | 'shark', dry, t } — hauled up the land
   const shark = createDiveShark({
     scene: ctx.scene,
@@ -935,6 +977,7 @@ export function createTownDive(ctx) {
     gyroOn = false;
     gyroYaw = 0; gyroPitch = 0;
     towSteer = 0;
+    towSteerV = 0;
   }
   // −1 … 1 (+ = left): the phone tilted (leaned about the way it points) or turned left / right
   // since — or the stick sideways; eased
@@ -948,6 +991,19 @@ export function createTownDive(ctx) {
     } else raw = THREE.MathUtils.clamp(-(c.stickInput?.right || 0), -1, 1);
     towSteer += (raw - towSteer) * (1 - Math.exp(-TOW_STEER_SMOOTH * dt));
     return towSteer;
+  };
+  // −1 … 1 (+ = up): the phone tipped up / down since — or the stick forward / back (forward =
+  // down, as when swimming); eased
+  const readSteerV = (dt, c) => {
+    const g = ctx.readGyro(false);
+    let raw;
+    if (g) {
+      const a = g.pitch || 0;
+      const m = Math.max(0, Math.abs(a) - TOW_STEER_V_DEAD);
+      raw = THREE.MathUtils.clamp(Math.sign(a) * m / TOW_STEER_V_FULL, -1, 1);
+    } else raw = THREE.MathUtils.clamp(-(c.stickInput?.fwd || 0), -1, 1);
+    towSteerV += (raw - towSteerV) * (1 - Math.exp(-TOW_STEER_SMOOTH * dt));
+    return towSteerV;
   };
 
   // ── Grabbing a fish ──
@@ -1013,7 +1069,7 @@ export function createTownDive(ctx) {
   // It swims on (weaving, tiring, steered; turned back from shallows / the surface / the
   // bottom) and they come along behind, facing it — nx/ny/nz: where the body's middle goes
   const _grabPos = new THREE.Vector3();
-  const updateGrab = (dt, steerS) => {
+  const updateGrab = (dt, steerS, steerV = 0) => {
     const g = grab;
     const f = g.fish;
     g.t += dt;
@@ -1030,12 +1086,15 @@ export function createTownDive(ctx) {
     const levA = ctx.getWaterLevel(ax, az);
     // (shallows ahead: it turns back on its own — unless it's being steered there)
     if (!Number.isFinite(levA) || levA - bottomAt(ax, az, levA) < 1.2) g.heading += 1.8 * dt * (1 - Math.abs(steerS));
+    // (steered up / down: it points that way — less of its own wandering the more it's steered)
+    const av = Math.abs(steerV);
+    let pw = g.pitchWant * (1 - av) + steerV * GRAB_STEER_PITCH;
     const lev = ctx.getWaterLevel(p.x, p.z);
     if (Number.isFinite(lev)) {
-      if (p.y > lev - 1) g.pitchWant = -GRAB_PITCH;
-      else if (p.y < bottomAt(p.x, p.z, lev) + 1) g.pitchWant = GRAB_PITCH;
+      if (p.y > lev - 1) pw = Math.min(pw, -GRAB_PITCH * (1 - av));
+      else if (p.y < bottomAt(p.x, p.z, lev) + 1) pw = Math.max(pw, GRAB_PITCH * (1 - av));
     }
-    g.pitch += (g.pitchWant - g.pitch) * (1 - Math.exp(-1.5 * dt));
+    g.pitch += (pw - g.pitch) * (1 - Math.exp(-(1.5 + 2 * av) * dt));
     const cp = Math.cos(g.pitch);
     _grabPos.set(p.x + Math.sin(g.heading) * cp * g.speed * dt, p.y + Math.sin(g.pitch) * g.speed * dt, p.z + Math.cos(g.heading) * cp * g.speed * dt);
     // (into water too shallow for it — the shore: landed)
@@ -1213,7 +1272,8 @@ export function createTownDive(ctx) {
       // (the octopus goes where it likes)
       const steerable = grabbing || (towed && !!shot.tower.steerable);
       const steerS = steerable ? readSteer(dt, c) : 0;
-      if (towed) shot.tower.steer?.(steerS);
+      const steerV = steerable ? readSteerV(dt, c) : 0;
+      if (towed) shot.tower.steer?.(steerS, steerV);
       if (towed || grabbing) { /* (faced by tow / updateGrab, below) */ } else if (!drowning) steer(dt, c);
       else { aimPitch += (0 - aimPitch) * (1 - Math.exp(-2 * dt)); c.yaw = ride.yaw; lastYaw = c.yaw; }
       // (leaning into the turn)
@@ -1229,7 +1289,7 @@ export function createTownDive(ctx) {
       let ny = center.y + sp * speed * dt - vDown * dt - (drowning ? DROWN_SINK * dt : 0);
       if (towed) { _prev.set(nx, ny, nz); tow(dt, c, _prev); nx = _prev.x; ny = _prev.y; nz = _prev.z; }
       else if (grabbing) {
-        const gp = updateGrab(dt, steerS);
+        const gp = updateGrab(dt, steerS, steerV);
         nx = gp.x; ny = gp.y; nz = gp.z;
         c.yaw = ride.yaw;
         lastYaw = c.yaw;
@@ -1326,10 +1386,10 @@ export function createTownDive(ctx) {
       : grabTarget() ? [{ key: 'divegrab', label: 'Grab fish', onClick: grabFish }] : []),
     grabFish,
     letGo,
-    debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed }, roll: ride.roll, steer: towSteer, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
+    debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed, pitch: grab.pitch }, roll: ride.roll, steer: towSteer, steerV: towSteerV, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
       octopus: octopus.debug, spawnOctopus: () => octopus.spawnNow(center, ride.yaw),
-      ventAt: (dx, dz) => look.ventAt(center, dx, dz), airCount: () => look.airCount() }),
+      ventAt: (dx, dz) => look.ventAt(center, dx, dz), airCount: () => look.airCount(), vents: () => look.ventList() }),
   };
 }
