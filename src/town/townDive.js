@@ -81,6 +81,7 @@ const BOTTOM_CLEAR = 0.45;      // m the body's middle keeps over the bottom
 const SURFACE_UNDER = 0.35;     // m under the surface the body's middle keeps while under
 const SURFACE_EXIT_S = 0.6;     // s into a dive before coming back up can end it
 const MAX_DEPTH = 40;           // m (off the map's ground: the bottom's taken as this deep)
+const DIVE_FLOOR_DEPTH = 90;    // m: the deepest a dive goes over real ground (the underwater pack's trench ≈ 76 m)
 const START_PUSH = 1.2;         // m/s down at the start (a duck under even before moving)
 const DROWN_SINK = 0.8;         // m/s out of breath under water: sinking from where they are
 // ── Gyro (as _updateWeaponGyroAim in bootstrapGameApp.js) ──
@@ -615,7 +616,7 @@ export function createTownDive(ctx) {
   };
   const bottomAt = (x, z, level) => {
     const b = ctx.getBottom(x, z);
-    return Number.isFinite(b) ? Math.max(b, level - MAX_DEPTH) : level - MAX_DEPTH;
+    return Number.isFinite(b) ? Math.max(b, level - DIVE_FLOOR_DEPTH) : level - MAX_DEPTH;
   };
   const canDive = () => {
     const c = ctx.getControls();

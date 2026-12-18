@@ -236,6 +236,7 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 │   ├── glb_map/map.glb         # Classic's world
 │   ├── mappacks/island_town.mappack # The world for Showdown / tutorial / Multiplayer (map editor export, zip)
 │   ├── mappacks/tree_island.mappack # Tree Island — out on the island town's sea (MAPS `islands`), paddled to in Town's canoe
+│   ├── mappacks/underwater.mappack # The sea floor off the island town's north shore (MAPS `islands`, Town only) — a deep trench to dive into
 │   ├── mappacks/CREDITS.md     # Credits for the assets inside the mappacks (low poly trees + rock, pine tree, medieval buildings — also in credits.json)
 │   ├── basis/                  # basis_transcoder.js / .wasm (KTX2 textures in mappacks; copied from three/examples/jsm/libs/basis)
 │   ├── models/glb_characters/pumpkin.glb         # Pumpkin (Multiplayer roster; Showdown unlock)

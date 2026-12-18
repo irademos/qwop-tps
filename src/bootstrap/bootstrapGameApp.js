@@ -2218,6 +2218,14 @@ async function initCore(runtimeContext) {
       islands: [{
         key: 'treeIsland', name: 'Tree Island', url: '/mappacks/tree_island.mappack',
         at: { x: -360, z: -360 }, yaw: -0.513, radius: 135, noGround: /tree/i,
+      }, {
+        // The sea floor off the north shore: a 200 × 200 pack (the town's own size) whose south
+        // edge was lined up in the map editor with the town's north edge (its pack centre one
+        // pack width north: −200 × scale), down to a deep trench (≈ −57 pack units). Town only
+        // (`townOnly` — loaded once the player's in Town near it); no 📍 pin (`pin: false` —
+        // nothing to land on). Its seagrass tufts aren't ground (`noGround`).
+        key: 'underwater', name: 'Underwater', url: '/mappacks/underwater.mappack',
+        at: { x: 0, z: -280 }, yaw: 0, radius: 200, noGround: /tree|grass/i, townOnly: true, pin: false,
       }],
     },
     classic: { kind: 'glb', url: '/glb_map/map.glb', scale: 5, spawn: { x: 0, z: 0, radius: 12 } },
@@ -2725,7 +2733,56 @@ async function initCore(runtimeContext) {
       ? (x, z) => Math.abs(lx(x, z) - info.centerX) <= info.worldWidth / 2
         && Math.abs(lz(x, z) - info.centerZ) <= info.worldDepth / 2
       : () => false;
+    if (info) _sinkSeabedUnder(loaded.group, group, info);
     return { def, group, meshes, groundMeshes, water, covers, trunks: null, land: _landParts(group), drawn: true };
+  }
+  // The map's own seabed is one flat plane just under its lowest ground (MapLoader), reaching far
+  // out under its sea — so an island deeper than that (the underwater pack's trench) would be
+  // hidden under it. Each seabed vertex near the island drops to just under the island's lowest
+  // terrain within one seabed cell of it (and stays put where the island's shallower), so the
+  // plane passes under the island's terrain everywhere without opening a pit round its shallow
+  // edges. Only near islands: the town's rooms sit under the seabed elsewhere (townConfig.js
+  // ROOMS_ORIGIN) and stay out of sight.
+  const SEABED_UNDER_CLEAR = 0.3;  // pack units the seabed keeps under an island's terrain
+  function _sinkSeabedUnder(mapGroup, islandGroup, info) {
+    let seabed = null;
+    for (const c of mapGroup.children) {
+      if (c.userData.island) continue;
+      seabed = c.name === 'seabed' ? c : c.getObjectByName?.('seabed');
+      if (seabed) break;
+    }
+    const { heights, gridW, gridH, worldWidth, worldDepth, centerX, centerZ } = info;
+    if (!seabed?.geometry?.attributes?.position || !heights) return;
+    const pos = seabed.geometry.attributes.position;
+    const prm = seabed.geometry.parameters ?? {};
+    // (a seabed cell's diagonal — the reach that covers every cell touching a vertex, any yaw)
+    const reach = Math.hypot((prm.width ?? 0) / (prm.widthSegments || 1), (prm.height ?? 0) / (prm.heightSegments || 1));
+    const stepX = worldWidth / (gridW - 1);
+    const stepZ = worldDepth / (gridH - 1);
+    mapGroup.updateMatrixWorld(true);
+    // seabed-local → island-local (both in pack units: the map group's scale cancels out)
+    const toIsland = new THREE.Matrix4().copy(islandGroup.matrixWorld).invert().multiply(seabed.matrixWorld);
+    const v = new THREE.Vector3();
+    let changed = false;
+    for (let k = 0; k < pos.count; k++) {
+      v.fromBufferAttribute(pos, k).applyMatrix4(toIsland);
+      const x = v.x - centerX;
+      const z = v.z - centerZ;
+      if (Math.abs(x) > worldWidth / 2 + reach || Math.abs(z) > worldDepth / 2 + reach) continue;
+      const j0 = Math.max(0, Math.floor((x - reach) / stepX + (gridW - 1) / 2));
+      const j1 = Math.min(gridW - 1, Math.ceil((x + reach) / stepX + (gridW - 1) / 2));
+      const i0 = Math.max(0, Math.floor((z - reach) / stepZ + (gridH - 1) / 2));
+      const i1 = Math.min(gridH - 1, Math.ceil((z + reach) / stepZ + (gridH - 1) / 2));
+      let low = Infinity;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) low = Math.min(low, heights[i * gridW + j]);
+      const y = pos.getY(k);
+      if (low - SEABED_UNDER_CLEAR < y) { pos.setY(k, low - SEABED_UNDER_CLEAR); changed = true; }
+    }
+    if (!changed) return;
+    pos.needsUpdate = true;
+    seabed.geometry.computeVertexNormals();
+    seabed.geometry.computeBoundingBox();
+    seabed.geometry.computeBoundingSphere();
   }
   // What of a map / island isn't drawn while the player's far away: everything but its ocean and
   // seabed (and the islands inside it — each has its own)
@@ -2787,6 +2844,7 @@ async function initCore(runtimeContext) {
       // Loading: from the canoe heading out (or standing on one — e.g. the map came back from Classic)
       for (const idef of def.islands) {
         if (m.islandLoads.has(idef.key)) continue;
+        if (idef.townOnly && !town?.isActive()) continue;
         const edge = _islandEdge(idef, p);
         if (!(inCanoe && edge < ISLAND_LOAD_EDGE) && edge > 0) continue;
         void _ensureIsland(idef.key);
@@ -2801,7 +2859,7 @@ async function initCore(runtimeContext) {
       if (inCanoe && !town.isIndoors()) {
         const seaY = (m.floor ?? 0) + SEA_WADE_DEPTH;
         for (const place of [def.home, ...def.islands]) {
-          if (!place || _islandEdge(place, p) < ISLAND_PIN_HIDE_EDGE) continue;
+          if (!place || place.pin === false || _islandEdge(place, p) < ISLAND_PIN_HIDE_EDGE) continue;
           const pin = _islandPin(place);
           const dist = Math.hypot(p.x - place.at.x, p.z - place.at.z);
           const h = Math.max(ISLAND_PIN_MIN_H, dist * ISLAND_PIN_SCREEN);
