@@ -157,7 +157,7 @@ const WIZARD_JOBS = [
   {
     id: 'wizardSon', title: 'The wizard\'s son', waitS: 3, failWaitS: 30, quiet: true,
     beats: [
-      { do: 'seek', who: 'wizard', talkFrom: 6 },
+      { do: 'seek', who: 'wizard', anyTime: true, talkFrom: 6 },
       {
         do: 'talk', who: 'wizard', reach: 7.5, reward: 'A ride down the mountain',
         lines: [

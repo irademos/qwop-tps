@@ -76,6 +76,11 @@ const WORDS = {
 const SEEK_NEAR = 40;         // m — a waiting giver this close goes before the queue's first
 const SEEK_FAR = 200;         // m — no further off than this (another island, far out at sea)
 const HOME_RADIUS = 165;      // m from the island town's middle: past it the player's off the island
+// Where a giver may come and find the player: in town — among the houses, or just outside (the
+// fields, the market, the fire) — and on dry land; elsewhere only one already close by (the wizard at his cabin)
+const TOWN_AREA_PAD = 30;     // m round the houses / fields / plots / market / fire that still counts as town
+const WATER_BUSY_DEPTH = 0.4; // m of water where the player is: out in the water
+const GIVER_NEAR = 25;        // m: out of town, a giver this close may still come up
 const OFF_GRID_DIST = 6;      // m from the nearest walkable cell: off the town's ground (straight there)
 const AWAY_CANOE_DIST = 60;   // m from its mooring a canoe left at a job's end is put back there
 const ATTACK_DIST = 25;       // m — a fighter after the player this close: nobody comes up meanwhile
@@ -810,11 +815,28 @@ export function installTownQuests(T, ctx) {
   const underAttack = () => liveFoes().length > 0 || questWave.on
     || T.npcs.some((n) => n.alive && n.fighter && !n.fighter.isDead && !n.campStandoff && T.distToPlayer(n) < ATTACK_DIST);
   // (why nobody may come up now — null: they may)
+  // (the town's spots — the houses, fields, plots, market, fire: in town is within TOWN_AREA_PAD of one)
+  let townSpots = null;
+  const inTownArea = (p) => {
+    const pl = P();
+    if (!pl) return true;
+    if (!townSpots) {
+      const pts = [pl.center, pl.market, pl.fire, ...(pl.homes ?? []), ...(pl.fields ?? []), ...(pl.plots ?? []),
+        ...Object.values(pl.shops ?? {}).map((x) => x?.door ?? x)];
+      townSpots = pts.filter((x) => Number.isFinite(x?.x) && Number.isFinite(x?.z));
+      if (!townSpots.length) return true;
+    }
+    const r2 = TOWN_AREA_PAD * TOWN_AREA_PAD;
+    return townSpots.some((q) => (q.x - p.x) ** 2 + (q.z - p.z) ** 2 < r2);
+  };
   const busyReason = () => {
     const p = T.playerPos();
-    if (T.inCanoe?.() || ctx.getControls?.()?.isSwimming) return 'water';
+    if (T.inCanoe?.() || ctx.getControls?.()?.isSwimming || ctx.isDiving?.()
+      || (ctx.waterDepth?.(p.x, p.z) ?? 0) > WATER_BUSY_DEPTH) return 'water';
     if (Math.hypot(p.x, p.z) > HOME_RADIUS) return 'away';
     if (underAttack()) return 'fight';
+    // (out of town — the woods, the mountain, the shore: only a giver already close by)
+    if (!inTownArea(p)) return 'out';
     return null;
   };
   const approachable = (br) => {
@@ -840,10 +862,15 @@ export function installTownQuests(T, ctx) {
       if (live(br) && pending(br)) { if (k < 0) order.push(br.id); }
       else if (!live(br) && k >= 0) order.splice(k, 1);
     }
-    if (branches.some(engaged) || busyReason() || T.defenseBusy?.()) { turn = null; return; }
-    const cands = order.map(branchOf).filter((br) => br && live(br) && pending(br) && approachable(br));
-    if (cands.includes(turn)) return;
-    turn = cands.find((br) => { const n = giverOf(br); return n && T.distToPlayer(n) < SEEK_NEAR; }) ?? cands[0] ?? null;
+    const why = busyReason();
+    if (branches.some(engaged) || (why && why !== 'out') || T.defenseBusy?.()) { turn = null; return; }
+    const cands = order.map(branchOf).filter((br) => br && live(br) && pending(br) && approachable(br)
+      && (why !== 'out' || (giverOf(br) && T.distToPlayer(giverOf(br)) < GIVER_NEAR)));
+    // (one already close by goes first — the wizard, right there at his cabin, before someone
+    // setting off from town; one whose turn it is keeps it unless someone's closer)
+    const near = (br) => { const n = giverOf(br); return !!n && T.distToPlayer(n) < SEEK_NEAR; };
+    if (cands.includes(turn) && (near(turn) || !cands.some(near))) return;
+    turn = cands.find(near) ?? cands[0] ?? null;
   };
   // (the seek beat: may this branch's giver come up to the player now?)
   function mayApproach(c) {
@@ -917,7 +944,7 @@ export function installTownQuests(T, ctx) {
     }
     updateHold();
   };
-  const BUSY_TEXT = { water: 'once you\'re back on land', away: 'once you\'re back in Brindlewick' };
+  const BUSY_TEXT = { water: 'once you\'re back on land', away: 'once you\'re back in Brindlewick', out: 'once you\'re back in town' };
   const questEntry = () => {
     const br = focus();
     if (!br) {
