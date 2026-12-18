@@ -2226,6 +2226,11 @@ async function initCore(runtimeContext) {
         // nothing to land on). Its seagrass tufts aren't ground (`noGround`).
         key: 'underwater', name: 'Underwater', url: '/mappacks/underwater.mappack',
         at: { x: 0, z: -280 }, yaw: 0, radius: 200, noGround: /tree|grass/i, townOnly: true, pin: false,
+        // Its corals are all one grey model: each gets one of these tints (`_tintIslandObjects`)
+        tints: [{
+          match: /coral/i,
+          colors: ['#ff7f6e', '#ff9f43', '#f368a8', '#b57cf0', '#ffd166', '#5fd3c4', '#e84a5f'],
+        }],
       }],
     },
     classic: { kind: 'glb', url: '/glb_map/map.glb', scale: 5, spawn: { x: 0, z: 0, radius: 12 } },
@@ -2700,6 +2705,35 @@ async function initCore(runtimeContext) {
   const ISLAND_PIN_SCREEN = 0.045; // pin height per m away (about the same size on screen)
   const ISLAND_PIN_MIN_H = 3;      // m
   const ISLAND_PIN_HIDE_EDGE = 25; // m: no pin for the island the player's at (within this of its land)
+  // An island's `tints` ({ match, colors }): each placed object whose model name matches gets one
+  // of the colours (picked from its map-editor id, so it keeps it every load) on its own copy of
+  // the model's materials — one copy per colour, shared by the objects that drew it
+  function _tintIslandObjects(objects, tints) {
+    for (const { match, colors } of tints) {
+      const copies = new Map();   // `${material uuid}|${colour}` → tinted material
+      for (const inst of objects.children) {
+        const info = inst.userData.mapObject;
+        if (!info || !match.test(info.name)) continue;
+        let h = 0;
+        for (const ch of String(info.id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        const color = colors[h % colors.length];
+        inst.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const tint = (m) => {
+            const key = `${m.uuid}|${color}`;
+            let c = copies.get(key);
+            if (!c) {
+              c = m.clone();
+              c.color?.set(color);
+              copies.set(key, c);
+            }
+            return c;
+          };
+          obj.material = Array.isArray(obj.material) ? obj.material.map(tint) : tint(obj.material);
+        });
+      }
+    }
+  }
   async function _loadIsland(mapKey, loaded, def) {
     const s = MAPS[mapKey].scale ?? 1;
     const { MapLoader, sampleMapWaterLevel } = await import('../map/MapLoader.ts');
@@ -2711,6 +2745,7 @@ async function initCore(runtimeContext) {
     const yaw = def.yaw ?? 0;
     group.rotation.y = yaw;
     const objects = group.getObjectByName('objects');
+    if (objects && def.tints) _tintIslandObjects(objects, def.tints);
     if (objects) stylizeObject(objects);
     group.traverse((obj) => { if (obj.isMesh) { obj.receiveShadow = true; obj.castShadow = false; } });
     loaded.group.add(group);
