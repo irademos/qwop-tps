@@ -61,6 +61,15 @@ export const WALK_IN_HOUSES = {
       place: { bed: [-3.3, -3.45, 0], table: [3.55, -3.0, 0], door: 'doorway' },
     },
   },
+  // (the medieval house: built on house.glb's inside — the same size, the doorway in the same
+  // place — so house.glb's props file fits it as it is: the home's bed / table / bench, the door
+  // leaf, the shop's tables / counter / awning. One storey open up to the roof, no ceiling; its
+  // own textures and UVs — no `surfaces`)
+  'mideival_building_002_w_interiorglb.glb': {
+    walls: { x0: -2.22, x1: 1.91, z0: -2.47, z1: 3.05 }, floorY: 0.211, doorTop: 3.1, doorHalfW: 0.62,
+    cameraTop: 5.5, door: [-1.07, 0.211, -2.47],
+    props: 'house_props.glb?v=3',
+  },
 };
 // The surfaces' textures (bump ?v= when one changes)
 const SURFACE_DIR = '/assets/props/house/textures/';
