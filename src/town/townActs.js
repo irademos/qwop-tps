@@ -207,7 +207,7 @@ export function installTownActs(T, ctx) {
     if (calm) out.push(...T.doorActs());
     const stall = calm ? T.nearestStall() : null;
     if (stall === 'shop' && T.shopOpen()) out.push({ key: 'shop', label: 'Shop', onClick: () => T.focusStall('shop') });
-    if (stall === 'wizard' && T.stallOpen('wizard')) out.push({ key: 'wizard', label: 'Wizard\'s wares', onClick: () => T.focusStall('wizard') });
+    if (stall === 'wizard' && T.stallOpen('wizard')) out.push({ key: 'wizard', label: 'Broom', onClick: () => T.focusStall('wizard') });
     // The market stalls outside the shop (townMarket.js): Buy from <name>, Sell here / Pack up
     if (calm) out.push(...T.marketActs());
     // A drumstick / an egg on the ground (townChickens.js) — before the farm's buttons: the hens keep round the fields

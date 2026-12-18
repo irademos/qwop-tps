@@ -405,6 +405,23 @@ export async function loadStallManaPotion() {
   potion.position.copy(MANA_POTION_OFFSET);
   return potion;
 }
+// Town's Wizard Shop (src/town/townStalls.js — a trade shop's tables): a potion on its own,
+// 'life' or 'mana', standing on y 0, centred, about `height` m tall
+export async function loadStallPotion(kind, height = 0.22) {
+  const gltf = await loadProp(kind === 'life' ? LIFE_POTION_MODEL : MANA_POTION_MODEL, { materials: false });
+  const object = markShared(gltf.scene.clone(true));
+  object.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(object);
+  const size = box.getSize(new THREE.Vector3());
+  const k = size.y > 1e-6 ? height / size.y : 1;
+  const c = box.getCenter(new THREE.Vector3());
+  object.position.set(-c.x, -box.min.y, -c.z);
+  const holder = new THREE.Group();
+  holder.add(object);
+  holder.scale.setScalar(k);
+  holder.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  return holder;
+}
 // Town mode's market stalls (src/town/townMarket.js): the village's market stall, bare — the
 // seller's goods are put on its counter by townStalls.js. → { root (metres, the front toward +Z,
 // standing at y 0), counterY (m: the counter's top), counterZ (m: its middle, front to back) }

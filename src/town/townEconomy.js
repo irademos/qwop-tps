@@ -39,7 +39,8 @@ export const FOOD_IDS = GOOD_IDS.filter((g) => GOODS[g].food && !GOODS[g].elixir
 // Who sells what: their own good (made at work — townConfig.js PRODUCE) and the gear of their
 // trade (SHOP_GEAR ids — always in stock: they make their own)
 export const SELLER_GOOD = { fisher: 'fish', farmer: 'crops', woodcutter: 'wood' };
-export const SELLER_GEAR = { fisher: ['rod'], farmer: ['seeds'], grocer: ['seeds'], fishmonger: ['rod'] };
+// (the Wizard Shop's wizard: the potions and the wand — WIZARD_WARES ids)
+export const SELLER_GEAR = { fisher: ['rod'], farmer: ['seeds'], grocer: ['seeds'], fishmonger: ['rod'], mage: ['life', 'mana', 'wand'] };
 // The trade shops — each in a walk-in house with shop tables after the weaponsmith's (townLayout.js;
 // the fantasy houses for now), each with its own shopkeeper (`role` — ROLES `keeper`, out of a
 // house of the town's: they live over the shop) behind its counter all day: their `goods` (out of
@@ -47,9 +48,12 @@ export const SELLER_GEAR = { fisher: ['rod'], farmer: ['seeds'], grocer: ['seeds
 // stock). The `supplier` role brings what it makes there and sells it to them (townMarket.js
 // deliverTo); with the keeper out, suppliers sell at the market stalls as before.
 export const TRADE_SHOPS = [
-  { key: 'shopFarm', role: 'grocer', label: 'Farm Shop', goods: ['crops', 'egg', 'chicken'], gear: ['seeds'], supplier: 'farmer' },
-  { key: 'shopFish', role: 'fishmonger', label: 'Fishmonger', goods: ['fish'], gear: ['rod'], supplier: 'fisher' },
-  { key: 'shopWood', role: 'woodSeller', label: 'Wood Shop', goods: ['wood'], gear: [], supplier: 'woodcutter' },
+  { key: 'shopFarm', role: 'grocer', label: 'Farm Shop', emoji: '🧺', goods: ['crops', 'egg', 'chicken'], gear: ['seeds'], supplier: 'farmer' },
+  { key: 'shopFish', role: 'fishmonger', label: 'Fishmonger', emoji: '🐟', goods: ['fish'], gear: ['rod'], supplier: 'fisher' },
+  { key: 'shopWood', role: 'woodSeller', label: 'Wood Shop', emoji: '🪵', goods: ['wood'], gear: [], supplier: 'woodcutter' },
+  // (the wizard — the old wizard up the mountain's nephew: the life / mana potions and the wand,
+  // always in stock — he brews them himself; no goods, no supplier)
+  { key: 'shopMagic', role: 'mage', label: 'Wizard Shop', emoji: '🔮', goods: [], gear: ['life', 'mana', 'wand'], supplier: null },
 ];
 export const TRADE_SHOP_KEYS = TRADE_SHOPS.map((s) => s.key);
 export const tradeShopOf = (key) => TRADE_SHOPS.find((s) => s.key === key) ?? null;
@@ -61,7 +65,7 @@ export const sellerGoodsOf = (role) => keeperShop(role)?.goods ?? (SELLER_GOOD[r
 // farmer takes chicken and eggs off the player's hands
 export const SELLER_BUYS = { farmer: ['chicken', 'egg'] };
 // Everything a selling spot can show (townStalls.js)
-export const MARKET_WARES = [...Object.keys(GOODS), 'seeds', 'rod'];
+export const MARKET_WARES = [...Object.keys(GOODS), 'seeds', 'rod', 'life', 'mana', 'wand'];
 const BUY_BACK_SHARE = 0.6; // what a seller pays the player for one of their own good, as a share of its price
 export const goodPrice = (g) => GOODS[g].price;
 export const buyBackPrice = (g) => Math.max(1, Math.floor(GOODS[g].price * BUY_BACK_SHARE));
@@ -90,11 +94,18 @@ export const SHOP_GEAR = [
   { id: 'seeds',  kind: 'seeds',  label: '3 Veg Seeds', emoji: '🌱', price: 6, n: 3, desc: 'Plant them anywhere: a veg by tomorrow, or in under a minute watered with the hose.' },
   { id: 'lockpick', kind: 'lockpick', label: 'Lock-pick', emoji: '🔧', price: 15, desc: 'Opens one locked door, then it breaks. A break-in is a crime if anyone sees.' },
 ];
-// The town wizard's stall out in the woods (townStalls.js 'wizard'): the wand and the potions,
-// as at the Showdown village's stall, and the flying broom (src/items/broom.js). life = health back to full (townTrade.js)
+// The magic things: the life / mana potions and the wand — the Wizard Shop's (SELLER_GEAR mage) —
+// and the flying broom (src/items/broom.js) — the old wizard's, at his stall up the mountain
+// (townStalls.js 'wizard': OLD_WIZARD_WARES). life = health back to full (townTrade.js)
 export const WIZARD_WARES = [
   { id: 'life',   kind: 'life',   label: 'Life Potion', emoji: '❤️', price: 25,  desc: 'Drink it for full health.' },
   { id: 'mana',   kind: 'mana',   label: 'Mana Potion', emoji: '🧪', price: 20,  desc: '+50 mana — for the wand, the bubble and the broom\'s boost.' },
   { id: 'wand',   kind: 'wand',   label: 'Magic Wand', emoji: '🪄', price: 150, desc: 'Swipe to cast fire / ice. Runs on mana.' },
   { id: 'broom',  kind: 'broom',  label: 'Flying Broom', emoji: '🧹', price: 200, desc: 'Sit on it and fly — tilt the phone (or the joystick) the way to go.' },
 ];
+export const OLD_WIZARD_WARES = WIZARD_WARES.filter((x) => x.id === 'broom');
+// Any piece of gear by id (the weaponsmith's, a seller's, the wizards')
+const ALL_GEAR = [...SHOP_GEAR, ...WIZARD_WARES];
+export const gearItem = (id) => ALL_GEAR.find((x) => x.id === id) ?? null;
+// (the list holding it — for T.gearState)
+export const gearListOf = (id) => (SHOP_GEAR.some((x) => x.id === id) ? SHOP_GEAR : WIZARD_WARES);

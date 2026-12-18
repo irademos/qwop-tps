@@ -20,13 +20,17 @@ export const ROLES = {
   grocer:     { label: 'Grocer',     emoji: '🧺', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.25, keeper: 'shopFarm' },
   fishmonger: { label: 'Fishmonger', emoji: '🐟', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.3, keeper: 'shopFish' },
   woodSeller: { label: 'Wood Seller', emoji: '🪵', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.4, keeper: 'shopWood' },
+  // (the Wizard Shop's: the potions and the wand — the old wizard up the mountain is his uncle)
+  mage:       { label: 'Wizard',     emoji: '🔮', work: 'shopkeep', hours: [6, 21], hp: 3, brave: 0.5, keeper: 'shopMagic' },
   guard:      { label: 'Guard',      emoji: '🛡️', work: 'patrol', hours: [6, 20], hp: 4, brave: 1, law: true },
   nightGuard: { label: 'Night Watch', emoji: '🏮', work: 'patrol', hours: [19, 7], hp: 4, brave: 1, law: true },
   sheriff:    { label: 'Sheriff',    emoji: '⭐', work: 'office', hours: [7, 21], hp: 6, brave: 1, law: true },
   woodcutter: { label: 'Woodcutter', emoji: '🪓', work: 'tree',   hours: [7, 18], sellHours: [12, 18], hp: 3, brave: 0.6 },
   farmer:     { label: 'Farmer',     emoji: '🌾', work: 'field',  hours: [6, 20], sellHours: [12.5, 20], hp: 3, brave: 0.35 },
   fisher:     { label: 'Fisher',     emoji: '🎣', work: 'shore',  hours: [5, 14], sellHours: [7, 13.5], hp: 3, brave: 0.3 },
-  wizard:     { label: 'Wizard',     emoji: '🧙', work: 'wizard', hours: [8, 21], hp: 4, brave: 0.5, hermit: true },
+  // (the old wizard up the mountain — the old guy's model, the Wizard Shop's wizard's uncle: sells
+  // the broom at his stall; still the wizard of the jobs, fighting with his wand)
+  wizard:     { label: 'Old Wizard', emoji: '🧙', work: 'wizard', hours: [8, 21], hp: 4, brave: 0.5, hermit: true },
   townsfolk:  { label: 'Townsfolk',  emoji: '🏠', work: null,     hours: null,    hp: 2, brave: 0.15 },
   kid:        { label: 'Kid',        emoji: '🧒', work: null,     hours: null,    hp: 2, brave: 0, speed: 1.15, unhurt: true },
   drifter:    { label: 'Drifter',    emoji: '🍺', work: null,     hours: null,    hp: 3, brave: 0.5, nightOwl: true },
@@ -79,7 +83,8 @@ export const characterForRole = (role, others = []) => {
   if (role === 'guard' || role === 'nightGuard') return glbCharacterConfig.antlerGuyUrl;
   if (role === 'sheriff') return glbCharacterConfig.url; // gemhorn
   if (role === 'merchant') return glbCharacterConfig.pumpkinUrl;
-  if (role === 'wizard') return glbCharacterConfig.wizardUrl;
+  if (role === 'wizard') return glbCharacterConfig.oldGuyUrl;
+  if (role === 'mage') return glbCharacterConfig.wizardUrl;
   if (role === 'kid') return leastUsed(KID_URLS, others);
   if (role === 'bandit') return glbCharacterConfig.frogManUrl;
   if (role === 'banditBoss') return glbCharacterConfig.treeCreatureUrl;
@@ -118,6 +123,8 @@ const pick = (list) => list[Math.floor(Math.random() * list.length)];
 // who live next door to a talking pumpkin and have opinions about it. ──
 export const speciesOf = (n) => {
   const url = n?.url;
+  // (the wizards — the old one's the old guy, but a wizard still)
+  if (n?.role === 'wizard' || n?.role === 'mage') return 'wizard';
   if (url === glbCharacterConfig.pumpkinUrl) return 'pumpkin';
   if (url === glbCharacterConfig.treeCreatureUrl) return 'tree';
   if (url === glbCharacterConfig.frogManUrl || url === glbCharacterConfig.frogMomUrl) return 'frog';
@@ -179,8 +186,13 @@ const TASK_LINES = {
       'You plant a seed, you wait, you worry, you get a carrot. Farming\'s just parenting with soil.',
     ],
     wizard: [
-      'Potions! Wands! Brooms! Refunds are not a kind of magic I practise.',
+      'Brooms! One broom. Flies like a dream. Lands like a nightmare.',
+      'Potions and wands? My nephew sells those now, at the Wizard Shop in town. I just do brooms. Brooms don\'t talk back.',
       'The trees whisper prices to me. They\'ve got expensive taste.',
+    ],
+    mage: [
+      'Potions! Wands! Refunds are not a kind of magic I practise.',
+      'Life potions, mana potions, the finest wands. My uncle up the mountain does the brooms.',
       'Careful with the wand. It\'s a bit bitey before its morning tea.',
     ],
     fisher: [
@@ -380,10 +392,14 @@ const SPECIES_LINES = {
   wizard: {
     work: {
       wizard: [
+        'This broom flies. Steering is sold separately. Kidding. Mostly.',
+        'My nephew runs the Wizard Shop down in town. Potions, wands. I taught him everything. Well, most things.',
+        'I was trained at the finest academy of magic. It was a shed. It was a very magical shed.',
+      ],
+      mage: [
         'Behold! Potions! Potent, pricey, and only lightly expired!',
         'A wand chooses its owner. Usually the one with the most coins.',
-        'This broom flies. Steering is sold separately. Kidding. Mostly.',
-        'I was trained at the finest academy of magic. It was a shed. It was a very magical shed.',
+        'My uncle lives up the mountain. He sells brooms. I sell everything else that sparkles.',
       ],
     },
     any: [

@@ -6,7 +6,8 @@
 //   • the shop: the weaponsmith's gear on his counter (the merchant townsperson at it) and the
 //     mystery chest — shown only while he's in (setAllHidden); at the other counters selling
 //     spots (the layout's sellSpots — townMarket.js) anyone can sell from
-//   • the wizard's stall: the magic wand, the potions and the flying broom (the wizard townsperson behind it)
+//   • the old wizard's stall up the mountain: the flying broom (the wizard townsperson behind it — the
+//     potions and the wand are the Wizard Shop's, a trade shop)
 //   • the market stalls outside the shop (townMarket.js — buildMarket)
 // A selling spot / market stall shows whatever whoever's at it sells (setGoods), nothing else.
 // A button by the shop's back counter (by the stall) frames the camera on it (focus); tapping a
@@ -19,7 +20,7 @@
 
 import * as THREE from 'three';
 import {
-  makeTextSprite, buildItemMesh, loadTreasureChest, loadWizardStall, loadMarketStall, CHEST_PRIZE_DELAY_MS,
+  makeTextSprite, buildItemMesh, loadTreasureChest, loadWizardStall, loadMarketStall, loadStallPotion, CHEST_PRIZE_DELAY_MS,
 } from '../village/villageMode.js';
 import { MARKET_WARES } from './townEconomy.js';
 import { createBombMesh, getBombGLTF } from '../characters/BombThrowerEnemy.js';
@@ -52,11 +53,12 @@ const SHOP_ITEMS = [
 // (the shop's selling spots — the layout's sellSpots: { key, counter, along, dir, keeper, customer,
 // center, outside? } — townShopLayout.js)
 const SPOT_ITEM_GAP = 0.3;           // m between the things on a spot / a market stall's counter
-// The wizard's stall: what loadWizardStall puts on its counter
-const WIZARD_ITEMS = [{ id: 'life' }, { id: 'mana' }, { id: 'wand' }, { id: 'broom' }];
+// The old wizard's stall up the mountain: of what loadWizardStall puts on its counter, just the
+// broom (the potions and the wand are the Wizard Shop's now — townEconomy.js SELLER_GEAR mage)
+const WIZARD_ITEMS = [{ id: 'broom' }];
 export const STALL_ITEMS = { shop: SHOP_ITEMS, wizard: WIZARD_ITEMS };
 // What a selling spot's good looks like (townEconomy.js MARKET_WARES)
-const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', goldenFish: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod' };
+const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', goldenFish: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod', life: 'lifePotion', mana: 'manaPotion', wand: 'wand' };
 
 const SHOP_FOV = 55;
 const CAMERA_LERP = 4;               // 1/s
@@ -224,10 +226,17 @@ export function createTownStalls(ctx) {
     else object.position.set((c.x0 + c.x1) / 2, y, d.along);
     object.rotation.y = c.yaw;
   };
+  // A potion (the Wizard Shop's): its GLB put in once loaded
+  const makePotionMesh = (kind) => {
+    const g = new THREE.Group();
+    loadStallPotion(kind).then((p) => g.add(p)).catch((e) => console.warn(`[Town] ${kind} potion failed to load:`, e));
+    return g;
+  };
   const makeItemMesh = (build, bombGltf, scale = 1) => {
     const mesh = build === 'bomb' && bombGltf ? createBombMesh(bombGltf)
       : build === 'rod' ? createFishingRodModel() : build === 'lockpick' ? makeLockpickMesh()
-      : build === 'seeds' ? makeSeedsMesh() : build === 'stew' ? makeStewMesh() : buildItemMesh(build);
+      : build === 'seeds' ? makeSeedsMesh() : build === 'stew' ? makeStewMesh()
+        : build === 'lifePotion' || build === 'manaPotion' ? makePotionMesh(build === 'lifePotion' ? 'life' : 'mana') : buildItemMesh(build);
     if (build === 'bomb') { mesh.scale.multiplyScalar(0.8); mesh.position.y = 0.1; }
     // (the rod lies along the counter, tip toward the back of the shop)
     if (build === 'rod') { mesh.scale.setScalar(0.55); mesh.rotation.set(-0.08, Math.PI / 2, 0); mesh.position.y = 0.02; }
@@ -343,6 +352,8 @@ export function createTownStalls(ctx) {
     loadWizardStall().then(({ root: model, items }) => {
       root.add(model);
       makeClickable(model, { stall: def.key, item: -1 });
+      // (what isn't sold here off the counter)
+      for (const [id, object] of Object.entries(items)) if (!STALL_ITEMS[def.key].some((d) => d.id === id)) object.removeFromParent();
       stall.items = STALL_ITEMS[def.key].map((d) => {
         const object = items[d.id];
         return { def: d, object, baseY: object.position.y, baseRotY: object.rotation.y, hopUntil: 0 };

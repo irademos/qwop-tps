@@ -607,7 +607,7 @@ export function installTownLayout(T, ctx) {
     // The market stalls outside the shop (townMarket.js — who's selling sets their sign / goods)
     for (const st of places.marketStalls) T.stalls.buildMarket(group, { key: st.key, label: 'Free stall' });
     // The wizard's stall (townStalls.js)
-    T.stalls.buildOutdoor(group, { key: 'wizard', label: 'Wizard' });
+    T.stalls.buildOutdoor(group, { key: 'wizard', label: 'Old Wizard · Brooms' });
     // (his tent — only out in the woods: up the mountain he has the cabin)
     const hut = places.wizard.hut;
     if (places.wizard.tent) {
