@@ -208,13 +208,14 @@ export function createDiveShark(ctx) {
     return false;
   };
 
-  const update = (dt, { under, center, facing, night = 0, quiet = false }) => {
+  // (chance: × SHARK_CHANCE — townDive.js: less out of the deep)
+  const update = (dt, { under, center, facing, night = 0, quiet = false, chance = 1 }) => {
     if (under && center && !state) {
       underT += dt;
       if (!model) load();
       if (underT >= nextRollAt) {
         nextRollAt = underT + SHARK_CHECK_S;
-        if (!quiet && Math.random() < SHARK_CHANCE) spawn(center, facing);
+        if (!quiet && Math.random() < SHARK_CHANCE * chance) spawn(center, facing);
       }
     }
     if (!state) return;

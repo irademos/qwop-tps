@@ -176,14 +176,15 @@ export function createDiveOctopus(ctx) {
   };
 
   /** Each frame. under: the player's under water; center: their middle; night: 0 … 1; quiet: not
-   *  now (the shark's about); escape: they're being pulled off by a grabbed fish (it lets them go). */
-  const update = (dt, { under, center, facing, night = 0, quiet = false, escape = false }) => {
+   *  now (the shark's about); escape: they're being pulled off by a grabbed fish (it lets them go);
+   *  chance: × OCTO_CHANCE (townDive.js: 0 out of the deep). */
+  const update = (dt, { under, center, facing, night = 0, quiet = false, escape = false, chance = 1 }) => {
     if (under && center && !state && night >= OCTO_NIGHT) {
       underT += dt;
       if (!gltf) load();
       if (underT >= nextRollAt) {
         nextRollAt = underT + OCTO_CHECK_S;
-        if (!quiet && Math.random() < OCTO_CHANCE) spawn(center, facing);
+        if (!quiet && Math.random() < OCTO_CHANCE * chance) spawn(center, facing);
       }
     }
     if (!state) return;

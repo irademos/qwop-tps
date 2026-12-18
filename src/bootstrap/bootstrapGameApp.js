@@ -12523,6 +12523,13 @@ async function initCore(runtimeContext) {
   // Town, swimming: hold Dive to swim under water — the gyro (or the stick) turns / tips the
   // player, Dive held swims them the way they face (src/town/townDive.js)
   // (made on first use: the town modules are loaded when Town / Story / the sea start is picked — _loadModeModules)
+  // (the Underwater sea floor's pack, loaded — or null; asked each frame under water: no allocation)
+  const _underwaterIsland = () => {
+    const isles = _activeMap?.islands;
+    if (!isles) return null;
+    for (let i = 0; i < isles.length; i++) if (isles[i].def.key === 'underwater') return isles[i];
+    return null;
+  };
   const _makeTownDive = ({ createTownDive }) => {
   _townDive = createTownDive({
     scene,
@@ -12621,6 +12628,13 @@ async function initCore(runtimeContext) {
       _swimEnergy = Math.min(1, _swimEnergy + gain);
       audioManager.playSound?.('splash', { volume: 0.2, at });
     },
+    getAir: () => _swimEnergy,
+    // The deep (townDive.js DEEP_WATER): the Underwater sea floor's pack (MAPS islands
+    // 'underwater', once loaded) — where the whale, the turtle, the squid, golden fish… swim
+    inDeepSea: (x, z) => !!_underwaterIsland()?.covers(x, z),
+    deepMiddle: () => MAPS[_activeMapKey]?.islands?.find((d) => d.key === 'underwater')?.at ?? null,
+    onTurtleGuide: () => town?.feed?.('The sea turtle is taking you down to the deep!'),
+    onTurtleArrive: () => town?.feed?.('The deep — golden fish and squid swim down here.'),
     onChange: () => { playerControls?.refreshActionButtons?.(); _phoneSwordStatusNow?.(); },
     onDive: (c) => {
       const level = _activeMap?.water?.(c.x, c.z);

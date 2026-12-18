@@ -63,7 +63,7 @@ import * as THREE from 'three';
 import { createGoldenFishMesh, createKoiFishMesh } from '../items/fishModels.js';
 import { createDiveShark } from './diveShark.js';
 import { createDiveOctopus } from './diveOctopus.js';
-import { SEA_CREATURES, KOI_WEIGHT, BOTTOM_NEAR, HAMMERHEAD, preloadSeaCreatures, isSeaCreatureReady, createSeaCreature } from './diveCreatures.js';
+import { SEA_CREATURES, KOI_WEIGHT, KOI_DEEP_WEIGHT, BOTTOM_NEAR, HAMMERHEAD, creatureWeight, preloadSeaCreatures, isSeaCreatureReady, createSeaCreature } from './diveCreatures.js';
 
 // ── Movement ──
 const SWIM_SPEED = 2.4;         // m/s holding Dive
@@ -130,9 +130,31 @@ const CREATURE_GRABBED_ANIM = 2.4;  // × its clip's speed held / hooked (thrash
 const CREATURE_BOTTOM_UP = 0.5;     // × its height its middle walks over the bottom (a crab / lobster)
 const CREATURE_HOLD_FROM = 1;       // m long or more: held toward its tail (it's too big to hold by its middle)
 const CREATURE_HOLD_BACK = 0.38;    // × its length back from its middle they hold on
-// A wild golden fish now and then among them (this share of the fish turning up — not while a
-// job's fish is out): speared and landed, a Golden Fish in the bag (townFishing.js landDiveFish)
-const DIVE_GOLD_CHANCE = 0.03;
+// A wild golden fish now and then among them — only in the deep (`deepAt`; this share of the fish
+// turning up there — not while a job's fish is out): speared and landed, a Golden Fish in the bag
+// (townFishing.js landDiveFish)
+const DIVE_GOLD_CHANCE = 0.12;
+// ── The deep: the Underwater sea floor's pack (ctx.inDeepSea) where there's this much water or
+// more (its middle — the trench's side; its edges are 10–25 m). Only there: the whale, the
+// turtle, the squid, the octopus (diveCreatures.js zone 'deep'), wild golden fish, the night
+// octopus; the sharks mostly (SHARK_SHALLOW_SHARE of their rolls elsewhere) ──
+const DEEP_WATER = 30;          // m of water
+const SHARK_SHALLOW_SHARE = 0.3;   // × a shark's chance each roll out of the deep
+// ── The sea turtle met out of the deep (diveCreatures.js `guide`): grabbed, it takes them down
+// there — heading for the deep's middle (ctx.deepMiddle), down to about GUIDE_DEPTH under the
+// surface, not steered, not wriggling free till it's there (then GUIDE_FREE_S more); low on
+// breath on the way (under GUIDE_AIR_LOW of the swim bar — ctx.getAir), it puts air bubbles
+// right in its path and swims them through (`airOnPath`) ──
+const GUIDE_SPEED = 6.5;        // m/s (it doesn't tire)
+const GUIDE_TURN = 1.4;         // rad/s it turns toward the deep
+const GUIDE_DEPTH = 22;         // m under the surface it takes them down to (over the bottom if shallower)
+const GUIDE_ARRIVE_IN = 25;     // m into the deep (over DEEP_WATER) before it lets go…
+const GUIDE_FREE_S = [3, 5];    // …this long after
+const GUIDE_STUCK_S = 8;        // s with no GUIDE_STUCK_M closer to the deep: it gives up (a normal ride)
+const GUIDE_STUCK_M = 2;
+const GUIDE_AIR_LOW = 0.5;      // of the swim bar: under this, bubbles on the way
+const GUIDE_AIR_AHEAD_S = 1.8;  // s of its travel ahead the bubbles go
+const GUIDE_AIR_EVERY_S = 2.2;  // s at least between them
 const DIVE_GOLD_LEN = 0.95;    // m
 const BUBBLE_MAX = 40;
 const BUBBLE_EVERY_S = 0.12;    // swimming (treading: 3× slower)
@@ -220,7 +242,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
  * The underwater look: fog / background / tint while the camera's under the surface, fish and
  * bubbles while the player's under. update(dt, { camera, under, center, night, swimSpeed, heading, clear }).
  */
-export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom, onAir = null }) {
+export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom, onAir = null, isDeep = null }) {
   // (off the map's ground — the open sea — the bottom's MAX_DEPTH down, as the dive takes it:
   // else no fish turn up out there, and those that do take it for shallows)
   const getBottom = (x, z) => {
@@ -272,8 +294,10 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       const level = getWaterLevel(x, z);
       const bottom = getBottom(x, z);
       if (!Number.isFinite(level) || !Number.isFinite(bottom) || level - bottom < 1.2) continue;
-      // (a sea creature now and then instead of a koi — one that suits the water here)
-      const sid = pickCreature(level - bottom, center.y - bottom);
+      // (a sea creature now and then instead of a koi — one that suits the water here: the
+      // deep's own only in the deep — diveCreatures.js zone)
+      const deep = !!isDeep?.(x, z);
+      const sid = pickCreature(level - bottom, center.y - bottom, deep);
       if (sid) {
         const sp = SEA_CREATURES[sid];
         if (sp.near && tries === 0) {
@@ -287,7 +311,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
         }
         if (!sp.near && addCreature(sid, x, center.y, z, center, level, bottom)) return;
       }
-      const gold = Math.random() < DIVE_GOLD_CHANCE && !fish.some((f) => f.quest || f.wildGold);
+      const gold = deep && Math.random() < DIVE_GOLD_CHANCE && !fish.some((f) => f.quest || f.wildGold);
       const len = gold ? DIVE_GOLD_LEN : rand(FISH_LEN[0], FISH_LEN[1]);
       const lo = bottom + 0.4, hi = level - 0.4;
       const y = THREE.MathUtils.clamp(center.y + rand(-1.5, 1.5), lo, hi);
@@ -295,24 +319,27 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       return;
     }
   };
-  // A creature for water `depth` deep, the player `overBottom` over its bottom — or null (a koi)
+  // A creature for water `depth` deep, the player `overBottom` over its bottom, in the deep or
+  // not (`deep` — creatureWeight) — or null (a koi)
   const creatureIds = Object.keys(SEA_CREATURES);
   let creaturesLoading = false;
-  const pickCreature = (depth, overBottom) => {
+  const pickCreature = (depth, overBottom, deep = false) => {
     if (!creaturesLoading) { creaturesLoading = true; preloadSeaCreatures(); }
-    let total = KOI_WEIGHT;
+    const koi = deep ? KOI_DEEP_WEIGHT : KOI_WEIGHT;
+    let total = koi;
     const ok = [];
     for (const id of creatureIds) {
       const sp = SEA_CREATURES[id];
-      if (!isSeaCreatureReady(id) || depth < (sp.minDepth || 1.2)) continue;
+      const w = creatureWeight(sp, deep);
+      if (!(w > 0) || !isSeaCreatureReady(id) || depth < (sp.minDepth || 1.2)) continue;
       if (sp.bottom && overBottom > BOTTOM_NEAR) continue;
       // (only one whale at a time)
       if (sp.near && fish.some((f) => f.species === id)) continue;
-      ok.push(id); total += sp.weight;
+      ok.push(id); total += w;
     }
-    let r = Math.random() * total - KOI_WEIGHT;
+    let r = Math.random() * total - koi;
     if (r < 0) return null;
-    for (const id of ok) { r -= SEA_CREATURES[id].weight; if (r < 0) return id; }
+    for (const id of ok) { r -= creatureWeight(SEA_CREATURES[id], deep); if (r < 0) return id; }
     return null;
   };
   const addCreature = (id, x, y, z, center, level, bottom) => {
@@ -674,6 +701,18 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       updateAir(dt, !!under, center);
       updateBubbles(dt, !!under, head, moving);
     },
+    /** Air right in the way: a short-lived vent just under x, y, z with its big bubbles already
+     *  up round the spot (the guiding turtle swims them through — townDive.js GUIDE_AIR_*). */
+    airOnPath: (x, y, z) => {
+      const lev = getWaterLevel(x, z);
+      if (!Number.isFinite(lev)) return false;
+      const top = lev - 0.6;
+      vents.push({ x, y: Math.min(y - 1.6, top - 1), z, life: 6, t: 0.3 });
+      for (let i = 0; i < 3 && airs.length < AIR_MAX; i++) {
+        airs.push({ x: x + rand(-0.12, 0.12), y: Math.min(top, y - 0.9 + i * 0.55), z: z + rand(-0.12, 0.12), r: rand(AIR_R[0], AIR_R[1]), ph: Math.random() * 6 });
+      }
+      return true;
+    },
     /** (dev) an air vent 2 m under c (+ dx, dz) — townDive.debug().ventAt(dx, dz) */
     ventAt: (c, dx = 0, dz = 0) => { vents.push({ x: c.x + dx, y: c.y - 2, z: c.z + dz, life: 30, t: 0 }); },
     /** (dev) the vents now, and the travel they were placed by */
@@ -705,6 +744,10 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  *   putAway() → put whatever's in hand away, getNight() → 0…1,
  *   onChange() → the buttons / phone status, onDive(center) → a splash going under,
  *   onAirBubble(gain, at) → an air bubble swum into: gain (of a full swim bar) back,
+ *   getAir() → 0…1, the swim bar now (the guiding turtle's bubbles — GUIDE_AIR_LOW),
+ *   inDeepSea(x, z) → over the Underwater sea floor's pack (deep where DEEP_WATER — `deepAt`),
+ *   deepMiddle() → { x, z } the deep's middle (the guiding turtle heads there) | null,
+ *   onTurtleGuide() / onTurtleArrive() → a turtle grabbed out of the deep takes them down / got there,
  *   the shark: onSharkAppear(), onSharkBite(mouthPos, damage), onSharkHit(at), onSnap(at),
  *   the night octopus: onOctopusAppear(), onOctopusArrive(at), onOctopusStrike(at, damage),
  *     onOctopusHit(at), onOctopusLeave(),
@@ -712,7 +755,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  */
 export function createTownDive(ctx) {
   const look = createUnderwater({ scene: ctx.scene, getWaterLevel: ctx.getWaterLevel, getBottom: ctx.getBottom,
-    onAir: (gain, at) => ctx.onAirBubble?.(gain, at) });
+    onAir: (gain, at) => ctx.onAirBubble?.(gain, at), isDeep: (x, z) => deepAt(x, z) });
   const ride = { y: 0, yaw: 0, pitch: 0, roll: 0, pivot: PIVOT, camPitch: 0 };
   const center = new THREE.Vector3();   // the body's middle (the pivot)
   const head = new THREE.Vector3();
@@ -778,6 +821,12 @@ export function createTownDive(ctx) {
   const bottomAt = (x, z, level) => {
     const b = ctx.getBottom(x, z);
     return Number.isFinite(b) ? Math.max(b, level - DIVE_FLOOR_DEPTH) : level - MAX_DEPTH;
+  };
+  // The deep (DEEP_WATER — see there): the Underwater sea floor's pack, over that much water
+  const deepAt = (x, z) => {
+    if (!ctx.inDeepSea?.(x, z)) return false;
+    const level = ctx.getWaterLevel(x, z);
+    return Number.isFinite(level) && level - bottomAt(x, z, level) >= DEEP_WATER;
   };
   const canDive = () => {
     const c = ctx.getControls();
@@ -1135,7 +1184,7 @@ export function createTownDive(ctx) {
   // What's landed: a job's fish, a wild golden one, a sea creature (its name / icon) or a koi
   const catchInfo = (f) => (f.quest ? { id: f.quest.id, golden: f.quest.golden }
     : f.wildGold ? { wildGold: true }
-    : f.sp ? { kind: f.sp.label, icon: f.sp.icon } : {});
+    : f.sp ? { kind: f.sp.label, icon: f.sp.icon, good: f.sp.good } : {});
 
   // ── Grabbing a fish ──
   const _grabFwd = new THREE.Vector3();
@@ -1158,9 +1207,17 @@ export function createTownDive(ctx) {
       speed: GRAB_SPEED * 0.6 * (f.sp?.grabSpeed ?? 1), wander: 0, wanderT: 0,
       mul: f.sp?.grabSpeed ?? 1,
     };
+    // (the sea turtle met out of the deep: it takes them down there — GUIDE_*)
+    const mid = f.sp?.guide && !deepAt(p.x, p.z) ? ctx.deepMiddle?.() : null;
+    if (mid) {
+      grab.guide = { x: mid.x, z: mid.z, inDeep: 0, best: Infinity, stuckT: 0, airT: 0, air: null };
+      grab.dur = Infinity;
+      grab.speed = Math.max(grab.speed, GUIDE_SPEED * 0.6);
+    }
     held = false;
     startSteer();
     ctx.onGrab?.(p);
+    if (grab.guide) ctx.onTurtleGuide?.();
     ctx.onChange?.();
     return true;
   };
@@ -1201,10 +1258,72 @@ export function createTownDive(ctx) {
   // It swims on (weaving, tiring, steered; turned back from shallows / the surface / the
   // bottom) and they come along behind, facing it — nx/ny/nz: where the body's middle goes
   const _grabPos = new THREE.Vector3();
+  // The guiding turtle (GUIDE_*): it heads for the deep's middle — or air in its path, low on
+  // breath — down to GUIDE_DEPTH; → the pitch it wants, its heading turned that way
+  const _guideAir = new THREE.Vector3();
+  const guideTurtle = (dt, g, p) => {
+    const gd = g.guide;
+    const lev = ctx.getWaterLevel(p.x, p.z);
+    const fwd = Math.max(1, g.speed);
+    // (getting there: into the deep far enough → it lets go a little later)
+    const dist = Math.hypot(gd.x - p.x, gd.z - p.z);
+    if (deepAt(p.x, p.z)) gd.inDeep += fwd * dt;
+    if (gd.inDeep >= GUIDE_ARRIVE_IN || dist < 6) {
+      g.guide = null;
+      g.dur = g.t + rand(GUIDE_FREE_S[0], GUIDE_FREE_S[1]);
+      ctx.onTurtleArrive?.();
+      return null;
+    }
+    // (no closer for a while — a shore in the way: it gives up, a ride like any other)
+    if (dist < gd.best - GUIDE_STUCK_M) { gd.best = dist; gd.stuckT = 0; }
+    else if ((gd.stuckT += dt) > GUIDE_STUCK_S) { g.guide = null; g.dur = g.t + rand(GRAB_S[0], GRAB_S[1]) * 0.5; return null; }
+    // (low on breath: bubbles put right in its way, and it swims them through)
+    gd.airT -= dt;
+    if (gd.air) {
+      const ax = gd.air.x - p.x, az = gd.air.z - p.z;
+      // (passed it — or it's well off to one side: done with it)
+      if (ax * Math.sin(g.heading) + az * Math.cos(g.heading) < -0.5 || Math.hypot(ax, az) > fwd * GUIDE_AIR_AHEAD_S * 2.5) gd.air = null;
+    }
+    if (!gd.air && gd.airT <= 0 && (ctx.getAir?.() ?? 1) < GUIDE_AIR_LOW && Number.isFinite(lev)) {
+      const ahead = fwd * GUIDE_AIR_AHEAD_S;
+      const cp = Math.cos(g.pitch);
+      const x = p.x + Math.sin(g.heading) * cp * ahead, z = p.z + Math.cos(g.heading) * cp * ahead;
+      const l2 = ctx.getWaterLevel(x, z);
+      if (Number.isFinite(l2)) {
+        const y = THREE.MathUtils.clamp(p.y + Math.sin(g.pitch) * ahead, bottomAt(x, z, l2) + 1.5, l2 - 1.2);
+        if (look.airOnPath(x, y, z)) { gd.air = _guideAir.set(x, y, z); gd.airT = GUIDE_AIR_EVERY_S; }
+      }
+    }
+    // (where it heads: the air, else the deep's middle — down to GUIDE_DEPTH)
+    let tx = gd.x, tz = gd.z, ty = Number.isFinite(lev) ? Math.max(bottomAt(p.x, p.z, lev) + 2, lev - GUIDE_DEPTH) : p.y;
+    // (the player's held behind and a little under it: aimed a little over the bubbles)
+    if (gd.air) { tx = gd.air.x; tz = gd.air.z; ty = gd.air.y + 0.25; }
+    const want = Math.atan2(tx - p.x, tz - p.z);
+    const turn = gd.air ? GUIDE_TURN * 2 : GUIDE_TURN;
+    g.heading += THREE.MathUtils.clamp(wrap(want - g.heading), -turn * dt, turn * dt);
+    const hd = Math.max(1, Math.hypot(tx - p.x, tz - p.z));
+    return THREE.MathUtils.clamp(Math.atan2(ty - p.y, gd.air ? hd : Math.max(hd, 8)), -0.7, 0.5);
+  };
   const updateGrab = (dt, steerS, steerV = 0) => {
     const g = grab;
     const f = g.fish;
     g.t += dt;
+    if (g.guide) {
+      const p = f.holder.position;
+      const pw = guideTurtle(dt, g, p);
+      if (pw != null) {
+        g.speed += (GUIDE_SPEED - g.speed) * (1 - Math.exp(-2 * dt));
+        g.pitch += (pw - g.pitch) * (1 - Math.exp(-2.5 * dt));
+        const cp = Math.cos(g.pitch);
+        _grabPos.set(p.x + Math.sin(g.heading) * cp * g.speed * dt, p.y + Math.sin(g.pitch) * g.speed * dt, p.z + Math.cos(g.heading) * cp * g.speed * dt);
+        const levN = ctx.getWaterLevel(_grabPos.x, _grabPos.z);
+        if (!Number.isFinite(levN) || levN - ctx.getBottom(_grabPos.x, _grabPos.z) < Math.max(GRAB_LAND_DEPTH * 1.5, f.radius * 2)) _grabPos.copy(p);
+        const k = 1 - Math.exp(-TOW_TURN * 1.4 * dt);
+        ride.yaw += wrap(g.heading - ride.yaw) * k;
+        aimPitch += (g.pitch - aimPitch) * k;
+        return _grabPos.sub(grabOffset(_grabOff));
+      }
+    }
     const want = THREE.MathUtils.lerp(GRAB_SPEED, GRAB_SPEED_END, Math.min(1, g.t / g.dur)) * g.mul;
     g.speed += (want - g.speed) * (1 - Math.exp(-3 * dt));
     g.wanderT -= dt;
@@ -1406,7 +1525,8 @@ export function createTownDive(ctx) {
       if (aiming !== aimingWas) { aimingWas = aiming; gyroRebase(); }
       // (dragged along: the phone's tilt / the stick steers whatever's pulling)
       // (the octopus goes where it likes)
-      const steerable = grabbing || (towed && !!shot.tower.steerable);
+      // (the guiding turtle goes where it's going — GUIDE_*)
+      const steerable = (grabbing && !grab.guide) || (towed && !!shot.tower.steerable);
       const steerS = steerable ? readSteer(dt, c) : 0;
       const steerV = steerable ? readSteerV(dt, c) : 0;
       if (towed) shot.tower.steer?.(steerS, steerV);
@@ -1489,11 +1609,14 @@ export function createTownDive(ctx) {
         center.y + Math.sin(aimPitch) * 0.45 + 0.1, center.z + Math.cos(ride.yaw) * Math.cos(aimPitch) * 0.45);
       const sdt = Math.min(Math.max(dt || 0, 0), 0.1);
       const night = ctx.getNight?.() ?? 0;
+      // (the deep: the sharks' home — out of it, SHARK_SHALLOW_SHARE of their chance; the night
+      // octopus only there)
+      const deep = under && deepAt(center.x, center.z);
       for (const k of sharks) {
-        k.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: octopus.isHere() || sharks.some((o) => o !== k && o.isHere()) });
+        k.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, chance: deep ? 1 : SHARK_SHALLOW_SHARE, quiet: octopus.isHere() || sharks.some((o) => o !== k && o.isHere()) });
       }
       // (holding on to a grabbed fish, they're pulled away from the octopus: it lets them go)
-      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: sharkHere(), escape: !!grab });
+      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, chance: deep ? 1 : 0, quiet: sharkHere(), escape: !!grab });
       if (under) updateShot(sdt);
       look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night, swimSpeed: speed, heading: ride.yaw, clear: (ctx.speedScale?.() ?? 1) > 1 });
     },
@@ -1525,7 +1648,7 @@ export function createTownDive(ctx) {
       : grabTarget() ? [{ key: 'divegrab', label: `Grab ${grabTarget().sp?.label.toLowerCase() || 'fish'}`, onClick: grabFish }] : []),
     grabFish,
     letGo,
-    debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed, pitch: grab.pitch }, roll: ride.roll, steer: towSteer, steerV: towSteerV, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
+    debug: () => ({ haul: haul && { ...haul }, camDist: ride.camDist, under, held, speed, grab: grab && { t: grab.t, dur: grab.dur, heading: grab.heading, speed: grab.speed, pitch: grab.pitch, guide: grab.guide && { ...grab.guide } }, deep: () => deepAt(center.x, center.z), air: () => ctx.getAir?.(), roll: ride.roll, steer: towSteer, steerV: towSteerV, grabFish, aimGrab: (h) => { if (grab) grab.heading = h; }, nearest: () => look.nearestFish(head, 99)?.holder.position.clone() ?? null, shot: shot && { phase: shot.phase, pos: shot.pos.clone(), fish: !!shot.fish }, yaw: ride.yaw, pitch: aimPitch, shownPitch: ride.pitch, center: center.clone(), gyroOn,
       cameraUnder: look.isCameraUnder(), fish: look.fishCount(), start, end, fishAt: look.fishAt,
       shark: shark.debug, spawnShark: () => shark.spawnNow(center, ride.yaw),
       hammerhead: hammerhead.debug, spawnHammerhead: () => hammerhead.spawnNow(center, ride.yaw),

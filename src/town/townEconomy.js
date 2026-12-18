@@ -24,7 +24,12 @@ export const GOODS = {
   friedEgg: { label: 'Fried Egg', emoji: '🍳', price: 6, target: 4, food: true, heal: 2, cooked: true },
   // (the fisher's golden fish — given to the player after his rescue, quests/jobs.js; one of a
   // kind: shown once held, never food, worth a fortune)
-  goldenFish: { label: 'Golden Fish', emoji: '🐠', price: 150, target: 1, wild: true },
+  // (the fishmonger / the fisher pay `sell` for one — DEEP_CATCH_SELL below; diving, a wild one
+  // only swims in the deep of the Underwater sea floor — townDive.js DIVE_GOLD_CHANCE)
+  goldenFish: { label: 'Golden Fish', emoji: '🐠', price: 150, target: 1, wild: true, sell: 90 },
+  // (a squid speared diving — only in the deep of the Underwater sea floor, diveCreatures.js
+  // `good`: no townsperson catches them; the fishmonger / the fisher pay `sell` for one)
+  squid: { label: 'Squid', emoji: '🦑', price: 40, target: 1, wild: true, sell: 25 },
   // (the golden fish cooked at the campfire — townCooking.js: drunk, it fills the player's health
   // and for ELIXIR_S they glow gold and swim / dive fast without tiring — T.elixirLeft, townTrade.js
   // + the swim / dive in bootstrapGameApp.js. elixir: drunk even at full health, never sold to townsfolk)
@@ -63,7 +68,9 @@ export const supplierShop = (role) => TRADE_SHOPS.find((s) => s.supplier === rol
 export const sellerGoodsOf = (role) => keeperShop(role)?.goods ?? (SELLER_GOOD[role] ? [SELLER_GOOD[role]] : []);
 // Goods a seller buys from the player besides their own (at buyBackPrice, like their own): the
 // farmer takes chicken and eggs off the player's hands
-export const SELLER_BUYS = { farmer: ['chicken', 'egg'] };
+// (and the fishmonger / the fisher the deep catches — DEEP_CATCH_IDS, at their `sell`)
+export const DEEP_CATCH_IDS = GOOD_IDS.filter((g) => GOODS[g].sell);
+export const SELLER_BUYS = { farmer: ['chicken', 'egg'], fishmonger: DEEP_CATCH_IDS, fisher: DEEP_CATCH_IDS };
 // Everything a selling spot can show (townStalls.js)
 export const MARKET_WARES = [...Object.keys(GOODS), 'seeds', 'rod', 'life', 'mana', 'wand'];
 const BUY_BACK_SHARE = 0.6; // what a seller pays the player for one of their own good, as a share of its price
@@ -77,8 +84,10 @@ export const FISH_SELL_PRICE = 5;
 export const EGG_BUYERS = new Set(['farmer', 'grocer']);
 export const EGG_SELL_PRICE = 1;
 export const buysAllFish = (role, g) => g === 'fish' && FISH_BUYERS.has(role);
-// (a good a seller always takes, however much they have or hold — fish / eggs — and its price; else null)
+// (a good a seller always takes, however much they have or hold — fish / eggs / the deep catches
+// — and its price; else null)
 export const alwaysBuysPrice = (role, g) => (buysAllFish(role, g) ? FISH_SELL_PRICE
+  : GOODS[g]?.sell && FISH_BUYERS.has(role) ? GOODS[g].sell
   : g === 'egg' && EGG_BUYERS.has(role) ? EGG_SELL_PRICE : null);
 
 // The gear (townStalls.js — the weaponsmith's on the shop's back counter, but seeds — the

@@ -5,11 +5,14 @@
 // Three kinds (`kind`):
 //   - 'fish'  — catchable like a koi: speared on the underwater bow's string and reeled in, or
 //               grabbed and steered ashore → onCatch (townFishing.js landDiveFish: +fish, the
-//               popup named after it — `label` / `icon`). The crab and lobster are 'fish' too,
-//               but walk along the bottom (`bottom`).
+//               popup named after it — `label` / `icon`; one with a `good` — the squid — is
+//               that good instead, worth more). The crab and lobster are 'fish' too, but walk
+//               along the bottom (`bottom`).
 //   - 'ride'  — grab on and be pulled along (steered like a grabbed fish), but never caught: it
 //               turns back from the shallows even when steered there, and an arrow glances off
 //               it (townDive.js `bounceOff`).
+// Some only swim in the deep of the Underwater sea floor (`zone: 'deep'` — the whale, the turtle,
+// the squid, the octopus, mostly the tuna); see `creatureWeight`.
 // The aggressive one, the hammerhead, isn't here: it's diveShark.js with HAMMERHEAD (below) —
 // it prowls, charges, bites, and tows / runs aground like the jaguar shark.
 //
@@ -33,22 +36,33 @@ const SEA = '/assets/props/sea/';
 // near / gone / life / minDepth: override townDive's FISH_NEAR / FISH_GONE_DIST / FISH_LIFE_S /
 // the 1.2 m of water a fish needs · bottom: walks the bottom (turns up only within BOTTOM_NEAR
 // under the player)
+// Where: zone 'deep' — only in the deep of the Underwater sea floor (townDive.js `deepAt`: its
+// pack, over DEEP_WATER of water) unless it has a `shallowWeight` (then that, elsewhere — rarely);
+// `deepWeight`: its weight down there instead of `weight` (the reef fish thin out)
+// good: a 'fish' landed is one of this good (townEconomy.js — sells for more) instead of fish
+// guide: grabbed outside the deep it takes them down there (townDive.js `grab.guide`)
 export const SEA_CREATURES = {
   brownFish: { label: 'Grouper', icon: '🐟', url: `${SEA}brown_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 12, len: [0.55, 0.85], speed: [0.7, 1.3], grabSpeed: 1 },
-  clownFish: { label: 'Clownfish', icon: '🐠', url: `${SEA}clown_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, len: [0.3, 0.42], speed: [0.8, 1.4], grabSpeed: 0.8 },
-  doryFish: { label: 'Blue tang', icon: '🐠', url: `${SEA}dory_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, len: [0.35, 0.5], speed: [0.8, 1.4], grabSpeed: 0.85 },
-  tunaFish: { label: 'Tuna', icon: '🐟', url: `${SEA}tuna_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 7, len: [0.9, 1.3], speed: [1, 1.7], grabSpeed: 1.15 },
+  clownFish: { label: 'Clownfish', icon: '🐠', url: `${SEA}clown_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, deepWeight: 2, len: [0.3, 0.42], speed: [0.8, 1.4], grabSpeed: 0.8 },
+  doryFish: { label: 'Blue tang', icon: '🐠', url: `${SEA}dory_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, deepWeight: 2, len: [0.35, 0.5], speed: [0.8, 1.4], grabSpeed: 0.85 },
+  tunaFish: { label: 'Tuna', icon: '🐟', url: `${SEA}tuna_fish.glb?v=1`, axis: '-z', kind: 'fish', zone: 'deep', weight: 9, shallowWeight: 2, len: [0.9, 1.3], speed: [1, 1.7], grabSpeed: 1.15 },
   crab: { label: 'Crab', icon: '🦀', url: `${SEA}crab.glb?v=1`, axis: '+x', kind: 'fish', bottom: true, weight: 6, len: [0.35, 0.55], speed: [0.35, 0.6], grabSpeed: 0.45, anim: 1.4 },
   lobster: { label: 'Lobster', icon: '🦞', url: `${SEA}lobster.glb?v=1`, axis: '-z', kind: 'fish', bottom: true, weight: 5, len: [0.45, 0.65], speed: [0.3, 0.55], grabSpeed: 0.5 },
-  turtle: { label: 'Sea turtle', icon: '🐢', url: `${SEA}turtle.glb?v=1`, axis: '-z', kind: 'ride', weight: 6, len: [1, 1.4], speed: [0.6, 1], grabSpeed: 0.75, anim: 0.8 },
+  // (rarely up in the shallows — grabbed there, it takes them down to the deep: `guide`)
+  turtle: { label: 'Sea turtle', icon: '🐢', url: `${SEA}turtle.glb?v=1`, axis: '-z', kind: 'ride', zone: 'deep', weight: 6, shallowWeight: 1.2, guide: true, len: [1, 1.4], speed: [0.6, 1], grabSpeed: 0.75, anim: 0.8 },
   stingray: { label: 'Stingray', icon: '🐟', url: `${SEA}stingray.glb?v=1`, axis: '-z', kind: 'ride', weight: 5, len: [1.4, 2], speed: [0.7, 1.2], grabSpeed: 0.9, anim: 0.8 },
   eel: { label: 'Eel', icon: '🐍', url: `${SEA}eel.glb?v=1`, axis: '-z', kind: 'ride', weight: 4, len: [1.2, 1.8], speed: [0.7, 1.2], grabSpeed: 0.85 },
-  squid: { label: 'Squid', icon: '🦑', url: `${SEA}squid.glb?v=1`, axis: '+z', kind: 'ride', weight: 4, len: [0.8, 1.2], speed: [0.8, 1.4], grabSpeed: 1.1 },
-  octopus: { label: 'Octopus', icon: '🐙', url: `${SEA}octopus.glb?v=1`, axis: '+y', kind: 'ride', weight: 3, len: [0.8, 1.1], speed: [0.5, 0.9], grabSpeed: 0.9, anim: 0.6 },
-  whale: { label: 'Whale', icon: '🐋', url: `${SEA}whale.glb?v=1`, axis: '-z', kind: 'ride', weight: 2, len: [8, 11], speed: [1.2, 1.8], grabSpeed: 0.6, anim: 0.5,
+  // (speared and landed: a Squid in the bag — sells for more than fish)
+  squid: { label: 'Squid', icon: '🦑', url: `${SEA}squid.glb?v=1`, axis: '+z', kind: 'fish', good: 'squid', zone: 'deep', weight: 7, len: [0.8, 1.2], speed: [0.8, 1.4], grabSpeed: 1.1 },
+  octopus: { label: 'Octopus', icon: '🐙', url: `${SEA}octopus.glb?v=1`, axis: '+y', kind: 'ride', zone: 'deep', weight: 4, len: [0.8, 1.1], speed: [0.5, 0.9], grabSpeed: 0.9, anim: 0.6 },
+  whale: { label: 'Whale', icon: '🐋', url: `${SEA}whale.glb?v=1`, axis: '-z', kind: 'ride', zone: 'deep', weight: 3, len: [8, 11], speed: [1.2, 1.8], grabSpeed: 0.6, anim: 0.5,
     near: [13, 18], gone: 40, life: [28, 40], minDepth: 10 },
 };
+/** A creature's weight where the water is deep (`deep` — townDive.js deepAt) or not. */
+export const creatureWeight = (sp, deep) => (deep ? sp.deepWeight ?? sp.weight
+  : sp.zone === 'deep' ? sp.shallowWeight ?? 0 : sp.weight);
 export const KOI_WEIGHT = 30;       // the koi's share among the weights above
+export const KOI_DEEP_WEIGHT = 18;  // …in the deep (fewer koi, more of the rest)
 export const BOTTOM_NEAR = 8;       // m: the bottom within this under the player for a crab / lobster to turn up
 
 // The hammerhead: diveShark.js with these (the jaguar shark's defaults otherwise)
