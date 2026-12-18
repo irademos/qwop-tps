@@ -8,6 +8,10 @@
 // its right (Attack Left / Right, OCTO_STRIKE_AT of the clip — ctx.onStrike, OCTO_DAMAGE): no
 // sword under water to block it with, so OCTO_ATTACKS of them and it's had its fun and swims off
 // (`leave`).
+//   - Getting away: holding on to a grabbed fish (townDive.js `grab` → update's `escape`) it can't
+//     keep up and lets them go (`leave`); and it follows only as fast as OCTO_HOLD_CHASE — swimming
+//     faster than that (the golden elixir) leaves it behind, and OCTO_ESCAPE_DIST off its spot it
+//     gives up (`leave`). A tentacle only lands within OCTO_REACH of them.
 //   - An arrow on its string (townDive.js `shoot`) hitting it before then (`hitBy`) sticks: it
 //     reels (Hurt) and bolts (`tow`) — away and off to one side, weaving, the player dragged along
 //     behind on the string, like the shark (but no steering it — it goes where it likes; the
@@ -31,13 +35,16 @@ const OCTO_FIRST_S = 10;           // s under water at night (all dives together
 const OCTO_CHECK_S = 7;            // s under water at night between rolls…
 const OCTO_CHANCE = 0.3;           // …this likely each
 const OCTO_COOLDOWN_S = 75;        // s under water after one's gone before the next roll
-const OCTO_SPAWN_R = [13, 17];     // m off it turns up (the fog's at ~22: a shape in the murk)
+const OCTO_SPAWN_R = [13, 17];     // m off it turns up (the fog's at ~30: a shape in the murk)
 const OCTO_SPAWN_SPREAD = 1.0;     // rad either side of the way the player faces
 const OCTO_MIN_DEPTH = 3;          // m of water where it turns up
 const OCTO_SWIM_SPEED = 4.5;       // m/s swimming in (as the canoe's)
 const OCTO_APPROACH_MAX_S = 10;    // s: not there by then, it gives up (leave)
 const OCTO_DIST = 1.9;             // m from the player's middle it holds, attacking
-const OCTO_FOLLOW = 5;             // 1/s easing after them while it holds
+const OCTO_FOLLOW = 5;             // 1/s easing after them while it holds…
+const OCTO_HOLD_CHASE = 4.5;       // …but no faster than this, m/s (diving's 2.4; with the golden elixir ~6.2)
+const OCTO_ESCAPE_DIST = 4.5;      // m off the spot it holds at: left behind, it gives up (leave)
+const OCTO_REACH = 3.2;            // m from its middle to theirs a tentacle reaches
 const OCTO_SURFACE_S = 0.5;        // s settling in before the first attack
 const OCTO_ATTACK_GAP_S = [0.6, 1.4]; // s between attacks (a dive's breath is short)
 const OCTO_ATTACK_RATE = 1.3;      // the attack clips' speed (as the canoe's: ~2.6 s of wind-up)
@@ -168,8 +175,9 @@ export function createDiveOctopus(ctx) {
     return false;
   };
 
-  /** Each frame. under: the player's under water; center: their middle; night: 0 … 1; quiet: not now (the shark's about). */
-  const update = (dt, { under, center, facing, night = 0, quiet = false }) => {
+  /** Each frame. under: the player's under water; center: their middle; night: 0 … 1; quiet: not
+   *  now (the shark's about); escape: they're being pulled off by a grabbed fish (it lets them go). */
+  const update = (dt, { under, center, facing, night = 0, quiet = false, escape = false }) => {
     if (under && center && !state && night >= OCTO_NIGHT) {
       underT += dt;
       if (!gltf) load();
@@ -181,6 +189,8 @@ export function createDiveOctopus(ctx) {
     if (!state) return;
     // The dive's over (up at the surface, washed ashore…): it's off
     if ((!under || !center) && state !== 'leave') leave();
+    // (holding on to a fish, they're pulled away from it: it lets them go)
+    else if (escape && (state === 'approach' || state === 'hold')) leave();
     t += dt;
     const toX = center ? center.x - pos.x : 0, toZ = center ? center.z - pos.z : 0;
     const flat = Math.hypot(toX, toZ);
@@ -204,8 +214,12 @@ export function createDiveOctopus(ctx) {
     } else if (state === 'hold') {
       // Just off them, following as they swim, facing them; the tentacles
       _target.copy(center).addScaledVector(bearing, OCTO_DIST);
-      const k = 1 - Math.exp(-OCTO_FOLLOW * dt);
-      pos.lerp(_target, k);
+      _a.subVectors(_target, pos);
+      const off = _a.length();
+      // (left behind — they swam off faster than it can follow: it gives up)
+      if (off > OCTO_ESCAPE_DIST) { leave(); return; }
+      const step = Math.min(off * (1 - Math.exp(-OCTO_FOLLOW * dt)), OCTO_HOLD_CHASE * dt);
+      if (off > 1e-6) pos.addScaledVector(_a, step / off);
       turnToward(toward, 5, dt);
       subT += dt;
       if (sub === 'settle') {
@@ -225,9 +239,9 @@ export function createDiveOctopus(ctx) {
         if (!struck && at >= OCTO_STRIKE_AT) {
           struck = true;
           attacks += 1;
-          // (where it lands: the player's middle, a little toward it)
+          // (where it lands: the player's middle, a little toward it — if they're in reach)
           _a.copy(center).lerp(pos, 0.25);
-          ctx.onStrike?.(_a, OCTO_DAMAGE);
+          if (pos.distanceTo(center) <= OCTO_REACH) ctx.onStrike?.(_a, OCTO_DAMAGE);
         } else if (struck && clipDone()) {
           sub = 'wait'; subT = -rand(...OCTO_ATTACK_GAP_S);
           play('swim', { rate: SWIM_RATE.hold });

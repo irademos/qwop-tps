@@ -103,8 +103,12 @@ const TREAD_PITCH_SHARE = 0.5;  // treading still the upright clip is tipped thi
 const AIM_PITCH_SHARE = 0.2;    // the bow drawn: the body this × (the arms do the rest)
 
 // ── Under water: the look ──
-const FOG_NEAR = 0.5;
-const FOG_FAR = 22;
+const FOG_NEAR = 1.5;
+const FOG_FAR = 30;
+// The golden elixir drunk (ctx.speedScale > 1): clearer still, eased in / out over CLEAR_EASE_S
+const FOG_CLEAR_NEAR = 4;
+const FOG_CLEAR_FAR = 48;
+const CLEAR_EASE_S = 1.2;
 const DAY_COLOR = new THREE.Color(0x1f6f8b);
 const NIGHT_COLOR = new THREE.Color(0x05172a);
 const FISH_MAX = 2;
@@ -208,7 +212,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /**
  * The underwater look: fog / background / tint while the camera's under the surface, fish and
- * bubbles while the player's under. update(dt, { camera, under, center, night, swimSpeed, heading }).
+ * bubbles while the player's under. update(dt, { camera, under, center, night, swimSpeed, heading, clear }).
  */
 export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom, onAir = null }) {
   // (off the map's ground — the open sea — the bottom's MAX_DEPTH down, as the dive takes it:
@@ -226,6 +230,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
   const color = new THREE.Color();
   let savedBackground;      // the background while the camera's under (undefined: not under)
   let camUnder = false;
+  let clearK = 0;           // 0 … 1: how far the golden elixir's cleared the water
   const tint = document.createElement('div');
   tint.className = 'underwater-tint';
   document.body.appendChild(tint);
@@ -234,8 +239,8 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     if (on) {
       color.copy(DAY_COLOR).lerp(NIGHT_COLOR, THREE.MathUtils.clamp(night || 0, 0, 1));
       fog.color.copy(color);
-      fog.near = FOG_NEAR;
-      fog.far = FOG_FAR;
+      fog.near = THREE.MathUtils.lerp(FOG_NEAR, FOG_CLEAR_NEAR, clearK);
+      fog.far = THREE.MathUtils.lerp(FOG_FAR, FOG_CLEAR_FAR, clearK);
       // (whatever the sky's set to meanwhile is kept for after — Town's sun may change it)
       if (scene.background !== color) { savedBackground = scene.background; scene.background = color; }
     } else if (camUnder) {
@@ -246,6 +251,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
       savedBackground = undefined;
     }
     if (on !== camUnder) tint.classList.toggle('on', on);
+    tint.classList.toggle('clear', on && clearK > 0.5);
     camUnder = on;
   };
 
@@ -554,7 +560,8 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
     },
     /** (dev) a fish at x, y, z — townDive.debug().fishAt(…) */
     fishAt: (x, y, z, len = 0.7) => addFish(x, y, z, len, new THREE.Vector3(x, y, z - 1)),
-    update(dt, { camera, under, center, head, moving, night, swimSpeed = 0, heading = 0 }) {
+    update(dt, { camera, under, center, head, moving, night, swimSpeed = 0, heading = 0, clear = false }) {
+      clearK = THREE.MathUtils.clamp(clearK + (clear ? 1 : -1) * (dt || 0) / CLEAR_EASE_S, 0, 1);
       const cp = camera?.position;
       const lev = cp ? getWaterLevel(cp.x, cp.z) : null;
       setCamUnder(!!under && Number.isFinite(lev) && cp.y < lev, night);
@@ -1354,9 +1361,10 @@ export function createTownDive(ctx) {
       const sdt = Math.min(Math.max(dt || 0, 0), 0.1);
       const night = ctx.getNight?.() ?? 0;
       shark.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: octopus.isHere() });
-      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: shark.isHere() });
+      // (holding on to a grabbed fish, they're pulled away from the octopus: it lets them go)
+      octopus.update(sdt, { under, center: under ? center : null, facing: ride.yaw, night, quiet: shark.isHere(), escape: !!grab });
       if (under) updateShot(sdt);
-      look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night, swimSpeed: speed, heading: ride.yaw });
+      look.update(dt, { camera, under, center: under ? center : null, head: under ? head : null, moving: speed > 0.35, night, swimSpeed: speed, heading: ride.yaw, clear: (ctx.speedScale?.() ?? 1) > 1 });
     },
     setHeld(on) {
       held = !!on;
