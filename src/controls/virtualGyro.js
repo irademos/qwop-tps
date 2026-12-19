@@ -10,7 +10,7 @@
 //   - aim (a bow / shield / bomb being aimed — ctx.aimMode()): right / left turns the aim, up /
 //     down tilts it (both inputs: up = up), as the phone turned / tipped would.
 //
-// Sources: 'pad' (a controller with no gyro: hold L2 / ZL, right stick — gameController.js) and
+// Sources: 'pad' (a controller with no gyro: hold L1 / L, right stick — gameController.js) and
 // 'mouse' (desktop, no device: press on the game and drag — installMouseDrag below). A real gyro
 // (a phone link, Use This Device, a Switch controller's motion) always wins: ctx.realGyro().
 //

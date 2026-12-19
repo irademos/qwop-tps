@@ -832,7 +832,7 @@ function buildSwordGyroPanel() {
   padBtn.id = 'settings-swordgyro-controller';
   padBtn.type = 'button';
   const padHint = createElement('div', 'settings-muted');
-  const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer. No motion: hold L2 / ZL and move the right stick.';
+  const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer. No motion: hold L1 / L and move the right stick.';
   padHint.textContent = padHintText;
   const showPads = () => {
     const list = getContextValue('systems', 'gameController')?.describe?.() ?? [];

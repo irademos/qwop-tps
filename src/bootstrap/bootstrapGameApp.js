@@ -7451,7 +7451,7 @@ async function initCore(runtimeContext) {
     return !!(g.localDevice || _phoneSwordConn?.open || (g.controller && _gameController?.hasGyro()));
   };
   const _realSwordConnected = () => !!window.phoneSwordGyro?.connected && !window.phoneSwordGyro.virtual;
-  // The virtual gyro (src/controls/virtualGyro.js): a controller with no gyro (L2 / ZL held +
+  // The virtual gyro (src/controls/virtualGyro.js): a controller with no gyro (L1 / L held +
   // the right stick) or, on a computer with no device, a mouse drag on the game moves the sword /
   // the gyro items. Driven each frame from _frameSwordGyro; a real gyro takes over from it.
   const _virtualGyro = createVirtualGyro({
@@ -8593,7 +8593,7 @@ async function initCore(runtimeContext) {
         look: (x, y) => _applyRemoteLook(x, y),
         setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
         recalibrate: () => window.phoneSwordRecalibrate?.(),
-        // No gyro on the controller (and no phone / this device): L2 / ZL held + the right stick
+        // No gyro on the controller (and no phone / this device): L1 / L held + the right stick
         // moves the sword (the virtual gyro — src/controls/virtualGyro.js)
         otherGyro: () => !!(window.phoneSwordGyro.localDevice || _phoneSwordConn?.open),
         virtualStick: (x, y) => _virtualGyro.set('pad', x, y, true),

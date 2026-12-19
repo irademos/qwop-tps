@@ -334,8 +334,8 @@ export function createGameController(ctx) {
   const prev = {};           // last frame's logical buttons
   const cur = {};
   let barPress = null;       // the Block button's mode while held
-  let holdBow = null, holdBomb = false, holdAux = null;
-  let stickSword = false;    // no gyro: ZL / L2 held — the right stick moves the sword
+  let holdBow = false, holdBomb = null, holdAux = null;
+  let stickSword = false;    // no gyro: L / L1 held — the right stick moves the sword
   const nav = { dir: null, nextAt: 0 };
   let lastJoy = false, lastLook = false;
 
@@ -485,8 +485,8 @@ export function createGameController(ctx) {
   };
   const releaseAll = () => {
     if (barPress) releaseBar();
-    if (holdBow) { holdBow = null; ctx.action('bowUp'); }
-    if (holdBomb) { holdBomb = false; ctx.action('bombUp'); }
+    if (holdBow) { holdBow = false; ctx.action('bowUp'); }
+    if (holdBomb) { holdBomb = null; ctx.action('bombUp'); }
     if (holdAux) { ctx.action(holdAux); holdAux = null; }
     if (lastJoy) { ctx.joystick?.(0, 0); lastJoy = false; }
     if (lastLook) { ctx.look?.(0, 0); lastLook = false; }
@@ -533,10 +533,10 @@ export function createGameController(ctx) {
     const mf = dz(s.lx, s.ly);
     if (mf > 0) { ctx.joystick?.(Math.atan2(s.ly, s.lx), mf); lastJoy = true; }
     else if (lastJoy) { ctx.joystick?.(0, 0); lastJoy = false; }
-    // No gyro (none on the controller, no phone / this device): ZL / L2 held turns the right
-    // stick into the sword's motion (the virtual gyro); the bow moves to R
+    // No gyro (none on the controller, no phone / this device): L / L1 held turns the right
+    // stick into the sword's motion (the virtual gyro); the bomb moves to R
     const noGyro = !gyroSource && !ctx.otherGyro?.();
-    const wantStickSword = noGyro && cur.zl;
+    const wantStickSword = noGyro && cur.l;
     if (wantStickSword) {
       const sf = dz(s.rx, s.ry);
       const m = Math.hypot(s.rx, s.ry);
@@ -556,21 +556,21 @@ export function createGameController(ctx) {
     // A: interact (Okay / Talk / Shop…), B: jump
     if (pressed('a')) { ctx.action('interact'); statusAt = 0; }
     if (pressed('b')) ctx.action('jump');
-    // ZL: the bow (held draws, let go looses) — with no gyro, ZL moves the sword and R is the
-    // bow; L: a bomb (held aims, let go throws)
-    if (pressed('zl') && !noGyro) { holdBow = 'zl'; ctx.action('bowDown'); }
-    if (released('zl') && holdBow === 'zl') { holdBow = null; ctx.action('bowUp'); }
-    if (pressed('l')) { holdBomb = true; ctx.action('bombDown'); }
-    if (released('l') && holdBomb) { holdBomb = false; ctx.action('bombUp'); }
+    // ZL: the bow (held draws, let go looses); L: a bomb (held aims, let go throws) — with no
+    // gyro, L moves the sword and R is the bomb
+    if (pressed('zl')) { holdBow = true; ctx.action('bowDown'); }
+    if (released('zl') && holdBow) { holdBow = false; ctx.action('bowUp'); }
+    if (pressed('l') && !noGyro && !holdBomb) { holdBomb = 'l'; ctx.action('bombDown'); }
+    if (released('l') && holdBomb === 'l') { holdBomb = null; ctx.action('bombUp'); }
     // R: held — dive (Town, swimming) / boost (on the broom)
-    // (no gyro: otherwise R is the bow)
+    // (no gyro: otherwise R is the bomb)
     if (pressed('r')) {
       const aux = status.canDive ? 'dive' : status.onBroom ? 'boost' : null;
       if (aux) { ctx.action(aux + 'Down'); holdAux = aux + 'Up'; }
-      else if (noGyro && !holdBow) { holdBow = 'r'; ctx.action('bowDown'); }
+      else if (noGyro && !holdBomb) { holdBomb = 'r'; ctx.action('bombDown'); }
     }
     if (released('r') && holdAux) { ctx.action(holdAux); holdAux = null; }
-    if (released('r') && holdBow === 'r') { holdBow = null; ctx.action('bowUp'); }
+    if (released('r') && holdBomb === 'r') { holdBomb = null; ctx.action('bombUp'); }
     // X: shield, Y: bubble
     if (pressed('x')) ctx.action('shield');
     if (pressed('y')) ctx.action('bubble');
@@ -620,7 +620,7 @@ export function createGameController(ctx) {
     connectHid,
     hidSupported: gameControllerHidSupported(),
     hasGyro: () => !!gyroSource,
-    // (no gyro: ZL / L2 + the right stick is moving the sword now)
+    // (no gyro: L / L1 + the right stick is moving the sword now)
     stickSword: () => stickSword,
     describe,
     rumble,
