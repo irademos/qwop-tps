@@ -104,8 +104,14 @@ export const cartBeats = (W) => {
         if (!to) return false;
         // (a load it must carry — the wizard's logs: short of it, back to loading)
         if (b.need && shortOf(b.need)) { if (b.ifShort) c.goto(b.ifShort); return false; }
-        if (T.simT > c.s.planAt) { c.s.planAt = T.simT + 0.5; T.driveTo({ x: to.x, z: to.z, r: Math.min(4, b.r * 0.5) }); }
         const cp = cartAt();
+        // (on foot: arrows to the cart first; in it: to the place — back to the cart if they get out)
+        if (T.inCart() !== c.s.wasIn) { c.s.wasIn = T.inCart(); c.s.planAt = 0; }
+        if (T.simT > c.s.planAt) {
+          c.s.planAt = T.simT + 0.5;
+          if (!T.inCart() && cp) T.driveTo({ x: cp.x, z: cp.z, r: 2 });
+          else T.driveTo({ x: to.x, z: to.z, r: Math.min(4, b.r * 0.5) });
+        }
         const there = !!cp && dist2(cp.x, cp.z, to.x, to.z) < b.r && (T.inCart() || T.distToPlayer(cp) < 5);
         // (there: the cart held still till the next step's done — townQuests.js)
         if (there) W.arrive('cart');
