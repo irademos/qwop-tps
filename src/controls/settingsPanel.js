@@ -835,7 +835,11 @@ function buildSwordGyroPanel() {
   const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer. No motion: hold L1 / L and move the right stick.';
   padHint.textContent = padHintText;
   const showPads = () => {
-    const list = getContextValue('systems', 'gameController')?.describe?.() ?? [];
+    const gc = getContextValue('systems', 'gameController');
+    const list = gc?.describe?.() ?? [];
+    // (one Joy-Con on its own: the button adds the other — the browser's picker takes one at a time)
+    const partner = gc?.partnerNeeded?.() ?? null;
+    padBtn.textContent = partner ? `Add ${partner}` : 'Connect Controller';
     padHint.textContent = list.length
       ? list.map((d) => `${d.name}: ${d.sword ? 'sword' : d.motion === 'waiting' ? 'starting…' : d.motion === 'yes' ? 'motion' : 'buttons only'}`).join(' · ')
       : padHintText;
@@ -848,6 +852,24 @@ function buildSwordGyroPanel() {
     setTimeout(showPads, 3500);
   });
   padGroup.append(padBtn, padHint);
+
+  // Controller vibration strength (bootstrapGameApp.js — systems.padRumble, saved per device)
+  const rumbleField = createRangeField({ id: 'sg-pad-rumble', label: 'Controller Vibration', min: 0, max: 100, step: 5 });
+  const showRumble = (pct) => { rumbleField.valueLabel.textContent = pct > 0 ? `${pct}%` : 'Off'; };
+  {
+    const pct = Math.round((getContextValue('systems', 'padRumble')?.get?.() ?? 1) * 100);
+    rumbleField.input.value = `${pct}`;
+    showRumble(pct);
+  }
+  rumbleField.input.addEventListener('input', () => showRumble(Number(rumbleField.input.value)));
+  rumbleField.input.addEventListener('change', () => {
+    const r = getContextValue('systems', 'padRumble');
+    r?.set?.(Number(rumbleField.input.value) / 100);
+    r?.test?.();
+  });
+  const rumbleHint = createElement('div', 'settings-muted');
+  rumbleHint.textContent = 'How hard a Switch controller buzzes on hits.';
+  rumbleField.field.append(rumbleHint);
 
   // No device on a computer: press on the game and drag to move the sword (virtualGyro.js)
   const mouseGroup = createElement('div', 'settings-field');
@@ -893,6 +915,7 @@ function buildSwordGyroPanel() {
     recalGroup,
     qrGroup,
     padGroup,
+    rumbleField.field,
     mouseGroup,
     gyroSensSection,
     localSensField.field,
