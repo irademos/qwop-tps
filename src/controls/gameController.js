@@ -4,9 +4,11 @@
 // The controller plays the part of the phone controller (public/phone-sword.html): its motion
 // is turned into the same deviceorientation-style angles the phone sends (alpha / beta / gamma,
 // degrees — ctx.setGyro), its left stick is the phone's joystick, its right stick the camera
-// stick, and its buttons send the phone's actions (ctx.action). The Block button does what the
-// phone's bar does for what's in hand (block / bow… / interact — from ctx.status(), the same
-// status the phone gets), and over a menu the d-pad / stick + A / B are the phone's nav pad.
+// stick, and its buttons send the phone's actions (ctx.action). The Block button (ZR / R2) does
+// what the phone's bar does for what's in hand (block / shield… — from ctx.status(), the same
+// status the phone gets) but never interacts: A is interact (talk, Okay…), and over a menu the
+// d-pad / stick + A / B are the phone's nav pad. With the fishing reel up, either stick cranked
+// round winds it in (ctx.reel).
 //
 // Switch controllers (Nintendo's vendor id 057e — Joy-Con L / R, the Pro Controller and the
 // third-party ones that copy it) are opened with WebHID: put into full report mode (0x30) with
@@ -385,8 +387,17 @@ const loneLeftButtons = (b) => {
   b.right = b.down = b.up = b.left = false;
   b.plus ||= b.minus; b.minus = false;
 };
-// Gamepad API standard mapping (positional: 0 = bottom face) → logical buttons
+// Gamepad API standard mapping (positional: 0 = bottom face) → logical buttons. A Nintendo pad
+// (Pro Controller / Joy-Con through the Gamepad API) by position — its A is the right face; any
+// other pad (Xbox, PlayStation, generic) by the labels on it: A / ✕ is the bottom face, so the
+// button that says A is the one that interacts / picks (B / ◯ jumps, X / ▢ shield, Y / △ bubble)
 const STD_MAP = ['b', 'a', 'y', 'x', 'l', 'r', 'zl', 'zr', 'minus', 'plus', 'ls', 'rs', 'up', 'down', 'left', 'right', 'home', 'capture'];
+const LABEL_MAP = ['a', 'b', 'x', 'y', ...STD_MAP.slice(4)];
+const isNintendoPad = (p) => /057e|nintendo|joy-con|pro controller/i.test(p.id || '');
+// The fishing reel (the line out, time to reel in): either stick cranked round winds it — the
+// radians it turns (either way), while pushed past this
+const REEL_STICK_MIN = 0.5;
+const REEL_MAX_STEP = Math.PI / 2; // (a bigger jump in a frame: the stick flicked across — not a turn)
 
 export const gameControllerHidSupported = () => typeof navigator !== 'undefined' && !!navigator.hid;
 
@@ -403,6 +414,7 @@ export function createGameController(ctx) {
   let stickSword = false;    // no gyro: L / L1 held — the right stick moves the sword
   const nav = { dir: null, nextAt: 0 };
   let lastJoy = false, lastLook = false;
+  const crank = { l: null, r: null }; // each stick's last angle while cranking the reel (null: not)
 
   const emit = () => ctx.onChange?.();
 
@@ -520,11 +532,8 @@ export function createGameController(ctx) {
       }
     }
     for (const p of gamepads()) {
-      if (p.mapping === 'standard') {
-        STD_MAP.forEach((k, i) => { if (p.buttons[i]?.pressed) cur[k] = true; });
-      } else {
-        p.buttons.forEach((btn, i) => { if (btn?.pressed && STD_MAP[i]) cur[STD_MAP[i]] = true; });
-      }
+      const map = isNintendoPad(p) ? STD_MAP : LABEL_MAP;
+      p.buttons.forEach((btn, i) => { if (btn?.pressed && map[i]) cur[map[i]] = true; });
       const ax = p.axes;
       if (Math.hypot(ax[0] || 0, ax[1] || 0) > Math.hypot(lx, ly)) { lx = ax[0] || 0; ly = -(ax[1] || 0); }
       if (Math.hypot(ax[2] || 0, ax[3] || 0) > Math.hypot(rx, ry)) { rx = ax[2] || 0; ry = -(ax[3] || 0); }
@@ -539,10 +548,12 @@ export function createGameController(ctx) {
     return Math.min(1, (m - STICK_DEADZONE) / (1 - STICK_DEADZONE));
   };
 
-  // The Block button: what the phone's bar does for this status
+  // The Block button: what the phone's bar does for this status — but never interact (A does
+  // that): with nothing in hand it does nothing, else it blocks
   const barModeFor = (s) => {
     if (s.heldBar === 'water') return 'water';
-    if (s.interactMode || s.equipped === 'none') return 'interact';
+    if (s.equipped === 'none') return null;
+    if (s.interactMode) return 'block';
     if (s.blockOnly) return 'block';
     if (s.equipped === 'shield') return s.wandShieldHeld ? 'shield' : 'sword';
     if (s.equipped === 'magic_wand' && s.hasShield) return 'shield';
@@ -551,10 +562,9 @@ export function createGameController(ctx) {
   const pressBar = () => {
     if (barPress) return;
     const mode = barModeFor(status);
-    if (mode === 'interact' && !status.interact) return;
+    if (!mode) return;
     barPress = mode;
     if (mode === 'block') ctx.setBlocking?.(true);
-    else if (mode === 'interact') ctx.action('interact');
     else if (mode === 'sword') ctx.action('shield');
     else if (mode === 'shield') ctx.action('wandShieldDown');
     else if (mode === 'water') ctx.action('heldDown');
@@ -612,6 +622,19 @@ export function createGameController(ctx) {
     }
     nav.dir = null;
 
+    // The fishing reel up (Town / Story / the sea start — a worn-out fish, or a speared one under
+    // water): the sticks crank it instead of moving / looking, as the phone's reel takes its joystick's place
+    if (status.reelMode && status.reelShow) {
+      if (lastJoy) { ctx.joystick?.(0, 0); lastJoy = false; }
+      if (lastLook) { ctx.look?.(0, 0); lastLook = false; }
+      if (stickSword) { stickSword = false; ctx.virtualRelease?.(); }
+      const turned = crankStep('l', s.lx, s.ly) + crankStep('r', s.rx, s.ry);
+      if (turned > 0) ctx.reel?.(turned);
+      buttons(now);
+      return;
+    }
+    crank.l = crank.r = null;
+
     // Move (left stick) / camera (right stick)
     const mf = dz(s.lx, s.ly);
     if (mf > 0) { ctx.joystick?.(Math.atan2(s.ly, s.lx), mf); lastJoy = true; }
@@ -632,8 +655,24 @@ export function createGameController(ctx) {
       if (lf > 0) { const m = Math.hypot(s.rx, s.ry); ctx.look?.((s.rx / m) * lf, (s.ry / m) * lf); lastLook = true; }
       else if (lastLook) { ctx.look?.(0, 0); lastLook = false; }
     }
-
-    // ZR: the Block bar (block / shield / interact… for what's in hand)
+    buttons(now);
+  };
+  // A stick's turn since last frame (radians, either way) while it's pushed out
+  const crankStep = (k, x, y) => {
+    if (Math.hypot(x, y) < REEL_STICK_MIN) { crank[k] = null; return 0; }
+    const a = Math.atan2(y, x);
+    const last = crank[k];
+    crank[k] = a;
+    if (last === null) return 0;
+    let d = a - last;
+    if (d > Math.PI) d -= Math.PI * 2;
+    else if (d < -Math.PI) d += Math.PI * 2;
+    d = Math.abs(d);
+    return d > REEL_MAX_STEP ? 0 : d;
+  };
+  const buttons = (now) => {
+    const noGyro = !gyroSource && !ctx.otherGyro?.();
+    // ZR: the Block bar (block / shield… for what's in hand — not interact: that's A)
     if (pressed('zr')) { status = ctx.status?.() || status; statusAt = now; pressBar(); }
     if (released('zr') && barPress) releaseBar();
     // A: interact (Okay / Talk / Shop…), B: jump

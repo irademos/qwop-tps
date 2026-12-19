@@ -8211,6 +8211,8 @@ async function initCore(runtimeContext) {
     { id: 'settings', label: 'Settings', root: () => document.querySelector('#settings-overlay[aria-hidden="false"]') },
     { id: 'book', label: 'Town Book', root: () => (town?.isBookOpen() ? document.querySelector('.town-book-overlay:not(.hidden)') : null) },
     { id: 'townPanel', label: 'Menu', root: () => (town?.isActive() || story?.isActive() ? document.querySelector('.town-market:not(.hidden)') : null) },
+    { id: 'shop', label: 'Shop', root: () => document.querySelector('#merchant-overlay[aria-hidden="false"]') },
+    { id: 'start', label: 'Start', root: () => document.querySelector('#start-overlay:not(.hidden)') },
   ]);
   const PHONE_NAV_ACTIONS = { navUp: 'up', navDown: 'down', navLeft: 'left', navRight: 'right', navSelect: 'select', navExit: 'exit' };
   const _handlePhoneAction = (action) => {
@@ -8341,7 +8343,9 @@ async function initCore(runtimeContext) {
   };
   const _phoneControllerStatus = () => {
     // A menu on the game's screen: the phone's a d-pad (nav — its name) with Select / Exit
-    const menu = _uiNav.current();
+    // (not over the sword calibration popup: its Okay is the interact button — a controller's A —
+    // even with a menu such as the start screen behind it)
+    const menu = _isSwordCalibPromptOpen() ? null : _uiNav.current();
     if (menu) return { nav: menu.label };
     const status = _phoneControllerGearStatus();
     // (the phone's ⚙️ Settings, and 📖 the town book in Town)
@@ -8593,6 +8597,8 @@ async function initCore(runtimeContext) {
         action: (a) => _handlePhoneAction(a),
         joystick: (angle, force) => _applyRemoteJoystick(angle, force),
         look: (x, y) => _applyRemoteLook(x, y),
+        // The fishing reel up: either stick cranked round (radians) — as the phone's reel
+        reel: (radians) => { _phoneReel.pending += Math.min(20, radians); },
         setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
         recalibrate: () => window.phoneSwordRecalibrate?.(),
         // Settings → Sword Gyro → Controller Vibration (0…1, saved per device)
