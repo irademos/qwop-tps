@@ -1,4 +1,5 @@
 import { CAMERA_CONFIG_DEFAULTS } from './controls.js';
+import { isMouseSwordEnabled, setMouseSwordEnabled } from './virtualGyro.js';
 import {
   loadDraftRoutes, discardDraftRoutes, formatRoutes, isUsingDraftRoutes, setUsingDraftRoutes,
 } from '../map/stageRoutes.js';
@@ -831,7 +832,7 @@ function buildSwordGyroPanel() {
   padBtn.id = 'settings-swordgyro-controller';
   padBtn.type = 'button';
   const padHint = createElement('div', 'settings-muted');
-  const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer.';
+  const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer. No motion: hold L2 / ZL and move the right stick.';
   padHint.textContent = padHintText;
   const showPads = () => {
     const list = getContextValue('systems', 'gameController')?.describe?.() ?? [];
@@ -847,6 +848,19 @@ function buildSwordGyroPanel() {
     setTimeout(showPads, 3500);
   });
   padGroup.append(padBtn, padHint);
+
+  // No device on a computer: press on the game and drag to move the sword (virtualGyro.js)
+  const mouseGroup = createElement('div', 'settings-field');
+  const mouseLabel = createElement('label', 'settings-label', 'Mouse Drag Sword');
+  mouseLabel.setAttribute('for', 'settings-swordgyro-mouse');
+  const mouseToggle = createElement('input', 'settings-checkbox');
+  mouseToggle.id = 'settings-swordgyro-mouse';
+  mouseToggle.type = 'checkbox';
+  mouseToggle.checked = isMouseSwordEnabled();
+  mouseToggle.addEventListener('change', () => setMouseSwordEnabled(mouseToggle.checked));
+  const mouseHint = createElement('div', 'settings-muted');
+  mouseHint.textContent = 'With no phone or controller, click the game and drag to move the sword.';
+  mouseGroup.append(mouseLabel, mouseToggle, mouseHint);
   // (kept current while the panel's open)
   setInterval(() => { if (padGroup.isConnected && padGroup.offsetParent) showPads(); }, 1000);
 
@@ -879,6 +893,7 @@ function buildSwordGyroPanel() {
     recalGroup,
     qrGroup,
     padGroup,
+    mouseGroup,
     gyroSensSection,
     localSensField.field,
     phoneSensField.field,

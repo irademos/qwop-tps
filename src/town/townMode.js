@@ -1348,12 +1348,14 @@ export function createTownMode(ctx) {
     isIndoors: () => !!(T.active && (T.inRoom || T.jail)),
     // The phone's Block bar label while there's something to do (undefined: it stays Block; null:
     // interact, nothing to do — in the canoe, where Block means nothing)
-    interactLabel: () => (T.active && T.jobTalk.isOpen() ? T.jobTalk.choiceLabels()[0] ?? null
-      : T.active && T.acts.length ? T.acts[0].label : T.active && T.inCanoe() ? null : undefined),
+    interactLabel: () => (T.active && T.jobTalk.isOpen() ? T.selectedLabel()
+      : T.active && T.acts.length ? T.selectedLabel() : T.active && T.inCanoe() ? null : undefined),
     // Every option the phone controller lists — a talk's answers, else the interact buttons — and
     // picking one (townActs.js)
     interactOptions: () => (T.active ? T.interactOptions() : []),
     interactAt: (i) => (T.active ? T.interactAt(i) : false),
+    // The controller's ▲ ▼ over those options (townActs.js — selectOption)
+    selectOption: (delta) => (T.active ? T.selectOption(delta) : false),
     // (a talk open: its answers on the phone even with a weapon in hand)
     isTalkOpen: () => !!(T.active && T.jobTalk.isOpen()),
     // Whether the player can be on the flying broom (bootstrapGameApp.js / src/items/broom.js):

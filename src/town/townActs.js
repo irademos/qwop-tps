@@ -261,23 +261,52 @@ export function installTownActs(T, ctx) {
     // (a ringed gear button with no phone button named: the phone's matching one)
     const phone = hl?.phone ?? PHONE_FOR_GEAR[hl?.gear] ?? (lit === 0 ? 'interact' : null);
     ctx.setIntroHighlight?.(hl ? { gear: hl.gear ?? null, phone } : null);
-    const key = `${lit}#${T.acts.map((a) => `${a.key}|${a.label}`).join(',')}`;
+    // (the controller's ▲ ▼ arrow — selectOption: kept on the same act while the list changes round it)
+    const selKey = T.actSelKey ?? null;
+    let sel = selKey ? T.acts.findIndex((a) => a.key === selKey) : 0;
+    if (sel < 0) sel = 0;
+    T.actSel = sel;
+    T.actSelKey = T.acts[sel]?.key ?? null;
+    const key = `${lit}#${sel}#${T.acts.map((a) => `${a.key}|${a.label}`).join(',')}`;
     if (key === T.actsKey) return;
     T.actsKey = key;
     T.actsEl.replaceChildren(...T.acts.map((a, i) => {
-      const b = el('button', `${i > 0 ? 'ui-btn-secondary' : 'ui-btn'} town-act${i === lit ? ' tutorial-highlight' : ''}`, a.label);
+      const b = el('button', `${i > 0 ? 'ui-btn-secondary' : 'ui-btn'} town-act${i === lit ? ' tutorial-highlight' : ''}${i === sel && T.acts.length > 1 ? ' is-selected' : ''}`, a.label);
       b.type = 'button';
       b.addEventListener('click', () => { if (T.active) a.onClick(); });
       return b;
     }));
     T.actsEl.classList.toggle('hidden', !T.acts.length);
   };
+  // (E / Enter / the phone's interact / the controller's A: the selected option — the first one
+  // unless the controller's ▲ ▼ moved the arrow)
   const interact = () => {
-    if (T.active && T.jobTalk.pressFirst()) { T.actsAt = 0; return true; }
+    if (T.active && T.jobTalk.pressSelected()) { T.actsAt = 0; return true; }
     if (!T.active || !T.acts.length) return false;
-    T.acts[0].onClick();
+    const a = T.acts[T.actSel ?? 0] ?? T.acts[0];
+    T.actSelKey = null;
+    a.onClick();
     T.actsAt = 0;
     return true;
+  };
+  // The controller's ▲ ▼ over the options (a talk's answers, else the interact buttons): moves
+  // the arrow (body.pad-select shows it); interact() then picks the one it's on
+  const selectOption = (delta) => {
+    if (!T.active) return false;
+    document.body.classList.add('pad-select');
+    if (T.jobTalk.isOpen()) return T.jobTalk.moveSelection(delta);
+    const n = T.acts.length;
+    if (n < 2) return false;
+    T.actSel = (((T.actSel ?? 0) + delta) % n + n) % n;
+    T.actSelKey = T.acts[T.actSel].key;
+    refreshActs();
+    return true;
+  };
+  // The selected option's label (the phone's interact bar shows it)
+  const selectedLabel = () => {
+    if (!T.active) return null;
+    if (T.jobTalk.isOpen()) return T.jobTalk.selectedLabel();
+    return (T.acts[T.actSel ?? 0] ?? T.acts[0])?.label ?? null;
   };
   // The phone controller's list (phone-sword.html): the talk's answers while one's open, else the
   // interact buttons — every one of them, in order (the first is also the phone's interact bar)
@@ -291,6 +320,7 @@ export function installTownActs(T, ctx) {
     if (T.jobTalk.isOpen()) { T.jobTalk.pressAt(i); T.actsAt = 0; return true; }
     const a = T.acts[i];
     if (!a) return false;
+    T.actSelKey = null;
     a.onClick();
     T.actsAt = 0;
     return true;
@@ -310,6 +340,6 @@ export function installTownActs(T, ctx) {
   };
 
   Object.assign(T, {
-    clearAllTalk, clearTalk, endTalk, interact, interactAt, interactOptions, marketTalk, onKey, refreshActs, talkTo,
+    clearAllTalk, clearTalk, endTalk, interact, interactAt, interactOptions, marketTalk, onKey, refreshActs, selectOption, selectedLabel, talkTo,
   });
 }
