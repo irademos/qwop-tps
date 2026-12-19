@@ -5164,6 +5164,32 @@ body.mobile-block-bar .town-acts { bottom: calc(96px + env(safe-area-inset-botto
 }
 /* (the first day's goal: its button ringed like the tutorial's — townIntro.js introHighlight) */
 .town-act.tutorial-highlight { position: relative; }
+/* A controller's ▲ ▼ over the options (townActs.js selectOption / townJobs.js moveSelection — body.pad-select
+   once it's been used): an arrow over the one A picks */
+body.pad-select .town-act.is-selected,
+body.pad-select .town-talk-choice.is-selected {
+  position: relative;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+body.pad-select .town-act.is-selected::before,
+body.pad-select .town-talk-choice.is-selected::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  border: 8px solid transparent;
+  border-top: 10px solid var(--accent);
+  border-bottom: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+  animation: pad-select-bob 0.9s var(--ease) infinite alternate;
+  pointer-events: none;
+}
+@keyframes pad-select-bob {
+  from { transform: translate(-50%, -3px); }
+  to   { transform: translate(-50%, 0); }
+}
 /* Fishing (townFishing.js): which way the hooked fish swims, the reel's instruction, and a hint (which way to swipe) once the player's been getting it wrong, above the acts */
 .town-fishing {
   position: absolute;

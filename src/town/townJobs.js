@@ -31,6 +31,8 @@ export const MAX_ACTIVE_JOBS = 3;   // taken (active + done) at once
 export function createJobTalk(parent, { onEnd, mood, speak } = {}) {
   let model = null;
   let replying = false;
+  let sel = 0;          // the controller's ▲ ▼ arrow (moveSelection)
+  let choiceEls = [];
   const box = el('div', 'town-talk hidden');
   box.addEventListener('pointerdown', (e) => e.stopPropagation());
   parent.append(box);
@@ -61,8 +63,11 @@ export function createJobTalk(parent, { onEnd, mood, speak } = {}) {
     if (key) who.dataset.mood = key;
     line.append(who, document.createTextNode(m.text));
     const choices = el('div', 'town-talk-choices');
+    sel = 0;
+    choiceEls = [];
     for (const c of m.choices) {
-      const b = el('button', `town-talk-choice${c.primary ? ' is-primary' : ''}`, c.label);
+      const b = el('button', `town-talk-choice${c.primary ? ' is-primary' : ''}${choiceEls.length === 0 && m.choices.length > 1 ? ' is-selected' : ''}`, c.label);
+      choiceEls.push(b);
       b.type = 'button';
       b.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -87,6 +92,20 @@ export function createJobTalk(parent, { onEnd, mood, speak } = {}) {
       choose(model.choices[0]);
       return true;
     },
+    // (the controller: ▲ ▼ move the arrow over the answers, A picks the one it's on)
+    moveSelection: (delta) => {
+      const n = model?.choices.length ?? 0;
+      if (n < 2) return !!model;
+      sel = ((sel + delta) % n + n) % n;
+      choiceEls.forEach((b, i) => b.classList.toggle('is-selected', i === sel));
+      return true;
+    },
+    pressSelected: () => {
+      if (!model) return false;
+      choose(model.choices[sel] ?? model.choices[0]);
+      return true;
+    },
+    selectedLabel: () => (model ? (model.choices[sel] ?? model.choices[0])?.label ?? null : null),
     // (the phone controller lists every answer — phone-sword.html: their labels, and picking one)
     choiceLabels: () => (model ? model.choices.map((c) => c.label) : []),
     pressAt: (i) => {

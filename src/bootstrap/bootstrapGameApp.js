@@ -81,6 +81,7 @@ import { stageRoute, createPolyline } from '../map/stageRoutes.js';
 import { createDevRoam } from '../dev/devRoam.js';
 import { createCharacterChooser } from '../endless/characterChooser.js';
 import { createGyroHint } from '../controls/gyroHint.js';
+import { createVirtualGyro, installMouseDrag } from '../controls/virtualGyro.js';
 import { OAR_REST_SWING, OAR_REST_TILT, OAR_TIP_AT, oarGripPoint, oarStrokeDuration, oarStrokePose } from '../items/oar.js';
 import { CANOE_HALF_LENGTH, CANOE_HALF_WIDTH } from '../items/canoe.js';
 import { createBroomRide } from '../items/broom.js';
@@ -7441,7 +7442,26 @@ async function initCore(runtimeContext) {
 
   // ── Phone Sword: gyroscope receiver via PeerJS ─────────────────────────────
   // (controller: a game controller's gyro is the sword — _loadGameController)
-  window.phoneSwordGyro = { alpha: null, beta: null, gamma: null, connected: false, blocking: false, localDevice: false, controller: false };
+  // (virtual: 'pad' / 'mouse' — no motion sensor: a stick or a mouse drag moves the sword —
+  // src/controls/virtualGyro.js, _virtualGyro below)
+  window.phoneSwordGyro = { alpha: null, beta: null, gamma: null, connected: false, blocking: false, localDevice: false, controller: false, virtual: false };
+  // A real gyro is the sword (a phone link, Use This Device, a controller's motion) — not the virtual one
+  const _realGyroOwnsSword = () => {
+    const g = window.phoneSwordGyro;
+    return !!(g.localDevice || _phoneSwordConn?.open || (g.controller && _gameController?.hasGyro()));
+  };
+  const _realSwordConnected = () => !!window.phoneSwordGyro?.connected && !window.phoneSwordGyro.virtual;
+  // The virtual gyro (src/controls/virtualGyro.js): a controller with no gyro (L1 / L held +
+  // the right stick) or, on a computer with no device, a mouse drag on the game moves the sword /
+  // the gyro items. Driven each frame from _frameSwordGyro; a real gyro takes over from it.
+  const _virtualGyro = createVirtualGyro({
+    realGyro: _realGyroOwnsSword,
+    recalibrate: () => window.phoneSwordRecalibrate?.(),
+    // (a bow / shield / bomb being aimed: turn + tip, not a swing)
+    aimMode: () => !!playerControls && (pistol?.holder === playerControls || shield?.holder === playerControls || _bombAim.active),
+    onTakeOver: () => { phoneSwordConnectCalib?.classList.add('hidden'); },
+  });
+  setContextValue('systems', 'virtualGyro', _virtualGyro);
   // Calibration: these are the "neutral" angles subtracted from live readings
   // yawDrift (radians) = yaw correction learned by the auto-recentre in the gyro loop;
   // calibratedAt (s, performance.now) = time of the last manual calibration.
@@ -7479,6 +7499,7 @@ async function initCore(runtimeContext) {
   let _swordCalibratedAtMs = -Infinity;
   window.phoneSwordRecalibrate = () => {
     _swordCalibratedAtMs = performance.now();
+    _virtualGyro.resetPose(); // (the virtual gyro: back to its rest, which is the neutral)
     const g = window.phoneSwordGyro;
     if (g.alpha !== null) window.phoneSwordCalib.alpha = g.alpha;
     if (g.beta !== null) window.phoneSwordCalib.beta = g.beta;
@@ -7656,7 +7677,7 @@ async function initCore(runtimeContext) {
           ? 'You\'re offline, so a phone can\'t connect right now. You can still use this device as the sword.'
           : 'The phone link is still starting. You can use this device as the sword, or open this again in a moment for the QR code.';
       }
-      const connected = !!window.phoneSwordGyro?.connected;
+      const connected = _realSwordConnected();
       phoneSwordQrStatus.textContent = connected ? 'Sword connected' : 'No phone link';
       phoneSwordQrStatus.classList.toggle('connected', connected);
       phoneSwordQrModal.classList.remove('hidden');
@@ -7667,7 +7688,7 @@ async function initCore(runtimeContext) {
     phoneSwordQrUrl.style.display = '';
     phoneSwordQrCopy.style.display = '';
     if (phoneSwordQrDesc) phoneSwordQrDesc.textContent = _phoneSwordQrOpen ? PHONE_SWORD_QR_DESC : PHONE_SWORD_CHOICE_DESC;
-    if (!window.phoneSwordGyro?.connected && phoneSwordQrStatus.textContent === 'No phone link') {
+    if (!_realSwordConnected() && phoneSwordQrStatus.textContent === 'No phone link') {
       phoneSwordQrStatus.textContent = 'Waiting for phone…';
     }
     const phoneUrl = `${location.origin}/phone-sword.html?host=${encodeURIComponent(peerId)}`;
@@ -7712,14 +7733,14 @@ async function initCore(runtimeContext) {
   // without the QR code, so this device can still be picked as the sword
   const PHONE_SWORD_NO_LINK_POPUP_MS = 8000;
   setTimeout(() => {
-    if (_phoneSwordQrAutoShown || _phoneSwordPeerId || window.phoneSwordGyro?.connected) return;
+    if (_phoneSwordQrAutoShown || _phoneSwordPeerId || _realSwordConnected()) return;
     autoShowPhoneSwordQr(null);
   }, PHONE_SWORD_NO_LINK_POPUP_MS);
   // Settings → Sword Gyro → "Show Phone QR Code": bring the connection popup back on demand
   // (to connect a phone that dropped, or a different one). Without a phone link (offline) it
   // opens without the QR code, so "Use This Device" is still there.
   window.phoneSwordShowQr = () => {
-    const connected = !!window.phoneSwordGyro?.connected;
+    const connected = _realSwordConnected();
     phoneSwordQrStatus.textContent = connected ? 'Phone connected — scan to switch phones' : 'Waiting for phone…';
     phoneSwordQrStatus.classList.toggle('connected', connected);
     void showPhoneSwordQr(_phoneSwordPeerId, true);
@@ -7901,13 +7922,14 @@ async function initCore(runtimeContext) {
   // (calibrated within this long: no popup)
   const SWORD_CALIB_FRESH_MS = 60000;
   const _requireSwordCalibration = (then) => {
-    if (!phoneSwordConnectCalib || performance.now() - _swordCalibratedAtMs < SWORD_CALIB_FRESH_MS) { then(); return; }
+    if (!phoneSwordConnectCalib || window.phoneSwordGyro?.virtual
+      || performance.now() - _swordCalibratedAtMs < SWORD_CALIB_FRESH_MS) { then(); return; }
     _connectCalibThen = then;
     phoneSwordConnectCalib.classList.remove('hidden');
   };
   // Start of every Multiplayer duel / battle: always ask (the game doesn't wait on it)
   const _promptSwordCalibration = () => {
-    if (!phoneSwordConnectCalib || _connectCalibThen) return;
+    if (!phoneSwordConnectCalib || _connectCalibThen || window.phoneSwordGyro?.virtual) return;
     phoneSwordConnectCalib.classList.remove('hidden');
   };
   const _isSwordCalibPromptOpen = () => !!phoneSwordConnectCalib && !phoneSwordConnectCalib.classList.contains('hidden');
@@ -7916,7 +7938,7 @@ async function initCore(runtimeContext) {
   // (the game doesn't wait on it)
   const GYRO_ITEM_CALIB_FRESH_MS = 90000;
   _gyroItemCalibPrompt = () => {
-    if (!window.phoneSwordGyro?.connected) return;
+    if (!window.phoneSwordGyro?.connected || window.phoneSwordGyro.virtual) return;
     if (performance.now() - _swordCalibratedAtMs < GYRO_ITEM_CALIB_FRESH_MS) return;
     _promptSwordCalibration();
   };
@@ -8214,6 +8236,14 @@ async function initCore(runtimeContext) {
       else if (town?.isActive()) town.interact();
       else if (seaStart?.isActive()) seaStart.interact();
       else if (story?.isActive()) story.interact();
+      return;
+    }
+    if (action === 'optPrev' || action === 'optNext') {
+      // A controller's ▲ ▼ over the options on screen (Town / Story): the arrow moves, A picks
+      if (_gamePaused) return;
+      const d = action === 'optPrev' ? -1 : 1;
+      if (town?.isActive()) town.selectOption(d);
+      else if (story?.isActive()) story.selectOption(d);
       return;
     }
     if (action.startsWith('option:')) {
@@ -8563,6 +8593,11 @@ async function initCore(runtimeContext) {
         look: (x, y) => _applyRemoteLook(x, y),
         setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
         recalibrate: () => window.phoneSwordRecalibrate?.(),
+        // No gyro on the controller (and no phone / this device): L1 / L held + the right stick
+        // moves the sword (the virtual gyro — src/controls/virtualGyro.js)
+        otherGyro: () => !!(window.phoneSwordGyro.localDevice || _phoneSwordConn?.open),
+        virtualStick: (x, y) => _virtualGyro.set('pad', x, y, true),
+        virtualRelease: () => _virtualGyro.release('pad'),
         setGyro: (alpha, beta, gamma) => {
           const g = window.phoneSwordGyro;
           if (g.localDevice || _phoneSwordConn?.open) return;
@@ -8617,6 +8652,64 @@ async function initCore(runtimeContext) {
     if (_controllerCalibDesc && !_gameControllerOwnsGyro()) _controllerCalibDesc.innerHTML = _controllerCalibDescPhone;
   };
   _controllerBtn?.addEventListener('click', () => { void _connectGameController(); });
+  // Use This Device: touch and hold the player on screen → the calibration popup (hold the phone
+  // straight up, Okay). Held still LONG_PRESS_CALIB_MS within LONG_PRESS_CALIB_SLOP_PX, on the
+  // player's screen box (feet to head, projected).
+  const LONG_PRESS_CALIB_MS = 550;
+  const LONG_PRESS_CALIB_SLOP_PX = 14;
+  const _longPressV = new THREE.Vector3();
+  let _longPress = null; // { id, x, y, timer }
+  const _touchOnPlayer = (x, y) => {
+    if (!playerModel) return false;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const toScreen = (dy) => {
+      _longPressV.copy(playerModel.position);
+      _longPressV.y += dy;
+      _longPressV.project(camera);
+      if (_longPressV.z > 1) return null; // behind the camera
+      return { x: rect.left + (_longPressV.x + 1) / 2 * rect.width, y: rect.top + (1 - _longPressV.y) / 2 * rect.height };
+    };
+    const feet = toScreen(0), head = toScreen(1.8);
+    if (!feet || !head) return false;
+    const h = Math.max(60, Math.abs(feet.y - head.y));
+    const halfW = Math.max(40, h * 0.35);
+    const cx = (feet.x + head.x) / 2;
+    return x >= cx - halfW && x <= cx + halfW && y >= Math.min(feet.y, head.y) - 20 && y <= Math.max(feet.y, head.y) + 20;
+  };
+  const _cancelLongPress = () => { if (_longPress) { clearTimeout(_longPress.timer); _longPress = null; } };
+  renderer.domElement.addEventListener('touchstart', (e) => {
+    _cancelLongPress();
+    const g = window.phoneSwordGyro;
+    if (e.touches.length !== 1 || !g?.localDevice || !g.connected || _gamePaused || _isSwordCalibPromptOpen()
+      || !startOverlay?.classList.contains('hidden')) return;
+    const t = e.changedTouches[0];
+    if (!_touchOnPlayer(t.clientX, t.clientY)) return;
+    _longPress = {
+      id: t.identifier, x: t.clientX, y: t.clientY,
+      timer: setTimeout(() => {
+        _longPress = null;
+        if (!window.phoneSwordGyro?.localDevice || _isSwordCalibPromptOpen()) return;
+        try { navigator.vibrate?.(30); } catch (_) { /* ignore */ }
+        _promptSwordCalibration();
+      }, LONG_PRESS_CALIB_MS),
+    };
+  }, { passive: true });
+  renderer.domElement.addEventListener('touchmove', (e) => {
+    if (!_longPress) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === _longPress.id && Math.hypot(t.clientX - _longPress.x, t.clientY - _longPress.y) > LONG_PRESS_CALIB_SLOP_PX) _cancelLongPress();
+    }
+  }, { passive: true });
+  renderer.domElement.addEventListener('touchend', _cancelLongPress, { passive: true });
+  renderer.domElement.addEventListener('touchcancel', _cancelLongPress, { passive: true });
+
+  // A computer with no device: press on the game and drag to move the sword (the virtual gyro;
+  // Settings → Sword Gyro → Mouse Drag Sword)
+  installMouseDrag(_virtualGyro, {
+    target: renderer.domElement,
+    allowed: () => !_realGyroOwnsSword() && !!startOverlay?.classList.contains('hidden') && !_gamePaused
+      && !!playerControls?.enabled && !playerControls.isMobile,
+  });
   window.addEventListener('gamepadconnected', () => { void _loadGameController(); }, { once: true });
   if (Array.from(navigator.getGamepads?.() || []).some(Boolean)) void _loadGameController();
   navigator.hid?.getDevices?.().then((list) => { if (list.length) void _loadGameController(); }).catch(() => {});
@@ -8716,7 +8809,7 @@ async function initCore(runtimeContext) {
             void showPhoneSwordQr(openId); // the no-link popup is up: give it its QR code
           } else if (!_phoneSwordQrAutoShown) {
             _autoConnectTimer = setTimeout(() => {
-              if (!window.phoneSwordGyro.connected) {
+              if (!_realSwordConnected()) {
                 autoShowPhoneSwordQr(openId);
               }
             }, 3000);
@@ -13209,7 +13302,7 @@ async function initCore(runtimeContext) {
   const _gyroHintFrame = (dt) => {
     const g = window.phoneSwordGyro;
     let what = null;
-    if (g?.connected && Number.isFinite(g.beta) && Number.isFinite(g.gamma)
+    if (g?.connected && !g.virtual && Number.isFinite(g.beta) && Number.isFinite(g.gamma)
       && startOverlay?.classList.contains('hidden') && !playerDead
       && !_isSwordCalibPromptOpen() && !bossTalk.isOpen() && !village?.isOpen() && !town?.isTalking?.()
       && !_bowDraw.active && !_bombAim.active && !document.body.classList.contains('story-cut')
@@ -13319,7 +13412,7 @@ async function initCore(runtimeContext) {
   arcadeOverlay.setModeHandler((gameMode) => {
     if (_phoneSwordQrDeferred) {
       _phoneSwordQrDeferred = false;
-      if (!window.phoneSwordGyro?.connected) void showPhoneSwordQr(_phoneSwordPeerId, false);
+      if (!_realSwordConnected()) void showPhoneSwordQr(_phoneSwordPeerId, false);
     }
     if (gameMode !== 'multiplayer') {
       matchMode?.exit();
@@ -13501,6 +13594,8 @@ async function initCore(runtimeContext) {
 
   // (animate) The phone sword: the gyro's pose onto the held item
   function _frameSwordGyro() {
+    // (the stick / mouse drag's pose first — src/controls/virtualGyro.js)
+    _virtualGyro.update();
     // Phone Sword: read gyro quaternion and apply directly (no swing exaggeration).
     // Hit detection is now sweep-based with sword-vs-sword collision (see below).
     if (window.phoneSwordGyro?.connected) {

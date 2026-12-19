@@ -253,7 +253,7 @@ export function createStoryMode(ctx) {
     const def = TALKS[who]?.[key];
     if (def) say(typeof def === 'function' ? def(view()) : def);
   };
-  const talkAdvance = () => { talkBox.pressFirst(); };
+  const talkAdvance = () => { talkBox.pressSelected(); }; // (the first answer, unless the controller's ▲ ▼ moved the arrow)
   let cawAt = 0;
   const playCaw = () => {
     if (simT < cawAt) return;
@@ -721,6 +721,8 @@ export function createStoryMode(ctx) {
   // ── The acts (Town's: up to 3 buttons bottom centre, the first on E / Enter / the phone's interact) ──
   let acts = [];
   let actsKey = '';
+  let actSelKey = null; // the controller's ▲ ▼ arrow over the acts (selectOption)
+  const selectedAct = () => acts.find((a) => a.key === actSelKey) ?? acts[0];
   let lobbyOfferUntil = 0;     // after "To be continued…": Back to Lobby among the acts a while
   const computeActs = () => {
     if (cut || ending || talker.isOpen()) return [];
@@ -777,11 +779,12 @@ export function createStoryMode(ctx) {
     const hl = stepHighlight();
     const lit = hl?.act ? acts.findIndex((a) => a.key === hl.act) : -1;
     ctx.setHighlight?.(hl ? { gear: hl.gear ?? null, phone: PHONE_FOR_GEAR[hl.gear] ?? (lit === 0 ? 'interact' : null) } : null);
-    const key = `${lit}#${acts.map((a) => `${a.key}|${a.label}`).join(',')}`;
+    const sel = Math.max(0, acts.indexOf(selectedAct()));
+    const key = `${lit}#${sel}#${acts.map((a) => `${a.key}|${a.label}`).join(',')}`;
     if (key === actsKey) return;
     actsKey = key;
     actsEl.replaceChildren(...acts.map((a, i) => {
-      const b = el('button', `${i > 0 ? 'ui-btn-secondary' : 'ui-btn'} town-act${i === lit ? ' tutorial-highlight' : ''}`, a.label);
+      const b = el('button', `${i > 0 ? 'ui-btn-secondary' : 'ui-btn'} town-act${i === lit ? ' tutorial-highlight' : ''}${i === sel && acts.length > 1 ? ' is-selected' : ''}`, a.label);
       b.type = 'button';
       b.addEventListener('click', (e) => { e.stopPropagation(); if (active) { a.run(); actAt = 0; } });
       return b;
@@ -793,7 +796,8 @@ export function createStoryMode(ctx) {
     if (e.target?.closest?.('input, textarea, select')) return;
     if (document.body.classList.contains('settings-open')) return;
     if (talker.isOpen()) { e.preventDefault(); talkAdvance(); return; }
-    if (acts[0]) { e.preventDefault(); acts[0].run(); actAt = 0; }
+    const a = selectedAct();
+    if (a) { e.preventDefault(); actSelKey = null; a.run(); actAt = 0; }
   };
 
   // ── The Crow ──
@@ -1324,13 +1328,26 @@ export function createStoryMode(ctx) {
     // The phone's Block bar as an interact button (null: nothing to do)
     interactLabel: () => {
       if (!active) return null;
-      if (talker.isOpen()) return talker.firstLabel();
-      return acts[0]?.label ?? null;
+      if (talker.isOpen()) return talkBox.selectedLabel() ?? talker.firstLabel();
+      return selectedAct()?.label ?? null;
     },
     interact: () => {
       if (!active) return;
-      if (talker.isOpen()) talkAdvance();
-      else if (acts[0]) { acts[0].run(); actAt = 0; }
+      if (talker.isOpen()) { talkAdvance(); return; }
+      const a = selectedAct();
+      if (a) { actSelKey = null; a.run(); actAt = 0; }
+    },
+    // The controller's ▲ ▼ over the options (the talk's answers, else the acts)
+    selectOption: (delta) => {
+      if (!active) return false;
+      document.body.classList.add('pad-select');
+      if (talker.isOpen()) return talkBox.moveSelection(delta);
+      const n = acts.length;
+      if (n < 2) return false;
+      const i = Math.max(0, acts.indexOf(selectedAct()));
+      actSelKey = acts[((i + delta) % n + n) % n].key;
+      refreshActs();
+      return true;
     },
     // The phone controller's list: the talk's answers while it's open, else every act
     interactOptions: () => (!active ? [] : talker.isOpen() ? talkBox.choiceLabels() : acts.map((a) => a.label)),
@@ -1339,6 +1356,7 @@ export function createStoryMode(ctx) {
       if (talker.isOpen()) return talkBox.pressAt(i);
       const a = acts[i];
       if (!a) return false;
+      actSelKey = null;
       a.run();
       actAt = 0;
       return true;
