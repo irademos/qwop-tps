@@ -27,9 +27,15 @@ const HID_FILTERS = [
   { usagePage: 0x01, usage: 0x05 },
 ];
 const NEUTRAL_RUMBLE = [0x00, 0x01, 0x40, 0x40];
-// Factory-calibrated sensitivities (±2000 dps, ±8 G)
+// Nominal sensitivities (±2000 dps, ±8 G) — replaced per axis by the controller's own factory
+// calibration (SPI flash 0x6020, user calibration at 0x8026 — readImuCal) when it answers: each
+// unit's gyro scale is a little off and its zero-rate offset large enough that, uncorrected,
+// the heading drifts until the bias learner below catches up
 const GYRO_RAD_PER_LSB = (0.070 * Math.PI) / 180;
 const ACCEL_G_PER_LSB = 0.000244;
+const SPI_IMU_FACTORY = 0x6020;   // 24 bytes: accel origin / sensitivity, gyro origin / sensitivity (int16 LE ×3 each)
+const SPI_IMU_USER = 0x8026;      // 26 bytes: magic 0xA1B2, then the same (only the origins are used — as SDL does)
+const SPI_REPLY_MS = 350;
 const NO_IMU_AFTER_MS = 2500;   // no motion data this long after opening: no gyro (sticks / buttons only)
 
 // ── Sensor fusion ────────────────────────────────────────────────────────────
@@ -58,7 +64,11 @@ const encodeRumble = (hiHz, loHz, amp) => {
   const lfAmp = Math.floor(encA / 2) + 0x40;
   return [hf & 0xff, (hfAmp + ((hf >>> 8) & 0xff)) & 0xff, (lf + ((lfAmp >>> 8) & 0xff)) & 0xff, lfAmp & 0xff];
 };
-const RUMBLE_ON = encodeRumble(320, 160, 0.75);
+// Rumble strength per buzz level (1 hit / block, 2 kill, 3 a bomb nearby) — a Joy-Con's motor
+// is far stronger in the hand than a phone's buzz, so these stay low; × Settings → Controller
+// Vibration (ctx.rumbleScale, 0…1)
+const RUMBLE_AMP = [0, 0.16, 0.24, 0.38];
+const RUMBLE_HI_HZ = 220, RUMBLE_LO_HZ = 140;
 
 const unpackStick = (d, o) => ({ x: d[o] | ((d[o + 1] & 0x0f) << 8), y: (d[o + 1] >> 4) | (d[o + 2] << 4) });
 
@@ -161,7 +171,10 @@ const createSwitchDevice = (device, onUpdate) => {
     stickR: makeStickCal(),
     sticks: { lx: 0, ly: 0, rx: 0, ry: 0 },
     rumbleTimer: null,
+    // IMU calibration (per axis, the controller's own axes): rad/s per LSB, zero-rate offset, G per LSB
+    cal: { gScale: [GYRO_RAD_PER_LSB, GYRO_RAD_PER_LSB, GYRO_RAD_PER_LSB], gOff: [0, 0, 0], aScale: [ACCEL_G_PER_LSB, ACCEL_G_PER_LSB, ACCEL_G_PER_LSB], factory: false },
   };
+  const replyWaiters = new Set(); // subcommand replies (report 0x21) waited on
   const scratch = { a: [0, 0, 0], g: [0, 0, 0], pa: [0, 0, 0], pg: [0, 0, 0], up: [0, 0, 1], qi: [1, 0, 0, 0] };
 
   const send = async (reportId, bytes) => {
@@ -219,7 +232,55 @@ const createSwitchDevice = (device, onUpdate) => {
     qNormalize(q);
   };
 
+  // SPI flash read (subcommand 0x10) → the bytes, or null if no answer (a clone)
+  const readSpi = (addr, len) => new Promise((resolve) => {
+    const w = (d) => {
+      // (reply without the report id: [12] ack, [13] subcommand, [14..17] address, [18] length, [19..] data)
+      if (d.length < 19 + len || d[13] !== 0x10) return;
+      if ((d[14] | (d[15] << 8) | (d[16] << 16) | (d[17] << 24)) !== addr) return;
+      clearTimeout(timer);
+      replyWaiters.delete(w);
+      resolve(d.slice(19, 19 + len));
+    };
+    const timer = setTimeout(() => { replyWaiters.delete(w); resolve(null); }, SPI_REPLY_MS);
+    replyWaiters.add(w);
+    void subcommand(0x10, [addr & 0xff, (addr >> 8) & 0xff, (addr >> 16) & 0xff, (addr >>> 24) & 0xff, len]);
+  });
+  // Factory (+ user) IMU calibration → st.cal (SDL's formulas: scale = 936 dps / (sens − origin),
+  // 4 G / (sens − origin); the gyro origin is its zero-rate offset)
+  const readImuCal = async () => {
+    const fac = (await readSpi(SPI_IMU_FACTORY, 24)) || (await readSpi(SPI_IMU_FACTORY, 24));
+    if (!fac) return;
+    const i16 = (b, o) => { const v = b[o] | (b[o + 1] << 8); return v > 0x7fff ? v - 0x10000 : v; };
+    const aOrig = [i16(fac, 0), i16(fac, 2), i16(fac, 4)];
+    const aSens = [i16(fac, 6), i16(fac, 8), i16(fac, 10)];
+    const gOrig = [i16(fac, 12), i16(fac, 14), i16(fac, 16)];
+    const gSens = [i16(fac, 18), i16(fac, 20), i16(fac, 22)];
+    const usr = await readSpi(SPI_IMU_USER, 26);
+    if (usr && (usr[0] | (usr[1] << 8)) === 0xa1b2) {
+      for (let i = 0; i < 3; i++) { aOrig[i] = i16(usr, 2 + i * 2); gOrig[i] = i16(usr, 14 + i * 2); }
+    }
+    const cal = st.cal;
+    for (let i = 0; i < 3; i++) {
+      const gd = gSens[i] - gOrig[i], ad = aSens[i] - aOrig[i];
+      // (blank or nonsense flash: keep the nominal values for that axis)
+      if (gd > 9000 && gd < 18000 && Math.abs(gOrig[i]) < 1500) {
+        cal.gScale[i] = ((936 / gd) * Math.PI) / 180;
+        cal.gOff[i] = gOrig[i];
+        cal.factory = true;
+      }
+      if (ad > 10000 && ad < 24000) cal.aScale[i] = 4 / ad;
+    }
+  };
+
   const onReport = (e) => {
+    if (e.reportId === 0x21) {
+      if (replyWaiters.size) {
+        const r = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
+        for (const w of Array.from(replyWaiters)) w(r);
+      }
+      return;
+    }
     if (e.reportId !== 0x30) return;
     const d = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength);
     if (d.length < 48) return;
@@ -237,14 +298,15 @@ const createSwitchDevice = (device, onUpdate) => {
     }
     st.lastReportAt = now;
     const view = new DataView(d.buffer, d.byteOffset, d.byteLength);
+    const { gScale, gOff, aScale } = st.cal;
     let any = false;
     for (let s = 0; s < 3; s++) {
       const o = 12 + s * 12;
       for (let i = 0; i < 3; i++) {
         const ar = view.getInt16(o + i * 2, true), gr = view.getInt16(o + 6 + i * 2, true);
         if (ar || gr) any = true;
-        scratch.a[i] = ar * ACCEL_G_PER_LSB;
-        scratch.g[i] = gr * GYRO_RAD_PER_LSB;
+        scratch.a[i] = ar * aScale[i];
+        scratch.g[i] = (gr - gOff[i]) * gScale[i];
       }
       if (!any) continue;
       toPhoneFrame(kind, scratch.a, scratch.pa);
@@ -264,6 +326,7 @@ const createSwitchDevice = (device, onUpdate) => {
     await send(0x80, [0x02]);
     await send(0x80, [0x04]);
     await subcommand(0x03, [0x30]); await wait(40);   // full report mode
+    await readImuCal();                               // (before the IMU is on: no fusion on nominal values)
     await subcommand(0x40, [0x01]); await wait(40);   // IMU on
     await subcommand(0x48, [0x01]); await wait(40);   // vibration on
     await subcommand(0x30, [kind === 'joyconR' ? 0x02 : 0x01]); // player light
@@ -278,18 +341,20 @@ const createSwitchDevice = (device, onUpdate) => {
   const close = async () => {
     st.open = false;
     clearTimeout(st.rumbleTimer);
+    replyWaiters.clear();
     device.removeEventListener('inputreport', onReport);
     try { await device.close(); } catch (_) { /* gone already */ }
   };
-  // pattern: ms on / off / on… (like navigator.vibrate)
-  const rumble = (pattern) => {
-    if (!st.open) return;
+  // pattern: ms on / off / on… (like navigator.vibrate); amp 0…1 (0: none)
+  const rumble = (pattern, amp) => {
+    if (!st.open || !(amp > 0)) return;
     clearTimeout(st.rumbleTimer);
+    const on = encodeRumble(RUMBLE_HI_HZ, RUMBLE_LO_HZ, amp);
     let i = 0;
     const step = () => {
       if (!st.open) return;
       if (i >= pattern.length) { void sendRumble(NEUTRAL_RUMBLE); return; }
-      void sendRumble(i % 2 === 0 ? RUMBLE_ON : NEUTRAL_RUMBLE);
+      void sendRumble(i % 2 === 0 ? on : NEUTRAL_RUMBLE);
       st.rumbleTimer = setTimeout(step, Math.max(10, pattern[i++]));
     };
     step();
@@ -374,9 +439,10 @@ export function createGameController(ctx) {
       if (!best || GYRO_PRIORITY[sw.st.kind] < GYRO_PRIORITY[best.st.kind]) best = sw;
     }
     if (best !== gyroSource) {
-      const had = !!gyroSource;
       gyroSource = best;
-      ctx.gyroAttached?.(!!best, !had && !!best);
+      // (a different controller is the sword now — the first one, or a Joy-Con (R) added to an
+      // (L): its pose isn't the old one's, so it's calibrated afresh)
+      ctx.gyroAttached?.(!!best, !!best);
       emit();
     }
   };
@@ -386,11 +452,28 @@ export function createGameController(ctx) {
     if (gyroSource?.st === st) ctx.setGyro?.(st.orient.alpha, st.orient.beta, st.orient.gamma);
   }
 
+  // One Joy-Con connected without its partner: the one to add ('joyconL' / 'joyconR'), else
+  // null. (The browser's picker takes one device at a time, and each Joy-Con is its own
+  // Bluetooth device — so the pair is connected in two goes.)
+  const partnerNeeded = () => {
+    let l = false, r = false, other = false;
+    for (const sw of devices.values()) {
+      if (!sw.st.open) continue;
+      if (sw.st.kind === 'joyconL') l = true;
+      else if (sw.st.kind === 'joyconR') r = true;
+      else other = true;
+    }
+    if (other || l === r) return null;
+    return l ? 'joyconR' : 'joyconL';
+  };
   const connectHid = async () => {
     if (!gameControllerHidSupported()) return { ok: false, reason: 'unsupported' };
+    const partner = partnerNeeded();
     let picked;
     try {
-      picked = await navigator.hid.requestDevice({ filters: HID_FILTERS });
+      picked = await navigator.hid.requestDevice({
+        filters: partner ? [{ vendorId: NINTENDO_VID, productId: partner === 'joyconR' ? PID_JOYCON_R : PID_JOYCON_L }] : HID_FILTERS,
+      });
     } catch (err) {
       return { ok: false, reason: 'cancelled' };
     }
@@ -590,14 +673,18 @@ export function createGameController(ctx) {
   function ensureLoop() {
     if (!rafId) rafId = requestAnimationFrame(tick);
   }
-  if (gamepads().length) ensureLoop();
+  // (a pad already there when this loaded — its gamepadconnected is what loaded it: tell the UI)
+  if (gamepads().length) { ensureLoop(); setTimeout(emit, 0); }
 
   const recalibrate = () => ctx.recalibrate?.();
 
-  // A buzz on the controller holding the sword (or every open one)
-  const rumble = (pattern) => {
-    if (gyroSource) { gyroSource.rumble(pattern); return; }
-    for (const sw of devices.values()) sw.rumble(pattern);
+  // A buzz on the controller holding the sword (or every open one); level 1…3 (PHONE_BUZZ's)
+  const rumble = (pattern, level = 1) => {
+    const scale = Math.max(0, Math.min(1, ctx.rumbleScale?.() ?? 1));
+    const amp = (RUMBLE_AMP[Math.max(1, Math.min(3, level | 0))] ?? RUMBLE_AMP[1]) * scale;
+    if (!(amp > 0.03)) return; // (Settings → Controller Vibration at / near 0: off)
+    if (gyroSource) { gyroSource.rumble(pattern, amp); return; }
+    for (const sw of devices.values()) sw.rumble(pattern, amp);
   };
 
   // What's connected, for the settings panel / popup
@@ -618,6 +705,8 @@ export function createGameController(ctx) {
 
   return {
     connectHid,
+    // (a lone Joy-Con: the label of the one to add — 'Joy-Con (R)' — else null)
+    partnerNeeded: () => { const p = partnerNeeded(); return p ? KIND_LABEL[p] : null; },
     hidSupported: gameControllerHidSupported(),
     hasGyro: () => !!gyroSource,
     // (no gyro: L / L1 + the right stick is moving the sword now)

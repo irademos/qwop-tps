@@ -7723,6 +7723,8 @@ async function initCore(runtimeContext) {
     _phoneSwordQrAutoShown = true;
     if (peerId) _phoneSwordPeerId = peerId;
     if (!PHONE_SWORD_AUTO_POPUP) return;
+    // (a game controller's already connected — with or without motion: no need to ask)
+    if (_gameController?.describe().length) return;
     if (!startOverlay.classList.contains('hidden')) {
       _phoneSwordQrDeferred = true;
       return;
@@ -8500,7 +8502,7 @@ async function initCore(runtimeContext) {
     if (toPhone) {
       try { _phoneSwordConn.send({ type: 'buzz', pattern: b.pattern }); } catch (_) { /* ignore */ }
     } else if (pad) {
-      _gameController.rumble(b.pattern);
+      _gameController.rumble(b.pattern, b.level);
     } else {
       try { navigator.vibrate(b.pattern); } catch (_) { /* ignore */ }
     }
@@ -8593,6 +8595,8 @@ async function initCore(runtimeContext) {
         look: (x, y) => _applyRemoteLook(x, y),
         setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
         recalibrate: () => window.phoneSwordRecalibrate?.(),
+        // Settings → Sword Gyro → Controller Vibration (0…1, saved per device)
+        rumbleScale: () => _padRumbleScale(),
         // No gyro on the controller (and no phone / this device): L1 / L held + the right stick
         // moves the sword (the virtual gyro — src/controls/virtualGyro.js)
         otherGyro: () => !!(window.phoneSwordGyro.localDevice || _phoneSwordConn?.open),
@@ -8642,16 +8646,55 @@ async function initCore(runtimeContext) {
     return gc.connectHid();
   };
   setContextValue('systems', 'connectGameController', _connectGameController);
-  // The popup's Connect Controller button shows what's connected
+  // Controller rumble strength (Settings → Sword Gyro → Controller Vibration), 0…1
+  const PAD_RUMBLE_KEY = 'sq:padRumble';
+  let _padRumble = null;
+  const _padRumbleScale = () => {
+    if (_padRumble === null) {
+      let v = NaN;
+      try { const raw = localStorage.getItem(PAD_RUMBLE_KEY); if (raw !== null) v = parseFloat(raw); } catch (_) { /* no storage */ }
+      _padRumble = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+    }
+    return _padRumble;
+  };
+  setContextValue('systems', 'padRumble', {
+    get: _padRumbleScale,
+    set: (v) => {
+      _padRumble = Math.max(0, Math.min(1, Number(v) || 0));
+      try { localStorage.setItem(PAD_RUMBLE_KEY, String(_padRumble)); } catch (_) { /* no storage */ }
+    },
+    test: () => _gameController?.rumble([60], 2),
+  });
+  // The popup's Connect Controller button shows what's connected — or, with one Joy-Con on its
+  // own, offers its partner (the browser's picker takes one at a time, and each Joy-Con is its
+  // own Bluetooth device). The calibration popup offers the partner too, since connecting the
+  // first one puts it up in place of this popup.
   const _controllerBtn = document.getElementById('phone-sword-connect-controller');
+  const _controllerPairBtn = document.getElementById('phone-sword-connect-calib-pair');
+  let _controllerCount = 0;
   const _refreshControllerUi = () => {
     const list = _gameController?.describe() ?? [];
     const sword = list.find((d) => d.sword);
-    if (_controllerBtn) _controllerBtn.textContent = sword ? `${sword.name} connected` : 'Connect Controller';
+    const partner = _gameController?.partnerNeeded?.() ?? null;
+    if (_controllerBtn) {
+      _controllerBtn.textContent = partner ? `Add ${partner}` : sword ? `${sword.name} connected` : 'Connect Controller';
+    }
+    if (_controllerPairBtn) {
+      _controllerPairBtn.textContent = partner ? `Add ${partner}` : '';
+      _controllerPairBtn.classList.toggle('hidden', !partner || !_gameControllerOwnsGyro());
+    }
     // (the calibration popup reads "phone" again once the phone / this device is the sword)
     if (_controllerCalibDesc && !_gameControllerOwnsGyro()) _controllerCalibDesc.innerHTML = _controllerCalibDescPhone;
+    // A controller just came (any kind, motion or not): the connect popup's done its job — one
+    // with motion brings up the calibration popup instead (gyroAttached); one without plays with
+    // L / L1 + the right stick, nothing to calibrate
+    if (list.length > _controllerCount && !phoneSwordQrModal.classList.contains('hidden')) {
+      phoneSwordQrModal.classList.add('hidden');
+    }
+    _controllerCount = list.length;
   };
   _controllerBtn?.addEventListener('click', () => { void _connectGameController(); });
+  _controllerPairBtn?.addEventListener('click', () => { void _connectGameController(); });
   // Use This Device: touch and hold the player on screen → the calibration popup (hold the phone
   // straight up, Okay). Held still LONG_PRESS_CALIB_MS within LONG_PRESS_CALIB_SLOP_PX, on the
   // player's screen box (feet to head, projected).
@@ -13412,7 +13455,7 @@ async function initCore(runtimeContext) {
   arcadeOverlay.setModeHandler((gameMode) => {
     if (_phoneSwordQrDeferred) {
       _phoneSwordQrDeferred = false;
-      if (!_realSwordConnected()) void showPhoneSwordQr(_phoneSwordPeerId, false);
+      if (!_realSwordConnected() && !_gameController?.describe().length) void showPhoneSwordQr(_phoneSwordPeerId, false);
     }
     if (gameMode !== 'multiplayer') {
       matchMode?.exit();
