@@ -3,6 +3,7 @@ import {
   loadDraftRoutes, discardDraftRoutes, formatRoutes, isUsingDraftRoutes, setUsingDraftRoutes,
 } from '../map/stageRoutes.js';
 import { clearCacheAndReload } from '../core/appUpdate.js';
+import { getContextValue } from '../core/appContext.js';
 import { isHitFeelEnabled, setHitFeelEnabled } from '../combat/hitFeel.js';
 const TAB_KEY = 'settings:lastTab';
 // Retro Pixels slider stops: pixels across the 3D view's shorter side (0 = off) — left to right
@@ -823,6 +824,32 @@ function buildSwordGyroPanel() {
   qrHint.textContent = 'Shows the QR code again so you can connect (or reconnect) your phone as the sword.';
   qrGroup.append(qrBtn, qrHint);
 
+  // A Switch controller's gyro as the sword (WebHID), or any gamepad's sticks / buttons
+  // (src/controls/gameController.js — loaded and connected by bootstrapGameApp.js)
+  const padGroup = createElement('div', 'settings-field');
+  const padBtn = createElement('button', 'settings-button settings-button-secondary', 'Connect Controller');
+  padBtn.id = 'settings-swordgyro-controller';
+  padBtn.type = 'button';
+  const padHint = createElement('div', 'settings-muted');
+  const padHintText = 'A Joy-Con or Pro Controller (or one that copies it) as the sword, by Bluetooth or USB. Motion needs Chrome or Edge on a computer.';
+  padHint.textContent = padHintText;
+  const showPads = () => {
+    const list = getContextValue('systems', 'gameController')?.describe?.() ?? [];
+    padHint.textContent = list.length
+      ? list.map((d) => `${d.name}: ${d.sword ? 'sword' : d.motion === 'waiting' ? 'starting…' : d.motion === 'yes' ? 'motion' : 'buttons only'}`).join(' · ')
+      : padHintText;
+  };
+  padBtn.addEventListener('click', async () => {
+    const connect = getContextValue('systems', 'connectGameController');
+    if (!connect) return;
+    await connect();
+    setTimeout(showPads, 600);
+    setTimeout(showPads, 3500);
+  });
+  padGroup.append(padBtn, padHint);
+  // (kept current while the panel's open)
+  setInterval(() => { if (padGroup.isConnected && padGroup.offsetParent) showPads(); }, 1000);
+
   // Gyro sensitivity (saved per device): "Use This Device" and a separate phone by QR code
   const gyroSensSection = createElement('h3', 'settings-section-title', 'Gyro Sensitivity');
   const createSensField = (id, label, value) => {
@@ -851,6 +878,7 @@ function buildSwordGyroPanel() {
     calibSection,
     recalGroup,
     qrGroup,
+    padGroup,
     gyroSensSection,
     localSensField.field,
     phoneSensField.field,
