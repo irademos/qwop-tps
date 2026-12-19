@@ -54,7 +54,7 @@ import {
   updateMerchantUIFeature,
   initMerchantFeature
 } from '../features/uiPanelsFeature.js';
-import { appContext } from '../core/appContext.js';
+import { appContext, setContextValue } from '../core/appContext.js';
 import { exposeDebugGlobals } from '../core/exposeDebugGlobals.js';
 import { keepScreenAwake } from '../core/wakeLock.js';
 import { createUiNav } from '../controls/uiNav.js';
@@ -7440,7 +7440,8 @@ async function initCore(runtimeContext) {
   };
 
   // ── Phone Sword: gyroscope receiver via PeerJS ─────────────────────────────
-  window.phoneSwordGyro = { alpha: null, beta: null, gamma: null, connected: false, blocking: false, localDevice: false };
+  // (controller: a game controller's gyro is the sword — _loadGameController)
+  window.phoneSwordGyro = { alpha: null, beta: null, gamma: null, connected: false, blocking: false, localDevice: false, controller: false };
   // Calibration: these are the "neutral" angles subtracted from live readings
   // yawDrift (radians) = yaw correction learned by the auto-recentre in the gyro loop;
   // calibratedAt (s, performance.now) = time of the last manual calibration.
@@ -7824,6 +7825,7 @@ async function initCore(runtimeContext) {
       window.addEventListener('deviceorientation', _localGyroHandler, true);
     }
     window.phoneSwordGyro.localDevice = true;
+    window.phoneSwordGyro.controller = false;
     window.phoneSwordGyro.connected = true;
     phoneSwordQrStatus.textContent = 'This device connected!';
     phoneSwordQrStatus.classList.add('connected');
@@ -8434,6 +8436,8 @@ async function initCore(runtimeContext) {
   // a new connection while the old one may not have noticed it's dead yet: the new one wins,
   // and the old one closing later must not mark the phone as disconnected.
   let _phoneSwordConn = null;
+  // A game controller standing in for the phone (gameController.js — _loadGameController)
+  let _gameController = null;
   // ── Phone buzz (vibration) on combat: a very short one on every hit, a little harder on a
   // kill, harder on a bomb going off near the player (PHONE_BUZZ_BOMB_DIST), a double tap on a
   // block. Sent to the phone controller (`buzz` message → navigator.vibrate in phone-sword.html),
@@ -8453,7 +8457,9 @@ async function initCore(runtimeContext) {
     const gyro = window.phoneSwordGyro;
     const toPhone = !!(_phoneSwordConn?.open && gyro?.connected && !gyro?.localDevice);
     const local = !!gyro?.localDevice && typeof navigator.vibrate === 'function';
-    if (!toPhone && !local) return;
+    // (a Switch controller holding the sword: its HD rumble)
+    const pad = !toPhone && !gyro?.localDevice && !!gyro?.controller && !!_gameController?.hasGyro();
+    if (!toPhone && !local && !pad) return;
     const now = performance.now();
     // (still buzzing: only a stronger one, or a block over a hit, takes over)
     if (now < _phoneBuzzUntil && (b.level < _phoneBuzzLevel
@@ -8463,6 +8469,8 @@ async function initCore(runtimeContext) {
     _phoneBuzzKind = kind;
     if (toPhone) {
       try { _phoneSwordConn.send({ type: 'buzz', pattern: b.pattern }); } catch (_) { /* ignore */ }
+    } else if (pad) {
+      _gameController.rumble(b.pattern);
     } else {
       try { navigator.vibrate(b.pattern); } catch (_) { /* ignore */ }
     }
@@ -8479,6 +8487,7 @@ async function initCore(runtimeContext) {
       try { screen.orientation?.unlock?.(); } catch (_) { /* ignore */ }
     }
     window.phoneSwordGyro.localDevice = false;
+    window.phoneSwordGyro.controller = false; // (a game controller's gyro gives way to the phone)
     let lastStatusJson = '';
     const sendStatus = () => {
       if (!conn.open) return;
@@ -8532,6 +8541,85 @@ async function initCore(runtimeContext) {
     conn.on('close', onGone);
     conn.on('error', onGone);
   };
+
+  // ── Game controllers (src/controls/gameController.js) ───────────────────────
+  // A Switch controller's gyro as the sword (WebHID — Chrome / Edge on a computer), any
+  // gamepad's sticks / buttons (the Gamepad API). It stands in for the phone: same gyro angles,
+  // joystick, camera stick and actions. A phone link or "Use This Device" wins over it.
+  // Loaded on first use: the Connect Controller buttons, a gamepad plugged in, or a controller
+  // allowed before (WebHID remembers it).
+  let _gameControllerLoading = null;
+  const _controllerCalibDesc = document.querySelector('#phone-sword-connect-calib .phone-sword-calib-desc');
+  const _controllerCalibDescPhone = _controllerCalibDesc?.innerHTML ?? '';
+  const _gameControllerOwnsGyro = () => !!window.phoneSwordGyro?.controller
+    && !window.phoneSwordGyro.localDevice && !_phoneSwordConn?.open;
+  const _loadGameController = () => {
+    if (_gameController) return Promise.resolve(_gameController);
+    _gameControllerLoading ||= import('../controls/gameController.js').then(({ createGameController }) => {
+      _gameController = createGameController({
+        status: () => _phoneControllerStatus(),
+        action: (a) => _handlePhoneAction(a),
+        joystick: (angle, force) => _applyRemoteJoystick(angle, force),
+        look: (x, y) => _applyRemoteLook(x, y),
+        setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
+        recalibrate: () => window.phoneSwordRecalibrate?.(),
+        setGyro: (alpha, beta, gamma) => {
+          const g = window.phoneSwordGyro;
+          if (g.localDevice || _phoneSwordConn?.open) return;
+          // (the phone went away: the controller's the sword again)
+          if (!g.connected) { g.connected = true; g.controller = true; }
+          if (!g.controller) return;
+          g.alpha = alpha; g.beta = beta; g.gamma = gamma;
+        },
+        gyroAttached: (on, isNew) => {
+          const g = window.phoneSwordGyro;
+          if (on) {
+            if (g.localDevice || _phoneSwordConn?.open) return;
+            g.controller = true;
+            g.connected = true;
+            if (isNew && phoneSwordConnectCalib) {
+              // "Hold it straight up" — Okay with A (the interact action presses it)
+              if (_controllerCalibDesc) _controllerCalibDesc.innerHTML = 'Hold the controller straight up, buttons facing you, and press <strong>A</strong>.';
+              phoneSwordQrModal?.classList.add('hidden');
+              phoneSwordConnectCalib.classList.remove('hidden');
+            }
+          } else if (g.controller) {
+            g.controller = false;
+            if (!g.localDevice && !_phoneSwordConn?.open) { g.connected = false; g.blocking = false; }
+          }
+          _refreshControllerUi();
+        },
+        onChange: () => _refreshControllerUi(),
+      });
+      setContextValue('systems', 'gameController', _gameController);
+      return _gameController;
+    });
+    return _gameControllerLoading;
+  };
+  // Connect Controller (the phone popup, Settings → Sword Gyro): the browser's device picker
+  const _connectGameController = async () => {
+    if (!navigator.hid) {
+      alert('Motion controls from a controller need Chrome or Edge on a computer. Sticks and buttons work in any browser: just press a button on the controller.');
+      void _loadGameController();
+      return { ok: false, reason: 'unsupported' };
+    }
+    const gc = await _loadGameController();
+    return gc.connectHid();
+  };
+  setContextValue('systems', 'connectGameController', _connectGameController);
+  // The popup's Connect Controller button shows what's connected
+  const _controllerBtn = document.getElementById('phone-sword-connect-controller');
+  const _refreshControllerUi = () => {
+    const list = _gameController?.describe() ?? [];
+    const sword = list.find((d) => d.sword);
+    if (_controllerBtn) _controllerBtn.textContent = sword ? `${sword.name} connected` : 'Connect Controller';
+    // (the calibration popup reads "phone" again once the phone / this device is the sword)
+    if (_controllerCalibDesc && !_gameControllerOwnsGyro()) _controllerCalibDesc.innerHTML = _controllerCalibDescPhone;
+  };
+  _controllerBtn?.addEventListener('click', () => { void _connectGameController(); });
+  window.addEventListener('gamepadconnected', () => { void _loadGameController(); }, { once: true });
+  if (Array.from(navigator.getGamepads?.() || []).some(Boolean)) void _loadGameController();
+  navigator.hid?.getDevices?.().then((list) => { if (list.length) void _loadGameController(); }).catch(() => {});
 
   // Derive a stable peer ID so the phone-sword URL never changes: signed-in players get one per
   // profile (their normalized name key), guests one per browser (a random device ID kept in
