@@ -5173,7 +5173,7 @@ body.mobile-block-bar .town-acts { bottom: calc(96px + env(safe-area-inset-botto
 /* (the first day's goal: its button ringed like the tutorial's — townIntro.js introHighlight) */
 .town-act.tutorial-highlight { position: relative; }
 /* A controller's ▲ ▼ over the options (townActs.js selectOption / townJobs.js moveSelection — body.pad-select
-   once it's been used): an arrow over the one A picks */
+   while the phone or a controller is connected, or once it's been used): an arrow over the one A picks */
 body.pad-select .town-act.is-selected,
 body.pad-select .town-talk-choice.is-selected {
   position: relative;
@@ -5954,6 +5954,52 @@ body.player-diving #jump-button {
   pointer-events: auto;
 }
 .mode-loading.hidden { display: none; }
+/* The sword choice while a mode loads (swordPick.js): the connection / calibration popups sit over
+   the loading circle (its scrim stays, theirs goes), the big spinner hides behind them and a small
+   "Loading…" shows in the card instead */
+body:has(#mode-loading:not(.hidden)) #phone-sword-qr-modal,
+body:has(#mode-loading:not(.hidden)) #phone-sword-connect-calib {
+  z-index: 9500;
+  background: none;
+}
+body:has(#phone-sword-qr-modal:not(.hidden)) .mode-loading-spinner,
+body:has(#phone-sword-connect-calib:not(.hidden)) .mode-loading-spinner { visibility: hidden; }
+.sword-pick-loading {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  font: 600 12px var(--font-ui);
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+body:has(#mode-loading:not(.hidden)) .sword-pick-loading { display: inline-flex; }
+.sword-pick-loading-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: mode-loading-spin 0.9s linear infinite;
+}
+/* A choice taken before the game could act on it (still loading): ✓ on it, the rest greyed until
+   it's done — or the game's own short wait after Use This Device */
+.phone-sword-qr-modal.is-pending button {
+  opacity: 0.42;
+  pointer-events: none;
+  filter: grayscale(0.7);
+}
+.phone-sword-qr-modal button.is-picked {
+  opacity: 1;
+  filter: none;
+}
+.phone-sword-qr-modal button.is-picked::before {
+  content: '✓';
+  margin-right: 8px;
+  font-weight: 800;
+}
 .mode-loading-spinner {
   width: 56px;
   height: 56px;
@@ -5966,5 +6012,5 @@ body.player-diving #jump-button {
   to { transform: rotate(360deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mode-loading-spinner { animation-duration: 2.4s; }
+  .mode-loading-spinner, .sword-pick-loading-spinner { animation-duration: 2.4s; }
 }
