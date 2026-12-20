@@ -39,7 +39,12 @@ const SERVE_REACH = 1.45;             // m from a diner (or the spot their food 
 const SEAT_SPREAD = 0.25;             // m either side of a bench's middle: its two seats
 const SEAT_DROP = 0.16;               // m the sitting body sinks from the bench top (the clip's hips)
 const SEAT_BACK = 0.04;               // m back from the bench's middle, away from the table
-const DISH_IN = 0.2;                  // m in from the table's edge: where a served dish goes
+const DISH_IN = 0.26;                 // m in from the table's edge: where a served dish goes
+const DISH_SCALE = 1.5;               // × the plates' (and food's) own size
+const HELD_AHEAD = 0.34;              // m in front of the player the carried plate is held…
+const HELD_UP = 0.52;                 // …and up off their feet
+const HAND_SPREAD = 0.11;             // m either side of the plate's middle: the hands under it
+const HAND_UNDER = 0.035;             // m under the plate's bottom
 const LABEL_Y = 1.05;                 // m over the bench top: a diner's order
 const FIRE_IN = 0.95;                 // m in from the walls: the fire in the corner
 const FIRE_KEEP = 0.55;               // m round the fire walked round
@@ -57,6 +62,11 @@ const _fwd = new THREE.Vector3();
 
 // A plate with the food on it (or a bowl of stew)
 function makeDish(g) {
+  const dish = buildDish(g);
+  dish.scale.setScalar(DISH_SCALE);
+  return dish;
+}
+function buildDish(g) {
   const group = new THREE.Group();
   const kind = DISH_BUILD[g] ?? 'fish';
   if (kind === 'sushi') {
@@ -245,6 +255,7 @@ export function installTownRestaurant(T, ctx) {
   // ── Carrying (the dish held out in front) ──
   const take = (g) => {
     if (!S.serving || S.carrying || !onTable().includes(g)) return;
+    ctx.putWeaponsAway?.();   // (both hands under the plate)
     S.carrying = g;
     S.held = makeDish(g);
     T.root.add(S.held);
@@ -260,18 +271,35 @@ export function installTownRestaurant(T, ctx) {
     S.carrying = null;
     if (S.held) disposeObject(S.held);
     S.held = null;
+    releaseHands();
     T.actsAt = 0;
   };
+  // (the plate out in front, both hands under it — playerModel.js userData.handPose, group-local)
+  const handL = new THREE.Vector3();
+  const handR = new THREE.Vector3();
+  const handPose = { left: handL, right: handR };
+  const releaseHands = () => {
+    const pm = ctx.getPlayerModel?.();
+    if (pm?.userData.handPose === handPose) pm.userData.handPose = null;
+  };
   const updateHeld = () => {
-    if (!S.held) return;
+    if (!S.held) { releaseHands(); return; }
     const pm = ctx.getPlayerModel?.();
     const p = T.playerPos();
     if (pm) {
       pm.getWorldQuaternion(_q);
       _fwd.set(0, 0, 1).applyQuaternion(_q).setY(0).normalize();
-      S.held.position.set(p.x + _fwd.x * 0.3, p.y + 0.52, p.z + _fwd.z * 0.3);
+      S.held.position.set(p.x + _fwd.x * HELD_AHEAD, p.y + HELD_UP, p.z + _fwd.z * HELD_AHEAD);
       S.held.quaternion.copy(_q);
-    } else S.held.position.set(p.x, p.y + 0.52, p.z);
+      // (the hands: either side of its middle, just under it — the game 'left' hand is on the
+      // body's right, local −x)
+      pm.updateMatrixWorld();
+      for (const [v, side] of [[handL, -1], [handR, 1]]) {
+        v.set(side * HAND_SPREAD, -HAND_UNDER, 0).applyQuaternion(_q).add(S.held.position);
+        pm.worldToLocal(v);
+      }
+      pm.userData.handPose = handPose;
+    } else S.held.position.set(p.x, p.y + HELD_UP, p.z);
   };
 
   // ── The Choose panel: the back table's spread (the bag's grid look, like the Cook list) ──
@@ -482,6 +510,7 @@ export function installTownRestaurant(T, ctx) {
     S.reserved[g] = Math.max(0, (S.reserved[g] || 0) - 1);
     if (S.held) disposeObject(S.held);
     S.held = null;
+    releaseHands();
     S.carrying = null;
     const d = best;
     const waited = T.simT - d.at;
