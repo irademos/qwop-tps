@@ -3,11 +3,14 @@
 // with Town's beats (townQuests.js) before the jobs (quests/jobs.js) — the same beats, plus:
 //   goal { kind, n, at, guide, progress, tips, allowPick?, guideBuys? } — do something n times
 //        (T.questNote(kind) from fishing 'fish' / cooking 'cook' / picking 'pick' / selling 'sell' /
-//        splitting a log 'wood'); the guide leads the way to `at` (townGuide.js) and the player is
+//        splitting a log 'wood') — or kind 'there': just get there (the dock's end, the practice
+//        ground 'drill'); the guide leads the way to `at` (townGuide.js) and the player is
 //        walked along behind them while `walk:on` (a talk choice), its button ringed
+//   the dive beats (beats/dive.js) with from: 'dock' — the harpoon lesson, in off the dock's end
+//   swordLesson { who } — the sheriff's sword practice (beats/drill.js)
 //   unless { has } — the quest's skipped if the player has that already ('sword')
 //   banner { title, sub, feed }
-// A talk choice's `then` can also: 'give:<item>' (a rod / sword if they've none), 'walk:on' /
+// A talk choice's `then` can also: 'give:<item>' (a rod / sword / 'gun' — the bow and arrows — if they've none), 'walk:on' /
 // 'walk:off' (walked to the goal or not), 'skipDay' (a rod + sword, on to the jobs), 'buySword'.
 // pay's `say`: the guide's done line (said aloud near them, else in the feed).
 // {price} = what the sword costs them ({swordPrice} the number), {<role>} = that townsperson's name.
@@ -21,32 +24,59 @@ export const FIRST_DAY = [
       { do: 'seek', who: 'merchant', ifGone: 'done' },
       {
         do: 'talk', who: 'merchant', onLeave: 'later', reward: 'Reward: 🪙 3',
-        lines: [['merchant', 'Welcome to Brindlewick, {name}! New in town, and not a coin to your name, by the look of you. Here — a few to start. I\'m the weaponsmith; food\'s at the stalls outside, sold by whoever made it. Folk around here will show you how we live: fishing, farming, the market. Shall I send someone round?']],
+        lines: [['merchant', 'Welcome to Brindlewick, {name}! New in town, and not a coin to your name, by the look of you. Here — a few to start. I\'m the weaponsmith; food\'s at the stalls outside, sold by whoever made it. Folk around here will show you how we live: the sea, the market, the sword. Shall I send someone round?']],
         choices: [{ label: 'Show me around' }, { label: 'I know my way around', then: ['skipDay'] }],
       },
       { do: 'pay', from: 'merchant', coins: 3, memory: 'Your first day', say: '{fisher} the fisher will come and find you — they\'ll show you the ropes.' },
     ],
   },
   {
-    id: 'fish', tag: 'First day', title: 'Go fishing',
+    // (the harpoon lesson: a bow and arrows, out to the end of the dock, then down under the water
+    // with the fisher — the wizard's potion gives them both air — to spear a fish; beats/dive.js'
+    // beats with from: 'dock', the spot under water out past its end — townGuide.js dockDive)
+    id: 'harpoon', tag: 'First day', title: 'Spear a fish', failWaitS: 30, restartAt: 'do',
+    downText: 'You went down — {fisher} got you back onto the dock. {fisher.He}\'ll want another go.',
     beats: [
-      { do: 'seek', who: 'fisher', ifGone: 'goto:do' },
+      { do: 'seek', who: 'fisher', ifGone: 'done' },
       {
         do: 'talk', who: 'fisher', reward: 'Reward: 🪙 4',
-        lines: [['fisher', 'Come fishing, {name}! Here — my old rod, it\'s yours. Walk out to the end of the dock with me and take it out. Swing it forward to cast. When the bobber goes under, pull the rod back sharp to hook it. Let it run, pull when it tires, then reel it in. Catch one and it\'s yours.']],
-        choices: [{ label: 'Let\'s fish', then: ['give:rod', 'walk:on'] }, LATER],
+        lines: [
+          ['fisher', 'Come fishing, {name}! Not with a rod — the best of the catch round here is down under the water.'],
+          ['fisher', 'Here — my old bow, and a few arrows. Each one\'s on a string: spear a fish and wind it in. Walk out to the end of the dock with me.'],
+        ],
+        choices: [{ label: 'Let\'s go', then: ['give:gun', 'walk:on'] }, LATER],
       },
       {
-        do: 'goal', label: 'do', checkpoint: true, kind: 'fish', n: 1, at: 'dock', guide: 'fisher',
-        lesson: 'fish', // (the tutorial's panel + swing arrows, the bite held while it's explained — townFishLesson.js)
-        progress: 'Catch a fish off the end of the dock',
+        do: 'goal', label: 'do', checkpoint: true, kind: 'there', at: 'dock', guide: 'fisher',
+        progress: 'Walk out to the end of the dock with {fisher}',
         tips: [
-          'Face the water and swing the rod forward to cast — the harder the swing, the further it goes.',
-          'Watch the bobber. When it goes right under, pull the rod back sharp — a little nibble first is just teasing.',
-          'When the fish runs, don\'t fight it. When it tires, pull — then reel it in.',
-          'No rod in your hand? Take it out with the Rod button.',
+          'Out to the far end of the dock — that\'s where the water gets deep.',
+          'Bring the bow. Under the water it\'s the only thing that\'ll catch you a fish.',
         ],
       },
+      // (picked up here from a save without the bow: handed over again)
+      { do: 'giveItem', who: 'fisher', item: 'gun' },
+      {
+        do: 'say', who: 'fisher',
+        lines: [
+          'Now — a drop each of this. The wizard\'s potion: a bubble of air round our heads under water, till we\'re done.',
+          'In you jump, then hold Dive to go under. Follow me!',
+        ],
+      },
+      { do: 'potion', on: true },
+      { do: 'diveOut', who: 'fisher', from: 'dock' },
+      { do: 'diveLead', who: 'fisher', from: 'dock', to: 'dockFish', r: 5, text: 'Follow {fisher} under water' },
+      {
+        do: 'say', who: 'fisher',
+        lines: [
+          'See them? Hold the Bow to aim — let go and the arrow flies on its string.',
+          'Spear one, then wind it in on the reel. Go on — try it.',
+        ],
+      },
+      { do: 'diveFish', who: 'fisher', from: 'dock', at: 'dockFish', count: 2, text: 'Spear a fish with the bow — hold Bow to aim, let go to shoot' },
+      { do: 'say', who: 'fisher', lines: ['That\'s it! A natural.', 'Back up we go.'] },
+      { do: 'surface', who: 'fisher', from: 'dock', text: 'Swim back up to the surface' },
+      { do: 'potion', on: false },
       { do: 'pay', from: 'fisher', coins: 4, memory: 'Our fishing' },
     ],
   },
@@ -72,36 +102,16 @@ export const FIRST_DAY = [
     ],
   },
   {
-    id: 'harvest', tag: 'First day', title: 'Help with the harvest',
-    beats: [
-      { do: 'seek', who: 'farmer', ifGone: 'goto:do' },
-      {
-        do: 'talk', who: 'farmer', reward: 'Reward: 🪙 3',
-        lines: [['farmer', 'Give me a hand with the harvest, {name}? Pick 3 veg from my field — press Pick — and keep them, they\'re yours. Mind, it\'s only my say-so that lets you: a field\'s veg are its owner\'s.']],
-        choices: [{ label: 'Happy to help', then: ['walk:on'] }, LATER],
-      },
-      {
-        do: 'goal', label: 'do', checkpoint: true, kind: 'pick', n: 3, at: 'guideWork', guide: 'farmer', allowPick: true,
-        progress: 'Pick 3 veg from {farmer}\'s field',
-        tips: [
-          'Walk in among the crops and press Pick.',
-          'It grows back in a while. Buy a field of your own and you can pick it whenever you like.',
-        ],
-      },
-      { do: 'pay', from: 'farmer', coins: 3, memory: 'The harvest' },
-    ],
-  },
-  {
     id: 'sell', tag: 'First day', title: 'Sell at the market',
     beats: [
-      { do: 'seek', who: 'farmer', ifGone: 'goto:do' },
+      { do: 'seek', who: 'fisher', ifGone: 'goto:do' },
       {
-        do: 'talk', who: 'farmer', onLeave: 'next',
-        lines: [['farmer', 'Good hands! That\'s the harvest in. Those veg are yours to keep — so let\'s turn them into coin. Come to the market stalls outside the shop: stand behind a free one, press Sell here, and folk come to you. I\'ll be your first customer.']],
+        do: 'talk', who: 'fisher', onLeave: 'next',
+        lines: [['fisher', 'Now let\'s turn your catch into coin. Come to the market stalls outside the shop: stand behind a free one, press Sell here, and folk come to you. I\'ll be your first customer.']],
         choices: [{ label: 'Lead the way', then: ['walk:on'] }, { label: 'I\'ll find my own way', then: ['walk:off'] }],
       },
       {
-        do: 'goal', label: 'do', checkpoint: true, kind: 'sell', n: 1, at: 'stall', guide: 'farmer', guideBuys: true,
+        do: 'goal', label: 'do', checkpoint: true, kind: 'sell', n: 1, at: 'stall', guide: 'fisher', guideBuys: true,
         progress: 'Stand behind a free market stall, press Sell here, then sell to me',
         tips: [
           'Walk round behind a free stall — the sign says so — and press Sell here. There are spots inside the shop too, along the side counters.',
@@ -109,7 +119,7 @@ export const FIRST_DAY = [
           'You can sell to us sellers too: talk to me and press Sell. We pay less than folk at a stall, mind.',
         ],
       },
-      { do: 'pay', from: 'farmer', coins: 3, memory: 'The harvest', say: 'There — coins in your pocket! Fish sells in the morning, veg in the afternoon. Stay at your stall and folk keep coming — you say yes or no to each.' },
+      { do: 'pay', from: 'fisher', coins: 3, memory: 'Our fishing', say: 'There — coins in your pocket! Fish sells in the morning, veg in the afternoon. Stay at your stall and folk keep coming — you say yes or no to each.' },
     ],
   },
   {
@@ -127,15 +137,38 @@ export const FIRST_DAY = [
     ],
   },
   {
-    id: 'camp', tag: 'First day', title: 'Meet the sheriff',
+    // (the sheriff's sword practice before the night's raid: the Showdown tutorial's sword lessons
+    // on the edge of town — beats/drill.js swordLesson; no blood while it runs)
+    id: 'drill', tag: 'First day', title: 'Sword practice',
     beats: [
       { do: 'seek', who: 'sheriff', ifGone: 'done' },
       {
-        do: 'talk', who: 'sheriff', reward: 'Reward: 🪙 3',
-        lines: [['sheriff', 'A word, {name}. I keep the law in Brindlewick — keep your blade sheathed in town, and the guards won\'t trouble you. And stay away from the bandit camp, way out past the edge of town. They\'ll warn you once. Then it\'s swords.']],
-        choices: [{ label: 'Understood' }, LATER],
+        do: 'talk', who: 'sheriff', reward: 'Reward: 🪙 5',
+        lines: [
+          ['sheriff', 'A word, {name}. I keep the law in Brindlewick. And there are raids here every night — bandits, out of the woods from their camp.'],
+          ['sheriff', 'So let\'s see you with a sword. Come with me to the edge of town — we\'ll practise sword fighting.'],
+        ],
+        choices: [{ label: 'Let\'s practise', then: ['give:sword', 'walk:on'] }, LATER],
       },
-      { do: 'pay', from: 'sheriff', coins: 3, memory: 'Your first day', say: 'Good. And {woodcutter} the woodcutter was asking after you — something about firewood.' },
+      {
+        do: 'goal', label: 'do', checkpoint: true, kind: 'there', at: 'drill', guide: 'sheriff',
+        progress: 'Follow {sheriff} to the practice ground',
+        tips: [
+          'Out on the edge of town — the way the raids come in.',
+          'Bring your sword.',
+        ],
+      },
+      { do: 'say', who: 'sheriff', lines: ['Here\'ll do. Here\'s your sparring partner — blunted blades, nobody gets hurt.', 'Watch his guard, and mind his swings!'] },
+      { do: 'swordLesson', who: 'sheriff' },
+      {
+        do: 'talk', who: 'sheriff', reach: 14,
+        lines: [
+          ['sheriff', 'Not bad, {name}! When the bandits come tonight, I\'ll come and find you — we\'ll hold them off together.'],
+          ['sheriff', 'Mind — keep your blade sheathed in town, and the guards won\'t trouble you. And stay away from the bandit camp, way out past the edge of town. They\'ll warn you once. Then it\'s swords.'],
+        ],
+        choices: [{ label: 'Understood' }],
+      },
+      { do: 'pay', from: 'sheriff', coins: 5, memory: 'Your first day', say: 'Good. And {woodcutter} the woodcutter was asking after you — something about firewood.' },
     ],
   },
   {
@@ -167,3 +200,7 @@ export const FIRST_DAY = [
 
 // (old saves kept the first day's step by its index: the steps as they were then)
 export const OLD_STEP_IDS = ['welcome', 'fish', 'cook', 'harvest', 'sell', 'camp', 'chop'];
+// First-day quests since taken out (the rod fishing, the harvest, the sheriff's word) → a save at
+// one goes on at the quest in its place (RENAMED), a save just after one at the quest after it (AFTER)
+export const FIRST_DAY_RENAMED = { fish: 'harpoon', harvest: 'sell', camp: 'drill' };
+export const FIRST_DAY_AFTER = { fish: 'harpoon', harvest: 'cook', camp: 'drill' };

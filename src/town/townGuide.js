@@ -8,6 +8,11 @@
 //   market    — in through the shop's door to its counter
 //   stall     — behind a free market stall (the first one free)
 //   point     — any spot (L.point = { x, z }): the sheriff's night defense start (townDefense.js)
+//   drill     — the practice ground: an open spot on the edge of town toward the woods, the way
+//               the raids come (the first day's sword practice with the sheriff — drill())
+// `arrived(L)`: the player's there (a goal beat with kind 'there' — the first day's walks out to
+// the dock's end and the practice ground). `dockDive()`: the first day's harpoon lesson — where the
+// guide goes in off the dock's end ({ jump }) and a spot under water out past it ({ fish }).
 // A lead L = { at, autoWalk, crumbs, leadAt, treeId, stallKey, stuck, resting, speed } (one per goal
 // beat — townQuests.js keeps it): the guide walks to a spot by the goal (waiting when the player
 // falls behind, fetching them when they wander off, a tip now and then once there — leadFrame), and
@@ -31,6 +36,14 @@ const WALK_STUCK_S = 1.5;   // s getting no closer to a goal: that's as close as
 const WALK_RESUME = 1.2;     // m past a goal's stop distance before walking on again
 const CALL_EVERY_S = 8;     // s between "This way!"s
 const TIP_EVERY_S = [22, 34];
+const DRILL_OUT = 34;       // m from the town's middle toward the woods the practice ground is looked for
+const DRILL_CLEAR = 3.5;    // m of open ground all round it
+const DRILL_KEEP_OFF = 9;   // m from the homes, fields, plots, the market and the fire
+const ARRIVED_R = 3;        // m from a goal the player's taken to be there (the dock: its end)
+const DOCK_JUMP_OUT = 1.6;  // m past the dock's end its guide goes in
+const DOCK_DIVE_DEPTH = 3;  // m of water the harpoon lesson's fish swim in (at least — else the deepest found)
+const DOCK_DIVE_MAX = 30;   // m out past the dock's end it's looked for
+const DOCK_DIVE_UNDER = 1.8; // m under the surface the fish swim (kept 1 m over the bottom)
 const CALLS = ['This way, {name}!', 'Over here!', 'Keep up, {name}!', 'Come on — it\'s just along here.'];
 
 const nearestOf = (list, p) => {
@@ -83,6 +96,51 @@ export function installTownGuide(T, ctx) {
     }
     return dockCache;
   };
+  // The harpoon lesson's water off the dock: { jump: where the guide goes in, fish: { x, y, z }
+  // a spot under water straight on out from the end, deep enough }
+  let dockDiveCache;
+  const dockDive = () => {
+    if (dockDiveCache !== undefined) return dockDiveCache;
+    const D = dock();
+    if (!D) return null; // (not cached: the map's objects may not be in yet)
+    const depth = (x, z) => { const d = ctx.waterDepth?.(x, z) ?? 0; return Number.isFinite(d) ? d : 0; };
+    let best = null;
+    for (let d = 3; d <= DOCK_DIVE_MAX; d += 1) {
+      const x = D.end.x + D.dir.x * d;
+      const z = D.end.z + D.dir.z * d;
+      const w = Math.min(depth(x, z), depth(x + D.dir.z * 2, z - D.dir.x * 2), depth(x - D.dir.z * 2, z + D.dir.x * 2));
+      if (!best || w > best.w + 0.25) best = { x, z, w };
+      if (w >= DOCK_DIVE_DEPTH) break;
+    }
+    const level = ctx.getWaterY?.(best.x, best.z) ?? 0;
+    const under = Math.max(0.8, Math.min(DOCK_DIVE_UNDER, best.w - 1));
+    dockDiveCache = {
+      jump: { x: D.end.x + D.dir.x * DOCK_JUMP_OUT, z: D.end.z + D.dir.z * DOCK_JUMP_OUT, yaw: Math.atan2(D.dir.x, D.dir.z) },
+      fish: { x: best.x, y: level - under, z: best.z },
+    };
+    return dockDiveCache;
+  };
+  // ── The practice ground: open ground on the edge of town, toward the woods ──
+  let drillCache;
+  const drill = () => {
+    if (drillCache !== undefined) return drillCache;
+    const p = P();
+    const nav = T.layout?.nav;
+    if (!nav) return null;
+    const C = p.center;
+    const to = p.woods ?? p.camp ?? p.entrance ?? C;
+    const tl = dist2(to.x, to.z, C.x, C.z) || 1;
+    const want = { x: C.x + ((to.x - C.x) / tl) * Math.min(DRILL_OUT, tl), z: C.z + ((to.z - C.z) / tl) * Math.min(DRILL_OUT, tl) };
+    const avoid = [...(p.homes ?? []), ...(p.fields ?? []), ...(p.plots ?? []), p.market, p.fire].filter((o) => o && Number.isFinite(o.x));
+    const cells = nav.cellsWhere((i) => nav.clearanceAt(i) >= DRILL_CLEAR && !nav.isWater?.(i)
+      && avoid.every((o) => dist2(o.x, o.z, nav.cellX(i), nav.cellZ(i)) >= DRILL_KEEP_OFF));
+    let bi = -1;
+    let bd = Infinity;
+    for (const i of cells) { const d = dist2(nav.cellX(i), nav.cellZ(i), want.x, want.z); if (d < bd) { bd = d; bi = i; } }
+    const at = bi >= 0 ? { x: nav.cellX(bi), z: nav.cellZ(bi) } : (() => { const i = nav.nearestWalkable(want.x, want.z); return i >= 0 ? { x: nav.cellX(i), z: nav.cellZ(i) } : { ...C }; })();
+    drillCache = at;
+    return at;
+  };
   const onDock = (D, p) => {
     const ax = p.x - D.base.x;
     const az = p.z - D.base.z;
@@ -134,6 +192,7 @@ export function installTownGuide(T, ctx) {
         return { icon: '📍', ...(door ?? st.keeper), h: 1.6 };
       }
       case 'point': return L.point ? { icon: '📍', x: L.point.x, z: L.point.z, h: 1.5 } : null;
+      case 'drill': return drill() ? { icon: '📍', ...drill(), h: 1.5 } : null;
       default: return null;
     }
   };
@@ -149,6 +208,7 @@ export function installTownGuide(T, ctx) {
     else if (L.at === 'guideWork') at = g.work;
     else if (L.at === 'market') at = p.rooms.shop?.door ?? null;
     else if (L.at === 'point') at = L.point ?? null;
+    else if (L.at === 'drill') at = drill();
     else if (L.at === 'stall') {
       const st = stallOf(L);
       if (st) { L.leadAt = { guideId: g.id, x: st.customer.x, z: st.customer.z, gx: st.x, gz: st.z }; return L.leadAt; }
@@ -266,6 +326,7 @@ export function installTownGuide(T, ctx) {
       }
     } else if (L.at === 'fire') goal = { x: p.fire.x, z: p.fire.z, stop: 1.9 };
     else if (L.at === 'point' && L.point) goal = { x: L.point.x, z: L.point.z, stop: 0.8 };
+    else if (L.at === 'drill' && drill()) goal = { ...drill(), stop: 1.2 };
     else if (L.at === 'guideWork' && g?.work) {
       const ripe = (g.work.crops ?? []).filter((c) => c.ripe)
         .sort((a, b) => dist2(a.x, a.z, pos.x, pos.z) - dist2(b.x, b.z, pos.x, pos.z))[0];
@@ -324,5 +385,13 @@ export function installTownGuide(T, ctx) {
     return [{ key: 'introwalk', label: following ? `Follow ${firstName(g.name)}` : 'Walk me there', onClick: () => { L.autoWalk = true; T.actsAt = 0; L.stuck.gx = NaN; } }];
   };
 
-  T.guide = { dock, marker, leadFrame, leading, walkFrame, walkTarget, acts, stall: stallOf, tree: treeOf, LEAD_WAIT };
+  // The player's at the goal (the dock: out at its end)
+  const arrived = (L) => {
+    const pos = T.playerPos();
+    if (L.at === 'dock' && dock()) { const D = dock(); return onDock(D, pos) && dist2(pos.x, pos.z, D.end.x, D.end.z) < ARRIVED_R * 0.6; }
+    const m = marker(L, null);
+    return !!m && !T.inRoom && dist2(pos.x, pos.z, m.x, m.z) < ARRIVED_R;
+  };
+
+  T.guide = { dock, dockDive, drill, arrived, marker, leadFrame, leading, walkFrame, walkTarget, acts, stall: stallOf, tree: treeOf, LEAD_WAIT };
 }

@@ -11,7 +11,8 @@ import { craftBeats } from './craft.js';
 import { seaBeats } from './sea.js';
 import { diveBeats } from './dive.js';
 import { rescueBeats } from './rescue.js';
+import { drillBeats } from './drill.js';
 
 export const townBeats = (W) => ({
-  ...peopleBeats(W), ...goalBeats(W), ...cartBeats(W), ...sceneBeats(W), ...ambushBeats(W), ...waveBeats(W), ...rewardsBeats(W), ...craftBeats(W), ...seaBeats(W), ...diveBeats(W), ...rescueBeats(W),
+  ...peopleBeats(W), ...goalBeats(W), ...cartBeats(W), ...sceneBeats(W), ...ambushBeats(W), ...waveBeats(W), ...rewardsBeats(W), ...craftBeats(W), ...seaBeats(W), ...diveBeats(W), ...rescueBeats(W), ...drillBeats(W),
 });
