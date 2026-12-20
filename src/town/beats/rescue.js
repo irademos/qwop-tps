@@ -101,7 +101,7 @@ export const rescueBeats = (W) => {
           T.lockpicks = 1;
           T.renderGoods?.();
         } else if (hasItem(b.item) || !ctx.grantItem(b.item)) return true;
-        const what = b.item === 'lockpick' ? 'a lock-pick' : `a ${b.item}`;
+        const what = b.item === 'lockpick' ? 'a lock-pick' : b.item === 'gun' ? 'a bow and a few arrows' : `a ${b.item}`;
         T.feedLine(`${n ? firstName(n.name) : 'Someone'} gave you ${what}.`);
         if (b.say && n?.body) T.say(n, fill(b.say, q), { big: true });
         ctx.playSfx?.('buy');

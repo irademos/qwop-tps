@@ -5,7 +5,8 @@
 export const goalBeats = (W) => {
   const { T, ctx, roleNpc, canTake, control, release, fill, isNight, tipTalk, guideBuys, goalHighlight, newLead, firstName } = W;
   return {
-    // Do something n times (T.questNote(kind)); the guide leads the way to it (townGuide.js)
+    // Do something n times (T.questNote(kind)) — or kind 'there': get there; the guide leads the
+    // way to it (townGuide.js)
     goal: {
       start: (c) => {
         c.s.count = 0;
@@ -24,6 +25,8 @@ export const goalBeats = (W) => {
         else if (!lead && g?.questing && g.qmode?.kind === 'lead') release(g);
         T.guide.walkFrame(s.L, g, dt);
         if (b.guideBuys) guideBuys(c, g);
+        // (kind 'there': just getting there — out to the dock's end, the practice ground)
+        if (b.kind === 'there') return T.guide.arrived(s.L);
         return s.count >= (b.n ?? 1);
       },
       event: (c, kind) => {

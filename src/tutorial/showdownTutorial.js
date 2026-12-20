@@ -17,7 +17,11 @@
  *
  * The player can't die (bootstrapGameApp keeps health full while it runs). Every step can
  * be skipped from the panel (e.g. when playing without a phone). All game access goes
- * through `ctx` (see createShowdownTutorialContext in bootstrapGameApp.js).
+ * through `ctx` (see tutorialCtx in bootstrapGameApp.js).
+ *
+ * `opts.lessons: 'sword'` runs only the sword lessons (2–7: hitting past blocks, blocking
+ * swings) under `opts.label` and ends with `opts.onComplete` — Town's first day, the sheriff's
+ * sword practice (`_townSwordLesson` in bootstrapGameApp.js, the `swordLesson` beat).
  */
 import * as THREE from 'three';
 import { BLOCK_PRESETS, SWING_PRESETS, WAND_CAST_LINES, swingCrossesBlade } from '../characters/EnemyPlayer.js';
@@ -36,6 +40,8 @@ const PLAYER_BLOCK_LESSONS = [
   { preset: 0, name: 'OVERHEAD', block: 'Hold your sword FLAT (horizontal) above you to block it.' },
   { preset: 3, name: 'DIAGONAL', block: 'Hold your sword along the OTHER diagonal to block it.' }
 ];
+
+const SWORD_LESSON_COUNT = ENEMY_BLOCK_LESSONS.length + PLAYER_BLOCK_LESSONS.length;
 
 const BLOCK_CORRECT_MIN_ANGLE_DEG = 50; // blade vs swing, stricter than the game's 15° so the block holds
 const BLOCK_HOLD_TO_RELEASE_S = 0.35;
@@ -79,7 +85,10 @@ function lineAngle(angle) {
   return a;
 }
 
-export function createShowdownTutorial(ctx) {
+export function createShowdownTutorial(ctx, opts = {}) {
+  const swordOnly = opts.lessons === 'sword';
+  const label = opts.label ?? 'TUTORIAL';
+  const onComplete = opts.onComplete ?? ctx.onComplete;
   const overlay = createTutorialOverlay();
   const waits = new Set();
   const cleanups = [];
@@ -213,13 +222,16 @@ export function createShowdownTutorial(ctx) {
   };
 
   // (briefText: the short line shown on a phone, the panel collapsed — More shows bodyText)
+  // (the sword lessons alone: numbered 1–6 of 6)
   const panel = (index, total, titleText, bodyText, briefText = '', hintText = '') => {
-    overlay.setStep({ progressText: `TUTORIAL · ${index} / ${total}`, titleText, bodyText, briefText, hintText });
+    const [i, n] = swordOnly ? [index - 1, SWORD_LESSON_COUNT] : [index, total];
+    overlay.setStep({ progressText: `${label} · ${i} / ${n}`, titleText, bodyText, briefText, hintText });
   };
 
   // ── steps ─────────────────────────────────────────────────────────────────
+  // (kind 'sword': one of the sword lessons — the only ones run with `lessons: 'sword'`)
   const steps = [];
-  const step = (fn) => steps.push(fn);
+  const step = (fn, kind = 'other') => { if (!swordOnly || kind === 'sword') steps.push(fn); };
   const TOTAL = 16;
 
   // 1. Phone setup
@@ -276,7 +288,7 @@ export function createShowdownTutorial(ctx) {
     overlay.setHint('Hit!', 'ok');
     await delay(1300);
     healSwordsman();
-  }));
+  }, 'sword'));
 
   // 5–7. Block the enemy's swing
   PLAYER_BLOCK_LESSONS.forEach((lesson, i) => step(async () => {
@@ -352,7 +364,7 @@ export function createShowdownTutorial(ctx) {
     overlay.setHint('Blocked!', 'ok');
     if (swordsman) swordsman.script = { mode: 'passive' };
     await delay(1400);
-  }));
+  }, 'sword'));
 
   // 8. Deflect a bomb back at the bomber
   step(async () => {
@@ -763,7 +775,7 @@ export function createShowdownTutorial(ctx) {
     markers.slice().forEach(removeMarker);
     overlay.hide();
     active = false;
-    if (completed) await ctx.onComplete();
+    if (completed) await onComplete();
   };
 
   overlay.setSkipHandler(() => { skipRequested = true; });

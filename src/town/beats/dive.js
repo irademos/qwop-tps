@@ -5,6 +5,8 @@
 // golden one (diveFish), back up (surface), the pirates' ambush (pirateBombs: three bombs, the
 // screen goes black, the player wakes lying in the canoe, the townsperson taken — townQuests.js
 // capture), after the ship as it gets away (chaseShip) and a few lines in the feed (feed).
+// With no canoe — the first day's harpoon lesson (`from: 'dock'`): in off the end of the dock
+// (townGuide.js dockDive), and back up beside it.
 // The swimming townsperson: townDiver.js (the 'swim' qmode); the dive: townDive.js (its job fish —
 // ctx.dive); the canoe: townCanoe.js; the ship: townPirates.js ('lurk' / 'flee').
 // Part of townQuests.js' registry (beats/index.js): each beat type's hooks get the runner's
@@ -34,19 +36,22 @@ export const diveBeats = (W) => {
     return { x: p.x, y: (p.y ?? 0) + 0.5, z: p.z };
   };
   const dist3 = (a, b) => Math.hypot(a.x - b.x, (a.y ?? 0) - (b.y ?? 0), a.z - b.z);
-  // Into the water beside the canoe (its side away from the player's, else either)
-  const intoWater = (n) => {
-    const cp = T.canoePose?.();
-    const at = cp ? { x: cp.x + Math.cos(cp.yaw) * SIDE_OUT, z: cp.z - Math.sin(cp.yaw) * SIDE_OUT, yaw: cp.yaw } : { x: n.x, z: n.z };
+  // Into the water beside the canoe (its side away from the player's, else either) — or off the
+  // end of the dock (dock: the first day's harpoon lesson)
+  const intoWater = (n, dock = false) => {
+    const cp = dock ? null : T.canoePose?.();
+    const dj = dock ? T.guide.dockDive()?.jump : null;
+    const at = dj ?? (cp ? { x: cp.x + Math.cos(cp.yaw) * SIDE_OUT, z: cp.z - Math.sin(cp.yaw) * SIDE_OUT, yaw: cp.yaw } : { x: n.x, z: n.z });
     if (T.canoeHasPassenger?.()) T.canoePassenger(null);
     control(n, 'swim');
     T.diverStart(n, at);
   };
   const swimmer = (c) => {
     const n = roleNpc(c.q, c.beat.who);
-    if (n && !n.dive) intoWater(n);
+    if (n && !n.dive) intoWater(n, c.beat.from === 'dock');
     return n;
   };
+  const swimming = () => !!ctx.getControls?.()?.isSwimming || !!ctx.isDiving?.();
   // (the Dive button — on screen and the phone's — ringed while the player's not under)
   const diveHl = () => (ctx.isDiving?.() ? null : { gear: 'dive', phone: 'dive' });
   const fishIds = (c) => (c.beat.golden ? ['golden'] : Array.from({ length: c.beat.count ?? 2 }, (_, i) => `${c.beat.at}${i}`));
@@ -70,24 +75,34 @@ export const diveBeats = (W) => {
     // `who` climbs out of the canoe into the water; done once the player's out and under too
     diveOut: {
       start: (c) => {
-        T.canoeStop?.();
+        if (c.beat.from !== 'dock') T.canoeStop?.();
         const n = roleNpc(c.q, c.beat.who);
-        if (n) intoWater(n);
+        if (n) intoWater(n, c.beat.from === 'dock');
         c.s.n = n;
       },
       update: (c) => {
         const n = swimmer(c);
         c.s.n = n;
-        // (the player in the water: they duck under beside the canoe, showing the way)
-        if (n?.dive && !T.inCanoe() && !n.dive.to) {
+        // (the player in the water: they duck under beside the canoe — the dock —, showing the way)
+        const inWater = c.beat.from === 'dock' ? swimming() : !T.inCanoe();
+        if (n?.dive && inWater && !n.dive.to) {
           const at = T.diverAt(n);
           T.diverGo(n, { x: at.x, z: at.z, y: (ctx.getWaterY?.(at.x, at.z) ?? 0) - 1.3 }, { speed: 1 });
         }
         return !!ctx.isDiving?.();
       },
-      entry: (c) => (T.inCanoe() ? 'Get out of the canoe — over the side' : `Dive under — hold Dive — beside ${c.s.n ? firstName(c.s.n.name) : 'the canoe'}`),
+      entry: (c) => {
+        const who = c.s.n ? firstName(c.s.n.name) : null;
+        if (c.beat.from === 'dock') return swimming() ? `Dive under — hold Dive — beside ${who ?? 'the dock'}` : 'Jump in off the end of the dock';
+        return T.inCanoe() ? 'Get out of the canoe — over the side' : `Dive under — hold Dive — beside ${who ?? 'the canoe'}`;
+      },
+      marker: (c) => {
+        if (c.beat.from !== 'dock' || swimming()) return null;
+        const j = T.guide.dockDive()?.jump;
+        return j ? { icon: '📍', x: j.x, z: j.z, h: 0.6 } : null;
+      },
       // (Get out over the side, then Dive; the canoe held still meanwhile — townQuests.js)
-      highlight: () => (T.inCanoe() ? { act: 'canoeout' } : diveHl()),
+      highlight: (c) => (T.inCanoe() ? { act: 'canoeout' } : c.beat.from === 'dock' && !swimming() ? null : diveHl()),
       halt: () => T.inCanoe(),
       icon: '🤿',
     },
@@ -177,8 +192,9 @@ export const diveBeats = (W) => {
         const n = swimmer(c);
         c.s.t += dt;
         if (n) {
-          const cp = T.canoePose?.();
-          const to = cp ? { x: cp.x - Math.cos(cp.yaw) * SIDE_OUT, z: cp.z + Math.sin(cp.yaw) * SIDE_OUT } : T.diverAt(n);
+          const cp = c.beat.from === 'dock' ? null : T.canoePose?.();
+          const dj = c.beat.from === 'dock' ? T.guide.dockDive()?.jump : null;
+          const to = dj ?? (cp ? { x: cp.x - Math.cos(cp.yaw) * SIDE_OUT, z: cp.z + Math.sin(cp.yaw) * SIDE_OUT } : T.diverAt(n));
           T.diverGo(n, { x: to.x, z: to.z }, { speed: 2.2 });
         }
         const up = !ctx.isDiving?.();

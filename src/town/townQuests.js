@@ -13,7 +13,7 @@
 //     unload, lockCart, board, alight, drive; scene: actor, bomb, actorLeave; ambush; rewards: pay,
 //     release; craft: bring, build; sea: canoeCrew, paddle, fishHere, ship, pirates, pilotHome,
 //     canoeLand; dive: needItem, potion, diveOut, diveLead, diveFish, surface, pirateBombs,
-//     chaseShip, feed; rescue: islandPlan, giveItem, night, pirateMoor, sneak, boardShip, pickCage,
+//     chaseShip, feed; drill: swordLesson; rescue: islandPlan, giveItem, night, pirateMoor, sneak, boardShip, pickCage,
 //     boarders, freeCaptive, giveGoods, defender) — each a small piece any job can use, given this file's world W (a guide leading
 //     the way to a goal, the player walked along: townGuide.js); plus the runner's own `wait` and,
 //     on any beat, `talks` (talk to someone whenever — openTalk) and `entry`
@@ -33,7 +33,7 @@ import { createQuestRunner } from '../quest/questRunner.js';
 import { createTalkRunner } from '../quest/talk.js';
 import { townBeats } from './beats/index.js';
 import { BRANCHES } from './quests/jobs.js';
-import { FIRST_DAY, OLD_STEP_IDS } from './quests/firstDay.js';
+import { FIRST_DAY, FIRST_DAY_AFTER, FIRST_DAY_RENAMED, OLD_STEP_IDS } from './quests/firstDay.js';
 import { installTownGuide, newLead } from './townGuide.js';
 import { FOOD_IDS, GOOD_IDS, SHOP_GEAR, goodPrice } from './townEconomy.js';
 import { BANDIT_NAMES, firstName } from './townPeople.js';
@@ -313,6 +313,8 @@ export function installTownQuests(T, ctx) {
     if (name === 'sea1' || name === 'sea2' || name === 'seaPark') return T.seaPlace?.(name) ?? null;
     // (the fisher's dive: where the canoe stops, the spots under water — { x, y, z })
     if (name === 'dive' || name === 'diveA' || name === 'diveB') return T.seaPlace?.(name) ?? null;
+    // (the first day's harpoon lesson: the spot under water out past the dock's end — townGuide.js)
+    if (name === 'dockFish') return T.guide.dockDive()?.fish ?? null;
     if (name === 'mooring') return T.canoePose?.()?.home ?? pl.fishSpot;
     // (another island's coast — townPirates.js' island plan: the beach, the water off it, the
     // moored ship and the shore by it)
@@ -402,7 +404,8 @@ export function installTownQuests(T, ctx) {
     give: (item) => {
       if (ctx.getItems()?.[item] || !ctx.grantItem(item)) return;
       const n = c.s.n;
-      T.feedLine(`${n ? firstName(n.name) : 'Someone'} gave you a ${item === 'rod' ? 'fishing rod' : item}.`);
+      const what = { rod: 'a fishing rod', gun: 'a bow and a few arrows', sword: 'a sword' }[item] ?? `a ${item}`;
+      T.feedLine(`${n ? firstName(n.name) : 'Someone'} gave you ${what}.`);
     },
     // (walked to the next goal by its guide — or not)
     walk: (v) => { c.q.autoWalk = v !== 'off'; },
@@ -979,7 +982,14 @@ export function installTownQuests(T, ctx) {
     turn = null;
     for (const k of Object.keys(flags)) delete flags[k];
     for (const br of branches) { br.started = false; br.saved = null; br.runner.stop(); }
-    const put = (st) => {
+    // (a first-day quest since taken out: on at the one in its place — quests/firstDay.js)
+    const upgrade = (st) => {
+      if (st?.id && FIRST_DAY_RENAMED[st.id]) return { id: FIRST_DAY_RENAMED[st.id], bi: 0 };
+      if (st?.after && FIRST_DAY_AFTER[st.after]) return { after: FIRST_DAY_AFTER[st.after] };
+      return st;
+    };
+    const put = (raw) => {
+      const st = upgrade(raw);
       const id = st?.id ?? st?.after;
       const br = id ? branchOf(id) : null;
       if (!br) return;
@@ -988,6 +998,7 @@ export function installTownQuests(T, ctx) {
     };
     if (saved?.v === 2) {
       for (const br of branches) br.saved = saved.b?.[br.id] ?? null;
+      first.saved = first.saved === FIRST_DONE ? FIRST_DONE : upgrade(first.saved);
       Object.assign(flags, saved.flags ?? {});
     } else if (saved !== undefined && saved !== null) put(saved);
     else if (legacyIntro === null) first.saved = FIRST_DONE;
@@ -995,8 +1006,9 @@ export function installTownQuests(T, ctx) {
       const li = legacyIntro;
       if (li.after) put({ after: li.after });
       else {
-        const id = li.id ?? OLD_STEP_IDS[li.step];
-        if (ALL_QUESTS.some((x) => x.id === id)) put({ id, bi: li.phase === 'do' ? doBeat(id) : 0 });
+        const old = li.id ?? OLD_STEP_IDS[li.step];
+        const id = FIRST_DAY_RENAMED[old] ?? old;
+        if (ALL_QUESTS.some((x) => x.id === id)) put({ id, bi: li.phase === 'do' && id === old ? doBeat(id) : 0 });
       }
     }
     applyFlags();

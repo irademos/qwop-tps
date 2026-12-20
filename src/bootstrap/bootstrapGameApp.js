@@ -4350,7 +4350,7 @@ async function initCore(runtimeContext) {
     },
     getPvpTargets: () => (_wandActive || _rodActive || _oarActive ? [] : _getPvpTargets()),
     canCombo: () => !_classicMode && !playerDead && !_psBossTalking && !isPlayerFrozen()
-      && !showdownTutorial?.isActive?.() && !(town?.isActive() && town.isIndoors?.()),
+      && !_tutorialRunning() && !(town?.isActive() && town.isIndoors?.()),
     onTargetHit: (t) => {
       if (_psStageActive && !t._tutorial) comboMeter.hit();
       window._phoneBuzz?.(t.isDead ? 'kill' : 'hit');
@@ -4672,8 +4672,12 @@ async function initCore(runtimeContext) {
   window.getPlayerBubbleRadius = () => (isPlayerBubbleActive() ? BUBBLE_RADIUS : 0);
   window.getPlayerBubbleCenter = getPlayerBubbleCenter;
 
-  // Sword Showdown tutorial (created further down); while it runs the player can't be hurt
+  // Sword Showdown tutorial (created further down); while it runs the player can't be hurt.
+  // _townSwordLesson: its sword lessons alone, Town's first day (the sheriff's practice —
+  // _startTownSwordLesson); the same rules while it runs
   let showdownTutorial = null;
+  let _townSwordLesson = null;
+  const _tutorialRunning = () => !!showdownTutorial?.isActive() || !!_townSwordLesson?.isActive();
   Object.defineProperty(window, 'localHealth', {
     configurable: true,
     get: () => statsState.health,
@@ -4681,9 +4685,9 @@ async function initCore(runtimeContext) {
       // The protective bubble absorbs all incoming damage
       if (isPlayerBubbleActive() && Number(value) < statsState.health) return;
       // Tutorial: show the hit, keep health full
-      if (showdownTutorial?.isActive() && Number(value) < statsState.health) {
+      if (_tutorialRunning() && Number(value) < statsState.health) {
         triggerPlayerHurtBlood(statsState.health, Math.max(1, Number(value) || 0));
-        showdownTutorial.notifyPlayerHurt();
+        (showdownTutorial?.isActive() ? showdownTutorial : _townSwordLesson).notifyPlayerHurt();
         return;
       }
       setStat('health', value);
@@ -8083,7 +8087,7 @@ async function initCore(runtimeContext) {
     let any = null;
     let anyD = Infinity;
     for (const e of hordeEnemies) {
-      if (e.isDead || !e.group?.parent || e._tutorial && !showdownTutorial?.isActive()) continue;
+      if (e.isDead || !e.group?.parent || e._tutorial && !_tutorialRunning()) continue;
       if (_psBoss && e === _psBoss.enemy && !_psBoss.isStarted()) continue; // (still waiting to talk)
       const d = e.group.position.distanceToSquared(pp);
       const isRanged = (!!e.ranged || !!e.wand) && !(e instanceof BombThrowerEnemy);
@@ -8415,7 +8419,7 @@ async function initCore(runtimeContext) {
       // (the shield held up from the wand: Block keeps saying Shield until it's let go)
       wandShieldHeld: _wandShieldHold,
       // Tutorial: phone button to ring ('bomb' | 'bubble' | 'gun' | 'shield' | 'fire' | 'block')
-      highlight: showdownTutorial?.isActive() ? _tutorialPhoneHighlight
+      highlight: _tutorialRunning() ? _tutorialPhoneHighlight
         : town?.isActive() || story?.isActive?.() ? _townIntroHl?.phone ?? null : null,
       inCanoe: isOarAllowed(),
       // Town / the sea start: only what the screen's buttons offer right now (under water: Dive,
@@ -9104,6 +9108,7 @@ async function initCore(runtimeContext) {
     returnToLobby: async () => {
       if (arcadeOverlay.isStartScreenShown()) return;
       if (showdownTutorial?.isActive()) await showdownTutorial.stop();
+      if (_townSwordLesson?.isActive()) await _townSwordLesson.stop();
       matchMode?.exit();
       duelMode?.exit();
       devRoam?.exit();
@@ -10076,6 +10081,32 @@ async function initCore(runtimeContext) {
   };
   // (made on first use — _loadModeModules)
   const _makeTutorial = ({ createShowdownTutorial }) => { showdownTutorial = createShowdownTutorial(tutorialCtx); };
+  // Town's first day: the sheriff's sword practice — the tutorial's sword lessons alone (hitting
+  // past blocks, blocking swings: its overlay, a training swordsman, health kept full), with no
+  // blood while it runs. Its chunk fetched on first use; `done` once it's over (finished or skipped
+  // through); the swordsman taken away and the blood back however it ends
+  let _townSwordLessonDone = false;
+  const _townSwordLessonEnd = () => { setBloodEnabled(!_classicMode); };
+  const _startTownSwordLesson = async () => {
+    if (_townSwordLesson?.isActive()) return true;
+    _townSwordLessonDone = false;
+    let m;
+    try { m = await _fetchModeGroup('tutorial'); } catch (err) { console.warn('[Town] sword lesson load failed:', err); return false; }
+    if (!town?.isActive()) return false;
+    _townSwordLesson ??= m.createShowdownTutorial({ ...tutorialCtx }, {
+      lessons: 'sword', label: 'SWORD PRACTICE',
+      onComplete: async () => { _townSwordLessonDone = true; _townSwordLessonEnd(); },
+    });
+    // (the sword in hand to start with — Town's own, if the player has one)
+    if (_townItems()?.sword && _heldWeaponId() !== FOAM_SWORD_ITEM_ID) equipInventoryItem(FOAM_SWORD_ITEM_ID);
+    setBloodEnabled(false);
+    _townSwordLesson.start();
+    return true;
+  };
+  const _stopTownSwordLesson = () => {
+    if (!_townSwordLesson?.isActive()) return;
+    void _townSwordLesson.stop().then(_townSwordLessonEnd);
+  };
 
   // Clear the field (enemies, bombs, stage) and put the player back on their feet
   // Birds flying past now and then (src/environment/birds.js): Showdown and Town only
@@ -12670,6 +12701,14 @@ async function initCore(runtimeContext) {
     // job's fish down there (the fisher's dive — beats/dive.js)
     isDiving: () => !!_townDive?.isUnder(),
     endDive: () => _townDive?.end(),
+    // The first day's sword practice with the sheriff (beats/drill.js): the Showdown tutorial's
+    // sword lessons, no blood (start → a promise: false if it couldn't), running now, finished
+    swordLesson: {
+      start: () => _startTownSwordLesson(),
+      isActive: () => !!_townSwordLesson?.isActive(),
+      isDone: () => _townSwordLessonDone,
+      stop: () => _stopTownSwordLesson(),
+    },
     dive: {
       spawnQuestFish: (o) => _townDive?.spawnQuestFish(o),
       hasQuestFish: (id) => !!_townDive?.hasQuestFish(id),
@@ -13364,7 +13403,7 @@ async function initCore(runtimeContext) {
       kind: what?.kind || 'swing',
       item: what?.item || null,
       pose: what ? _gyroHintPose : null,
-      tutorial: !!showdownTutorial?.isActive(),
+      tutorial: _tutorialRunning(),
     });
     gyroHint.render();
   };
@@ -15054,6 +15093,7 @@ async function initCore(runtimeContext) {
     updatePlayerRoll();
     _updateMagic(frameDelta);
     showdownTutorial?.update(frameDelta);
+    _townSwordLesson?.update(frameDelta);
     const now = performance.now();
     processIncomingPeerDataQueue();
     if (now - lastPerfUpdateMs >= 1000) {
