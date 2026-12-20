@@ -5,8 +5,9 @@
 // Three kinds (`kind`):
 //   - 'fish'  — catchable like a koi: speared on the underwater bow's string and reeled in, or
 //               grabbed and steered ashore → onCatch (townFishing.js landDiveFish: +fish, the
-//               popup named after it — `label` / `icon`; one with a `good` — the squid — is
-//               that good instead, worth more). The crab and lobster are 'fish' too, but walk
+//               popup named after it — `label` / `icon`; each lands as its own `good` — a
+//               Grouper, a Crab, a Squid… in the bag, cooked into its own dish: townEconomy.js
+//               FISH_KINDS). The crab and lobster are 'fish' too, but walk
 //               along the bottom (`bottom`).
 //   - 'ride'  — grab on and be pulled along (steered like a grabbed fish), but never caught: it
 //               turns back from the shallows even when steered there, and an arrow glances off
@@ -39,20 +40,20 @@ const SEA = '/assets/props/sea/';
 // Where: zone 'deep' — only in the deep of the Underwater sea floor (townDive.js `deepAt`: its
 // pack, over DEEP_WATER of water) unless it has a `shallowWeight` (then that, elsewhere — rarely);
 // `deepWeight`: its weight down there instead of `weight` (the reef fish thin out)
-// good: a 'fish' landed is one of this good (townEconomy.js — sells for more) instead of fish
+// good: a 'fish' landed is one of this good (townEconomy.js FISH_KINDS — its own price / dish)
 // guide: grabbed outside the deep it takes them down there (townDive.js `grab.guide`)
 export const SEA_CREATURES = {
-  brownFish: { label: 'Grouper', icon: '🐟', url: `${SEA}brown_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 12, len: [0.55, 0.85], speed: [0.7, 1.3], grabSpeed: 1 },
-  clownFish: { label: 'Clownfish', icon: '🐠', url: `${SEA}clown_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, deepWeight: 2, len: [0.3, 0.42], speed: [0.8, 1.4], grabSpeed: 0.8 },
-  doryFish: { label: 'Blue tang', icon: '🐠', url: `${SEA}dory_fish.glb?v=1`, axis: '-z', kind: 'fish', weight: 9, deepWeight: 2, len: [0.35, 0.5], speed: [0.8, 1.4], grabSpeed: 0.85 },
-  tunaFish: { label: 'Tuna', icon: '🐟', url: `${SEA}tuna_fish.glb?v=1`, axis: '-z', kind: 'fish', zone: 'deep', weight: 9, shallowWeight: 2, len: [0.9, 1.3], speed: [1, 1.7], grabSpeed: 1.15 },
-  crab: { label: 'Crab', icon: '🦀', url: `${SEA}crab.glb?v=1`, axis: '+x', kind: 'fish', bottom: true, weight: 6, len: [0.35, 0.55], speed: [0.35, 0.6], grabSpeed: 0.45, anim: 1.4 },
-  lobster: { label: 'Lobster', icon: '🦞', url: `${SEA}lobster.glb?v=1`, axis: '-z', kind: 'fish', bottom: true, weight: 5, len: [0.45, 0.65], speed: [0.3, 0.55], grabSpeed: 0.5 },
+  brownFish: { label: 'Grouper', icon: '🐟', url: `${SEA}brown_fish.glb?v=1`, axis: '-z', kind: 'fish', good: 'grouper', weight: 12, len: [0.55, 0.85], speed: [0.7, 1.3], grabSpeed: 1 },
+  clownFish: { label: 'Clownfish', icon: '🐠', url: `${SEA}clown_fish.glb?v=1`, axis: '-z', kind: 'fish', good: 'clownfish', weight: 9, deepWeight: 2, len: [0.3, 0.42], speed: [0.8, 1.4], grabSpeed: 0.8 },
+  doryFish: { label: 'Blue Tang', icon: '🐡', url: `${SEA}dory_fish.glb?v=1`, axis: '-z', kind: 'fish', good: 'blueTang', weight: 9, deepWeight: 2, len: [0.35, 0.5], speed: [0.8, 1.4], grabSpeed: 0.85 },
+  tunaFish: { label: 'Tuna', icon: '🐟', url: `${SEA}tuna_fish.glb?v=1`, axis: '-z', kind: 'fish', good: 'tuna', zone: 'deep', weight: 9, shallowWeight: 2, len: [0.9, 1.3], speed: [1, 1.7], grabSpeed: 1.15 },
+  crab: { label: 'Crab', icon: '🦀', url: `${SEA}crab.glb?v=1`, axis: '+x', kind: 'fish', good: 'crab', bottom: true, weight: 6, len: [0.35, 0.55], speed: [0.35, 0.6], grabSpeed: 0.45, anim: 1.4 },
+  lobster: { label: 'Lobster', icon: '🦞', url: `${SEA}lobster.glb?v=1`, axis: '-z', kind: 'fish', good: 'lobster', bottom: true, weight: 5, len: [0.45, 0.65], speed: [0.3, 0.55], grabSpeed: 0.5 },
   // (rarely up in the shallows — grabbed there, it takes them down to the deep: `guide`)
   turtle: { label: 'Sea turtle', icon: '🐢', url: `${SEA}turtle.glb?v=1`, axis: '-z', kind: 'ride', zone: 'deep', weight: 6, shallowWeight: 1.2, guide: true, len: [1, 1.4], speed: [0.6, 1], grabSpeed: 0.75, anim: 0.8 },
   stingray: { label: 'Stingray', icon: '🐟', url: `${SEA}stingray.glb?v=1`, axis: '-z', kind: 'ride', weight: 5, len: [1.4, 2], speed: [0.7, 1.2], grabSpeed: 0.9, anim: 0.8 },
   eel: { label: 'Eel', icon: '🐍', url: `${SEA}eel.glb?v=1`, axis: '-z', kind: 'ride', weight: 4, len: [1.2, 1.8], speed: [0.7, 1.2], grabSpeed: 0.85 },
-  // (speared and landed: a Squid in the bag — sells for more than fish)
+  // (speared and landed: a Squid in the bag — the dearest catch)
   squid: { label: 'Squid', icon: '🦑', url: `${SEA}squid.glb?v=1`, axis: '+z', kind: 'fish', good: 'squid', zone: 'deep', weight: 7, len: [0.8, 1.2], speed: [0.8, 1.4], grabSpeed: 1.1 },
   octopus: { label: 'Octopus', icon: '🐙', url: `${SEA}octopus.glb?v=1`, axis: '+y', kind: 'ride', zone: 'deep', weight: 4, len: [0.8, 1.1], speed: [0.5, 0.9], grabSpeed: 0.9, anim: 0.6 },
   whale: { label: 'Whale', icon: '🐋', url: `${SEA}whale.glb?v=1`, axis: '-z', kind: 'ride', zone: 'deep', weight: 3, len: [8, 11], speed: [1.2, 1.8], grabSpeed: 0.6, anim: 0.5,
@@ -123,6 +124,9 @@ function loadCreature(id) {
   loading.set(id, p);
   return p;
 }
+
+/** A creature's template → a promise of { scene, clip, girth, height } (null if it failed). */
+export const loadSeaCreature = (id) => (SEA_CREATURES[id] ? loadCreature(id) : Promise.resolve(null));
 
 /** Start every creature loading (the first dive). */
 export function preloadSeaCreatures() {

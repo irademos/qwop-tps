@@ -58,6 +58,7 @@
 import * as THREE from 'three';
 import { createFishBubbles, createFishingRig } from '../items/fishingRod.js';
 import { createFishLesson } from './townFishLesson.js';
+import { GOODS } from './townEconomy.js';
 import {
   FISH_AIM_GAIN, FISH_AIM_MAX, FISH_BUBBLE_BITE_S, FISH_BUBBLE_HIT_R, FISH_BUBBLE_S, FISH_CANCEL_DIST,
   FISH_CANOE_DRIFT, FISH_CAST_DIST, FISH_CAST_REACH, FISH_CAST_SWING, FISH_GESTURE_S, FISH_HINT_AFTER, FISH_HOOK_S,
@@ -572,9 +573,9 @@ export function installTownFishing(T, ctx) {
           finish(true);
           ctx.playSfx?.('splash');
           const got = T.gain('fish', n);
-          say(`Caught ${fish.size.label}! ${got > 1 ? `+${got} fish` : '+1 fish'} (${T.goods.fish})${got < n ? ' — no room in your bag for the other' : ''}`);
+          say(`Caught ${fish.size.label}! +${got} koi (${T.goods.fish})${got < n ? ' — no room in your bag for the other' : ''}`);
           const cm = Math.round(FISH_BASE_CM * fish.scale * rand(0.95, 1.05));
-          if (got > 0) T.popup?.({ icon: '🐟', title: fish.kind, sub: `${cm} cm · +${got} fish` });
+          if (got > 0) T.popup?.({ icon: '🐟', title: fish.kind, sub: `${cm} cm · +${got} koi` });
           T.questNote('fish');
         }
       }
@@ -731,13 +732,14 @@ export function installTownFishing(T, ctx) {
       T.questNote('diveFish', info);
       return 0;
     }
-    // (a deep catch with a good of its own — the squid, diveCreatures.js `good`: worth more)
+    // (a sea creature with a good of its own — a grouper, a crab, a squid… diveCreatures.js
+    // `good`, townEconomy.js FISH_KINDS: its own price, cooked into its own dish)
     if (info?.good && T.goods?.[info.good] != null) {
       ctx.playSfx?.('splash');
       const got = T.gain(info.good, 1);
       const what = (info.kind || 'catch').toLowerCase();
       say(got ? `${verb} a ${what}! (${T.goods[info.good]})` : `A ${what} — but no room in your bag!`);
-      if (got) T.popup?.({ icon: info.icon || '🐟', title: info.kind || 'Catch', sub: `${Math.round(len * 100)} cm · from the deep` });
+      if (got) T.popup?.({ icon: GOODS[info.good]?.emoji || info.icon || '🐟', title: GOODS[info.good]?.label || info.kind || 'Catch', sub: `${Math.round(len * 100)} cm · worth 🪙 ${GOODS[info.good]?.price ?? '?'}` });
       T.questNote('fish');
       T.questNote('diveFish', info);
       return got;
@@ -749,8 +751,8 @@ export function installTownFishing(T, ctx) {
     const kind = info?.kind || size.kinds[Math.floor(Math.random() * size.kinds.length)];
     const cm = Math.round(len * 100 * rand(0.95, 1.05));
     const what = info?.kind ? `a ${info.kind.toLowerCase()}` : size.label;
-    say(`${verb} ${what}! ${got > 1 ? `+${got} fish` : got ? '+1 fish' : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
-    if (got > 0) T.popup?.({ icon: info?.icon || '🐟', title: kind, sub: `${cm} cm · +${got} fish` });
+    say(`${verb} ${what}! ${got ? `+${got} koi` : 'No room in your bag'}${got ? ` (${T.goods.fish})` : ''}`);
+    if (got > 0) T.popup?.({ icon: info?.icon || '🐟', title: kind, sub: `${cm} cm · +${got} koi` });
     T.questNote('fish');
     T.questNote('diveFish', info ?? {});
     return got;

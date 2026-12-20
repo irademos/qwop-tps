@@ -65,6 +65,10 @@ export const createKoiFishMesh = (length = 0.25) => fishMesh(KOI_FISH_MODEL_URL,
 /** The golden fish, `length` m long — the same pose as the koi. */
 export const createGoldenFishMesh = (length = 0.25) => fishMesh(GOLDEN_FISH_MODEL_URL, length, { golden: true });
 
+/** The normalised model ('koi' / 'golden') → a promise of its group (null if it failed). */
+export const loadFishTemplate = (which) => (which === 'golden'
+  ? loadFishModel(GOLDEN_FISH_MODEL_URL, { golden: true }) : loadFishModel(KOI_FISH_MODEL_URL));
+
 /** Start both loading (e.g. when the rod first comes out). */
 export function preloadFishModels() {
   loadFishModel(KOI_FISH_MODEL_URL);

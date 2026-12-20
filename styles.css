@@ -1576,6 +1576,7 @@ body.settings-open #inventory-button {
 .town-book-good.is-active { border-color: var(--accent); background: var(--accent-soft); }
 .town-book-good.is-empty { opacity: 0.45; cursor: default; }
 .town-book-good-icon { font-size: 26px; line-height: 1; }
+.town-book-good-icon .town-good-pic { display: block; width: 42px; height: 42px; margin: -4px 0; object-fit: contain; pointer-events: none; }
 .town-book-good-n {
   position: absolute;
   top: 4px;

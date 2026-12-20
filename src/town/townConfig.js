@@ -227,11 +227,11 @@ export const FISH_LESSON_HOLD_S = 6;        // s the first day's lesson holds a 
 // catch on the hook is drawn (× the smallest, picked in this range for each fish hooked)
 export const FISH_SIZES = [
   { label: 'a little one', pulls: 2, swim: 1.9, n: 1, w: 5, bw: 1, scale: [1, 1.6],
-    kinds: ['Pebble Perch', 'Reed Darter', 'Minnowfin', 'Mud Gudgeon', 'Speckled Dace'] },
+    kinds: ['Little Kohaku Koi', 'Little Tancho Koi', 'Little Bekko Koi', 'Little Asagi Koi', 'Little Shusui Koi'] },
   { label: 'a fine fish', pulls: 3, swim: 1.6, n: 1, w: 4, bw: 3, scale: [1.6, 2.6],
-    kinds: ['Silver Trout', 'Brindle Bass', 'Moonscale', 'Copper Carp', 'Bluegill Bream'] },
+    kinds: ['Kohaku Koi', 'Sanke Koi', 'Showa Koi', 'Ogon Koi', 'Utsuri Koi'] },
   { label: 'a big one', pulls: 4, swim: 1.35, n: 2, w: 2, bw: 4, scale: [2.6, 4],
-    kinds: ['River King', 'Old Whiskers Catfish', 'Thunder Pike', 'Gilded Sturgeon', 'Harbour Grouper'] },
+    kinds: ['Big Kohaku Koi', 'Big Chagoi Koi', 'Big Kumonryu Koi', 'Big Showa Koi', 'Big Goshiki Koi'] },
 ];
 // cm long at scale 1 (the catch drawn on the hook — FISH_LENGTH in fishingRod.js — is 26 cm): a
 // fish's length in the catch popup = this × its scale, give or take a little

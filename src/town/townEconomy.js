@@ -12,31 +12,55 @@
 // the player has some; target: for jobs (townMissions.js — what's short)
 export const GOODS = {
   wood:  { label: 'Wood', emoji: '🪵', price: 4, target: 6 },
-  fish:  { label: 'Fish', emoji: '🐟', price: 6, target: 6, food: true, heal: 2 },
+  // (the koi — koi_fish.glb: the rod's catch, the fisher's, the commonest one diving)
+  fish:  { label: 'Koi', emoji: '🐟', price: 6, target: 6, food: true, heal: 2, model: 'koi' },
   crops: { label: 'Veg',  emoji: '🥕', price: 3, target: 8, food: true, heal: 1 },
-  grilledFish: { label: 'Grilled Fish', emoji: '🍢', price: 11, target: 4, food: true, heal: 4, cooked: true },
-  stew:  { label: 'Stew', emoji: '🍲', price: 9, target: 4, food: true, heal: 3, cooked: true },
+  grilledFish: { label: 'Grilled Koi', emoji: '🍢', price: 12, target: 4, food: true, heal: 4, cooked: true, model: 'koi' },
+  stew:  { label: 'Stew', emoji: '🍲', price: 4, target: 4, food: true, heal: 3, cooked: true },
   // (the chickens' — townChickens.js: a hen hit with a weapon drops a drumstick, hens lay eggs)
   chicken: { label: 'Chicken', emoji: '🍗', price: 7, target: 4, food: true, heal: 2, wild: true },
   egg:   { label: 'Egg', emoji: '🥚', price: 3, target: 6, food: true, heal: 1, wild: true },
   // (cooked from them at the campfire — townCooking.js)
   roastChicken: { label: 'Roast Chicken', emoji: '🍖', price: 13, target: 4, food: true, heal: 5, cooked: true },
-  friedEgg: { label: 'Fried Egg', emoji: '🍳', price: 6, target: 4, food: true, heal: 2, cooked: true },
+  friedEgg: { label: 'Fried Egg', emoji: '🍳', price: 3, target: 4, food: true, heal: 2, cooked: true },
   // (a raw fish chopped at the restaurant's chopping table — townChopping.js)
   choppedFish: { label: 'Chopped Fish', emoji: '🍣', price: 10, target: 4, food: true, heal: 3, cooked: true },
   // (the fisher's golden fish — given to the player after his rescue, quests/jobs.js; one of a
   // kind: shown once held, never food, worth a fortune)
   // (the fishmonger / the fisher pay `sell` for one — DEEP_CATCH_SELL below; diving, a wild one
   // only swims in the deep of the Underwater sea floor — townDive.js DIVE_GOLD_CHANCE)
-  goldenFish: { label: 'Golden Fish', emoji: '🐠', price: 150, target: 1, wild: true, sell: 90 },
-  // (a squid speared diving — only in the deep of the Underwater sea floor, diveCreatures.js
-  // `good`: no townsperson catches them; the fishmonger / the fisher pay `sell` for one)
-  squid: { label: 'Squid', emoji: '🦑', price: 40, target: 1, wild: true, sell: 25 },
+  goldenFish: { label: 'Golden Fish', emoji: '🐠', price: 150, target: 1, wild: true, sell: 90, model: 'golden' },
   // (the golden fish cooked at the campfire — townCooking.js: drunk, it fills the player's health
   // and for ELIXIR_S they glow gold and swim / dive fast without tiring — T.elixirLeft, townTrade.js
   // + the swim / dive in bootstrapGameApp.js. elixir: drunk even at full health, never sold to townsfolk)
   goldenElixir: { label: 'Golden Elixir', emoji: '🌟', price: 250, target: 1, food: true, heal: 99, cooked: true, elixir: true },
+  // The rest of the catch (FISH_KINDS below) is added here: a raw good and its cooked dish each
 };
+// Every catch but the koi and the golden fish: one per sea creature's model you can land diving
+// (diveCreatures.js — its `good`), each its own good in the bag, cooked at a fire into its own
+// dish (townCooking.js RECIPES). model: the SEA_CREATURES id (the bag's picture — fishGoods.js);
+// raw: [price, sell — what the fishmonger / the fisher pay for one, heal]; dish: [label, emoji,
+// price, heal]. The rarer (the deep's), the dearer.
+export const FISH_KINDS = [
+  { id: 'clownfish', model: 'clownFish', label: 'Clownfish', emoji: '🐠', raw: [8, 5, 2], dish: ['Grilled Clownfish', '🍢', 14, 3] },
+  { id: 'blueTang', model: 'doryFish', label: 'Blue Tang', emoji: '🐡', raw: [9, 6, 2], dish: ['Grilled Blue Tang', '🍢', 16, 3] },
+  { id: 'grouper', model: 'brownFish', label: 'Grouper', emoji: '🐟', raw: [10, 7, 2], dish: ['Grilled Grouper', '🍢', 20, 4] },
+  { id: 'crab', model: 'crab', label: 'Crab', emoji: '🦀', raw: [12, 8, 2], dish: ['Boiled Crab', '🦀', 24, 4] },
+  { id: 'tuna', model: 'tunaFish', label: 'Tuna', emoji: '🐟', raw: [15, 10, 3], dish: ['Seared Tuna', '🍢', 30, 5] },
+  { id: 'lobster', model: 'lobster', label: 'Lobster', emoji: '🦞', raw: [28, 18, 3], dish: ['Boiled Lobster', '🦞', 55, 6] },
+  // (only in the deep of the Underwater sea floor)
+  { id: 'squid', model: 'squid', label: 'Squid', emoji: '🦑', raw: [40, 25, 3], dish: ['Grilled Squid', '🍢', 65, 6] },
+];
+export const cookedIdOf = (id) => `cooked${id[0].toUpperCase()}${id.slice(1)}`;
+for (const k of FISH_KINDS) {
+  const [price, sell, heal] = k.raw;
+  const [label, emoji, dishPrice, dishHeal] = k.dish;
+  // (raw: wild — no townsperson catches them: shown once held, left out of shortages)
+  GOODS[k.id] = { label: k.label, emoji: k.emoji, price, target: 1, wild: true, sell, food: true, heal, model: k.model };
+  GOODS[cookedIdOf(k.id)] = { label, emoji, price: dishPrice, target: 2, food: true, heal: dishHeal, cooked: true, model: k.model };
+}
+// The raw catch → its dish (the koi's grilled fish; every FISH_KINDS one's)
+export const FISH_DISH = { fish: 'grilledFish', ...Object.fromEntries(FISH_KINDS.map((k) => [k.id, cookedIdOf(k.id)])) };
 export const ELIXIR_S = 300;           // s the golden elixir lasts (its speed: ELIXIR_SWIM_SCALE in bootstrapGameApp.js)
 export const GOOD_IDS = Object.keys(GOODS);
 export const RAW_IDS = GOOD_IDS.filter((g) => !GOODS[g].cooked && !GOODS[g].wild);

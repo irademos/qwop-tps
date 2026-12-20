@@ -93,7 +93,7 @@ export const FIRST_DAY = [
         do: 'goal', label: 'do', checkpoint: true, kind: 'cook', n: 1, at: 'fire', guide: 'fisher',
         progress: 'Grill a fish at the campfire',
         tips: [
-          'Walk up to the fire with your fish, press Cook and pick Grilled Fish.',
+          'Walk up to the fire with your fish, press Cook and pick the Koi to grill it.',
           'Stay by the pot a few seconds while it cooks — wander off and it\'s ruined.',
           'Two veg make a stew, if you\'ve no fish — and a drumstick or an egg cooks too.',
         ],

@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { FOOD_IDS, GOODS } from './townEconomy.js';
 import { MINUTES_PER_SEC, dist2, el, rand } from './townConfig.js';
 import { firstName } from './townPeople.js';
+import { createFishGoodMesh, fishGoodIconEl, fishIconsVersion } from './fishGoods.js';
 import { buildItemMesh, makeTextSprite } from '../village/villageMode.js';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 
@@ -52,7 +53,9 @@ const BIG_TABLE = 0.5;                // × the biggest table's area: a big (bac
 // What's served: the made dishes (cooked at a fire, chopped at the chopping table) — not raw goods
 export const MENU_IDS = FOOD_IDS.filter((g) => GOODS[g].cooked);
 // What a food looks like on a plate (villageMode.js buildItemMesh; 'stew': a bowl, 'sushi': slices)
-const DISH_BUILD = { grilledFish: 'fish', stew: 'stew', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'sushi' };
+// (the catch's dishes — grilled koi, boiled crab, grilled squid…: its own model, browned —
+// fishGoods.js)
+const DISH_BUILD = { stew: 'stew', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'sushi' };
 const menuName = (g) => GOODS[g].label;
 const menuText = (g) => `${GOODS[g].emoji} ${menuName(g)}`;
 
@@ -98,6 +101,13 @@ function buildDish(g) {
   }
   const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.016, 18), new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.5, metalness: 0 }));
   plate.position.y = 0.008;
+  if (!DISH_BUILD[g] && GOODS[g]?.model) {
+    const fish = createFishGoodMesh(g, 0.2);
+    fish.position.y = 0.016;
+    fish.rotation.y = 0.35;
+    group.add(plate, fish);
+    return group;
+  }
   const food = buildItemMesh(kind);
   food.scale.multiplyScalar(0.85);
   food.position.y = 0.016;
@@ -334,14 +344,14 @@ export function installTownRestaurant(T, ctx) {
     if (!panelOpen) return;
     const list = onTable();
     const wants = new Set(S.diners.filter((d) => d.phase === 'wait').map((d) => d.want));
-    const s = JSON.stringify([list.map((g) => have(g)), [...wants]]);
+    const s = JSON.stringify([list, list.map((g) => have(g)), [...wants], fishIconsVersion()]);
     if (s === panelSig) return;
     panelSig = s;
     grid.replaceChildren(...list.map((g) => {
       const b = el('button', `town-book-good${wants.has(g) ? ' is-active' : ''}`);
       b.type = 'button';
       b.title = menuName(g);
-      b.append(el('span', 'town-book-good-icon', GOODS[g].emoji), el('span', 'town-book-good-n', String(have(g))),
+      b.append(fishGoodIconEl(g, el('span', 'town-book-good-icon', GOODS[g].emoji)), el('span', 'town-book-good-n', String(have(g))),
         el('span', 'town-book-good-label', menuName(g)));
       b.addEventListener('click', () => take(g));
       return b;

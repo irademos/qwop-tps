@@ -22,7 +22,8 @@ import * as THREE from 'three';
 import {
   makeTextSprite, buildItemMesh, loadTreasureChest, loadWizardStall, loadMarketStall, loadStallPotion, CHEST_PRIZE_DELAY_MS,
 } from '../village/villageMode.js';
-import { MARKET_WARES } from './townEconomy.js';
+import { GOODS, MARKET_WARES } from './townEconomy.js';
+import { createFishGoodMesh } from './fishGoods.js';
 import { createBombMesh, getBombGLTF } from '../characters/BombThrowerEnemy.js';
 import { createFishingRodModel } from '../items/fishingRod.js';
 
@@ -58,7 +59,20 @@ const SPOT_ITEM_GAP = 0.3;           // m between the things on a spot / a marke
 const WIZARD_ITEMS = [{ id: 'broom' }];
 export const STALL_ITEMS = { shop: SHOP_ITEMS, wizard: WIZARD_ITEMS };
 // What a selling spot's good looks like (townEconomy.js MARKET_WARES)
-const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'fish', goldenFish: 'fish', squid: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod', life: 'lifePotion', mana: 'manaPotion', wand: 'wand' };
+const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod', life: 'lifePotion', mana: 'manaPotion', wand: 'wand' };
+// (the catch but the koi — the golden fish, a crab, a squid, their dishes…: its own model, two of
+// it — fishGoods.js)
+const buildOf = (id) => (id !== 'fish' && GOODS[id]?.model ? `catch:${id}` : MARKET_BUILD[id] ?? 'veg');
+const makeCatchMesh = (id) => {
+  const g = new THREE.Group();
+  [[-0.01, -0.045, 0.2], [0.02, 0.045, -0.25]].forEach(([x, z, yaw]) => {
+    const one = createFishGoodMesh(id, 0.24);
+    one.position.set(x, 0, z);
+    one.rotation.y = yaw;
+    g.add(one);
+  });
+  return g;
+};
 
 const SHOP_FOV = 55;
 const CAMERA_LERP = 4;               // 1/s
@@ -233,7 +247,8 @@ export function createTownStalls(ctx) {
     return g;
   };
   const makeItemMesh = (build, bombGltf, scale = 1) => {
-    const mesh = build === 'bomb' && bombGltf ? createBombMesh(bombGltf)
+    const mesh = build.startsWith('catch:') ? makeCatchMesh(build.slice(6))
+      : build === 'bomb' && bombGltf ? createBombMesh(bombGltf)
       : build === 'rod' ? createFishingRodModel() : build === 'lockpick' ? makeLockpickMesh()
       : build === 'seeds' ? makeSeedsMesh() : build === 'stew' ? makeStewMesh()
         : build === 'lifePotion' || build === 'manaPotion' ? makePotionMesh(build === 'lifePotion' ? 'life' : 'mana') : buildItemMesh(build);
@@ -380,7 +395,7 @@ export function createTownStalls(ctx) {
       stall.place = (object, offset) => object.position.set(offset, counterY, counterZ);
       stall.items = MARKET_WARES.map((id) => {
         const object = new THREE.Group();
-        object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg'));
+        object.add(makeItemMesh(buildOf(id)));
         object.position.set(0, counterY, counterZ);
         object.rotation.y = 0;
         root.add(object);
@@ -441,7 +456,7 @@ export function createTownStalls(ctx) {
       stalls[sp.key] = stall;
       stall.items = MARKET_WARES.map((id) => {
         const object = new THREE.Group();
-        object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg', bombGltf, layout.itemScale));
+        object.add(makeItemMesh(buildOf(id), bombGltf, layout.itemScale));
         placeOnCounter(object, { counter: sp.counter, along: sp.along });
         root.add(object);
         object.traverse((m) => { if (m.isMesh) m.castShadow = true; });
@@ -485,7 +500,7 @@ export function createTownStalls(ctx) {
     stalls[key] = stall;
     stall.items = MARKET_WARES.map((id) => {
       const object = new THREE.Group();
-      object.add(makeItemMesh(MARKET_BUILD[id] ?? 'veg', null, layout.itemScale));
+      object.add(makeItemMesh(buildOf(id), null, layout.itemScale));
       placeOnCounter(object, { counter: layout.tableIds[0], along: main.alongX ? (main.x0 + main.x1) / 2 : (main.z0 + main.z1) / 2 }, layout);
       root.add(object);
       object.traverse((m) => { if (m.isMesh) m.castShadow = true; });
