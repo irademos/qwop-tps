@@ -9,7 +9,7 @@ A browser-based 3D sword-fighting game, **Sword Showdown** (the repo name "qwop-
 - **Showdown** — single player, stage by stage along island paths: waves of swordsmen / bombers / wand casters / archers, a boss that talks first, a village between stages (shop, characters, campfire), the story of Pemberton (final boss, stage 11), then **open roam** with quests and a pirate-ship **voyage**.
 - **Endless** — Showdown's waves with no end while auto-walking every stage route; best kills per device / profile.
 - **Classic** — Wii Sports Resort–style: Miis, swordsmen only, 3 hearts, Block only.
-- **Town** — a living town (Brindlewick) on the island: ~18 townsfolk with homes, jobs, needs and a day / night clock; an economy of wood / fish / veg; fishing, chopping, farming, cooking, the cart / canoe / broom; crime, wanted stars and jail; bandits and the nightly defense; quest **jobs** made of reusable beats; a **shared Town** for up to 12 players.
+- **Town** — a living town (Brindlewick) on the island: ~18 townsfolk with homes, jobs, needs and a day / night clock; an economy of wood / fish / veg; fishing, chopping, farming, cooking, a restaurant's dinner rush, the cart / canoe / broom; crime, wanted stars and jail; bandits and the nightly defense; quest **jobs** made of reusable beats; a **shared Town** for up to 12 players.
 - **Story** — one player on Tree Island (washed up, the Crow, the sacred tree…); an engine running chapter data, reusing Town's systems.
 - **Multiplayer** — a lobby, 1v1 duels, Team Battle (5 v 5) / Free For All with bots, matchmaking and arena pickups, as Survival or Most Kills.
 

@@ -1,0 +1,563 @@
+// Town: the restaurant (the map's restaurant.glb — a walk-in house, src/environment/walkInHouses.js;
+// its room 'restaurant' — townRooms.js addPlaced(…, 'restaurant'), townLayout.js). Its door shuts
+// for the night like the shops' (townHomes.js doorAccess); a fire and pot in its corner cook like
+// the campfire's (townCooking.js). From DINNER_FROM_H to DINNER_TO_H it's the **dinner rush**:
+// at the big table by the back wall the player starts serving — one of each food in their bag is
+// laid out on it (planRestaurant's `back`). Townsfolk come in (hungry ones first), sit at the
+// tables (the benches — `seats`, the Sitting clip) and want one of the foods the player has (each
+// order kept back from what's left — `reserved`), shown over their heads. Taking one off the back
+// table (Take <it> / the Choose panel) puts it in the player's hands (it stays in the bag till
+// it's served — nothing's lost if the town's left meanwhile; the last one's gone from the table);
+// carried to the table of someone who wants it, it's set down in front of them and paid for
+// (its price, a tip for a quick one). They eat, then go. Waiting too long, they leave. While the
+// player serves, the town's clock runs slower (DINNER_CLOCK_SCALE — townMode.js) so the rush lasts.
+
+import * as THREE from 'three';
+import { FOOD_IDS, GOODS } from './townEconomy.js';
+import { dist2, el, rand } from './townConfig.js';
+import { firstName } from './townPeople.js';
+import { buildItemMesh, makeTextSprite } from '../village/villageMode.js';
+import { glbCharacterConfig } from '../models/glbCharacterModel.js';
+
+export const DINNER_FROM_H = 17;      // the dinner rush: 5 pm…
+export const DINNER_TO_H = 20;        // …to 8 pm (no new diners after; those in finish)
+export const DINNER_CLOCK_SCALE = 1 / 3;   // the clock's speed while the player's serving
+const DINER_EVERY_S = [3, 7];         // s between townsfolk sent in to dinner
+const DINERS_FIRST = 2;               // sent in at once when the service starts
+const MAX_DINERS = 8;                 // at the tables at once (walking in included)
+const PATIENCE_S = 100;               // s a diner waits at the table for their food
+const WALK_IN_GIVE_UP_S = 90;         // s on the way in before they give up (stuck)
+const EAT_S = 12;                     // s eating before they go
+const TIP_FAST_S = 25;                // served within this: a tip of TIP_FAST…
+const TIP_FAST = 3;
+const TIP_OK_S = 50;                  // …within this: TIP_OK
+const TIP_OK = 1;
+const BACK_REACH = 1.4;               // m off the back table's edge: its buttons
+const SERVE_REACH = 1.45;             // m from a diner (or the spot their food goes): served
+const SEAT_SPREAD = 0.25;             // m either side of a bench's middle: its two seats
+const SEAT_DROP = 0.16;               // m the sitting body sinks from the bench top (the clip's hips)
+const SEAT_BACK = 0.04;               // m back from the bench's middle, away from the table
+const DISH_IN = 0.2;                  // m in from the table's edge: where a served dish goes
+const LABEL_Y = 1.05;                 // m over the bench top: a diner's order
+const FIRE_IN = 0.95;                 // m in from the walls: the fire in the corner
+const FIRE_KEEP = 0.55;               // m round the fire walked round
+// What a food is called on the menu (the rest: its bag label)
+const MENU_NAME = { fish: 'Chopped Fish' };
+// What a food looks like on a plate (villageMode.js buildItemMesh; 'stew': a bowl)
+const DISH_BUILD = { fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg' };
+const menuName = (g) => MENU_NAME[g] ?? GOODS[g].label;
+const menuText = (g) => `${GOODS[g].emoji} ${menuName(g)}`;
+
+const _q = new THREE.Quaternion();
+const _UP = new THREE.Vector3(0, 1, 0);
+const _fwd = new THREE.Vector3();
+
+// A plate with the food on it (or a bowl of stew)
+function makeDish(g) {
+  const group = new THREE.Group();
+  const kind = DISH_BUILD[g] ?? 'fish';
+  if (kind === 'stew') {
+    const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.05, 0.055, 14), new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.9, metalness: 0 }));
+    bowl.position.y = 0.0275;
+    const stew = new THREE.Mesh(new THREE.CircleGeometry(0.066, 14), new THREE.MeshStandardMaterial({ color: 0xb5622a, roughness: 0.7, metalness: 0 }));
+    stew.rotation.x = -Math.PI / 2;
+    stew.position.y = 0.05;
+    group.add(bowl, stew);
+    return group;
+  }
+  const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.016, 18), new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.5, metalness: 0 }));
+  plate.position.y = 0.008;
+  const food = buildItemMesh(kind);
+  food.scale.multiplyScalar(0.85);
+  food.position.y = 0.016;
+  // (cooked: browner — the raw goods' look, darkened)
+  if (GOODS[g]?.cooked) {
+    food.traverse((o) => {
+      if (!o.isMesh || !o.material?.color) return;
+      o.material = o.material.clone();
+      o.material.color.multiplyScalar(0.72).lerp(new THREE.Color(0x8a4a1c), 0.25);
+    });
+  }
+  group.add(plate, food);
+  return group;
+}
+function disposeObject(o) {
+  o.parent?.remove(o);
+  o.traverse((m) => {
+    if (!m.isMesh && !m.isSprite) return;
+    m.geometry?.dispose?.();
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const x of mats) { x?.map?.dispose?.(); x?.dispose?.(); }
+  });
+}
+
+// T: the town's shared state + functions (createTownMode in townMode.js); ctx: the game
+export function installTownRestaurant(T, ctx) {
+  const S = {
+    serving: false,
+    carrying: null,      // the food in the player's hands (still in the bag till served)
+    diners: [],          // { n, seat, want, phase: 'go' | 'wait' | 'eat', at, label, dish }
+    reserved: {},        // food → orders not served yet
+    nextAt: 0,
+    served: 0,
+    earned: 0,
+    tableSig: '',
+    tableDishes: [],     // the back table's dishes
+    held: null,          // the dish in the player's hands
+    wrongNoteAt: -1e9,
+    welcomeAt: -1e9,
+  };
+  T.restaurant = S;
+  const R = () => T.layout?.places.restaurant ?? null;
+  const hour = () => T.hour();
+  const inHours = () => hour() >= DINNER_FROM_H && hour() < DINNER_TO_H;
+  const inside = () => T.inRoom === 'restaurant';
+  const have = (g) => T.goods[g] || 0;
+  const available = (g) => have(g) - (S.reserved[g] || 0);
+  const foods = () => FOOD_IDS.filter((g) => have(g) > 0);
+  // (on the back table: one of each food the bag holds, but the one in hand if it's the last)
+  const onTable = () => FOOD_IDS.filter((g) => have(g) - (S.carrying === g ? 1 : 0) > 0);
+
+  // ── The plan (townLayout.js buildLayout): from the house's furniture — the big table at the back
+  // (the biggest), the benches' seats facing their tables, the fire's corner ──
+  const planRestaurant = (house) => {
+    const tables = house.markers.filter((m) => m.kind === 'table' && m.own.inside).map((m) => m.own);
+    const benches = house.markers.filter((m) => m.kind === 'bench' && m.own.inside).map((m) => m.own);
+    if (!tables.length) return null;
+    const area = (b) => (b.x1 - b.x0) * (b.z1 - b.z0);
+    const back = tables.reduce((a, b) => (area(b) > area(a) ? b : a));
+    const small = tables.filter((t) => t !== back);
+    const world = (l, y = 0) => ({ ...house.toWorld(l.x, l.z), y: house.origin.y + y });
+    const yawOf = (l, f) => {
+      const a = house.toWorld(l.x, l.z);
+      const b = house.toWorld(l.x + f.x, l.z + f.z);
+      return Math.atan2(b.x - a.x, b.z - a.z);
+    };
+    const seats = [];
+    for (const b of benches) {
+      let t = null;
+      let td = Infinity;
+      for (const c of small) {
+        const d = dist2(b.cx, b.cz, c.cx, c.cz);
+        if (d < td) { td = d; t = c; }
+      }
+      if (!t || td > 2.2) continue;
+      const f = b.alongX ? { x: 0, z: Math.sign(t.cz - b.cz) || 1 } : { x: Math.sign(t.cx - b.cx) || 1, z: 0 };
+      const halfDepth = b.alongX ? (b.z1 - b.z0) / 2 : (b.x1 - b.x0) / 2;
+      for (const k of [-1, 1]) {
+        const along = b.alongX ? { x: b.cx + k * SEAT_SPREAD, z: b.cz } : { x: b.cx, z: b.cz + k * SEAT_SPREAD };
+        const seatL = { x: along.x - f.x * SEAT_BACK, z: along.z - f.z * SEAT_BACK };
+        const approachL = { x: along.x - f.x * (halfDepth + 0.35), z: along.z - f.z * (halfDepth + 0.35) };
+        // (the dish: on the table in front of them, in from its edge)
+        const dishL = f.z
+          ? { x: THREE.MathUtils.clamp(along.x, t.x0 + 0.14, t.x1 - 0.14), z: (f.z > 0 ? t.z0 : t.z1) + f.z * DISH_IN }
+          : { x: (f.x > 0 ? t.x0 : t.x1) + f.x * DISH_IN, z: THREE.MathUtils.clamp(along.z, t.z0 + 0.14, t.z1 - 0.14) };
+        seats.push({
+          seat: world(seatL, b.top), approach: world(approachL), dish: world(dishL, t.top),
+          yaw: yawOf(seatL, f), taken: null,
+        });
+      }
+    }
+    // (the fire: the back corner with the most room round it)
+    const corners = [-1, 1].map((s) => ({ x: s * (house.halfW - FIRE_IN), z: -(house.halfD - FIRE_IN) }));
+    const clearance = (p) => Math.min(...[...tables, ...benches].map((b) => Math.hypot(
+      Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.z0 - p.z, 0, p.z - b.z1))));
+    const fireL = corners.reduce((a, b) => (clearance(b) > clearance(a) ? b : a));
+    // (the back table's side to the room, and its long way — the dishes laid along it)
+    const roomSide = back.alongX ? { x: 0, z: Math.sign(-back.cz) || 1 } : { x: Math.sign(-back.cx) || 1, z: 0 };
+    return {
+      key: 'restaurant', house, seats,
+      back: { ...back, world: world({ x: back.cx, z: back.cz }, back.top), roomSide },
+      fire: world(fireL),
+      fireBlock: { x0: fireL.x - FIRE_KEEP, x1: fireL.x + FIRE_KEEP, z0: fireL.z - FIRE_KEEP, z1: fireL.z + FIRE_KEEP, top: 0.4 },
+    };
+  };
+  // How far the player is off the back table's edge (m)
+  const backDist = () => {
+    const P = R();
+    if (!P || !inside()) return Infinity;
+    const p = T.playerPos();
+    const l = P.house.toLocal(p.x, p.z);
+    const b = P.back;
+    return Math.hypot(Math.max(b.x0 - l.x, 0, l.x - b.x1), Math.max(b.z0 - l.z, 0, l.z - b.z1));
+  };
+
+  // ── The back table's spread (rebuilt as what's on it changes) ──
+  const syncTable = () => {
+    const P = R();
+    const list = S.serving ? onTable() : [];
+    const sig = list.join(',');
+    if (!P || sig === S.tableSig) return;
+    S.tableSig = sig;
+    for (const d of S.tableDishes) disposeObject(d);
+    S.tableDishes = [];
+    const b = P.back;
+    const len = b.alongX ? b.x1 - b.x0 : b.z1 - b.z0;
+    // (two rows when it's a long spread: the room's side first)
+    const perRow = Math.max(1, Math.ceil(list.length / 2));
+    const twoRows = list.length > 4;
+    list.forEach((g, i) => {
+      const row = twoRows ? Math.floor(i / perRow) : 0;
+      const k = twoRows ? i % perRow : i;
+      const n = twoRows ? perRow : list.length;
+      const along = -len / 2 + (len * (k + 1)) / (n + 1);
+      // (m toward the room's side of the table: the front row nearer the player)
+      const across = twoRows ? (row ? -0.2 : 0.3) : 0.2;
+      const lx = b.cx + (b.alongX ? along : b.roomSide.x * across);
+      const lz = b.cz + (b.alongX ? b.roomSide.z * across : along);
+      const w = P.house.toWorld(lx, lz);
+      const dish = makeDish(g);
+      dish.position.set(w.x, P.house.origin.y + b.top, w.z);
+      dish.rotation.y = P.house.yaw + i * 0.7;
+      T.root.add(dish);
+      S.tableDishes.push(dish);
+    });
+  };
+
+  // ── Carrying (the dish held out in front) ──
+  const take = (g) => {
+    if (!S.serving || S.carrying || !onTable().includes(g)) return;
+    S.carrying = g;
+    S.held = makeDish(g);
+    T.root.add(S.held);
+    closePanel();
+    ctx.playSfx?.('pickup');
+    const wanted = S.diners.some((d) => d.phase === 'wait' && d.want === g);
+    T.feedLine(wanted ? `${menuText(g)} — take it to the table that wants it.` : `${menuText(g)} in hand. Nobody's asked for it yet.`);
+    T.actsAt = 0;
+  };
+  const putBack = ({ quiet = false } = {}) => {
+    if (!S.carrying) return;
+    if (!quiet) T.feedLine(`${menuText(S.carrying)} back on the table.`);
+    S.carrying = null;
+    if (S.held) disposeObject(S.held);
+    S.held = null;
+    T.actsAt = 0;
+  };
+  const updateHeld = () => {
+    if (!S.held) return;
+    const pm = ctx.getPlayerModel?.();
+    const p = T.playerPos();
+    if (pm) {
+      pm.getWorldQuaternion(_q);
+      _fwd.set(0, 0, 1).applyQuaternion(_q).setY(0).normalize();
+      S.held.position.set(p.x + _fwd.x * 0.3, p.y + 0.52, p.z + _fwd.z * 0.3);
+      S.held.quaternion.copy(_q);
+    } else S.held.position.set(p.x, p.y + 0.52, p.z);
+  };
+
+  // ── The Choose panel: the back table's spread (the bag's grid look, like the Cook list) ──
+  const panel = el('div', 'town-market town-cook ui-panel hidden');
+  panel.addEventListener('pointerdown', (e) => e.stopPropagation());
+  T.hud.append(panel);
+  const head = el('div', 'town-market-head');
+  const closeBtn = el('button', 'ui-btn-secondary town-market-btn town-market-close', '✕');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.addEventListener('click', () => closePanel());
+  head.append(el('div', 'town-market-title', 'Serve'), closeBtn);
+  const sub = el('div', 'town-market-purse', 'Tap a dish to carry it.');
+  const grid = el('div', 'town-book-bag town-cook-grid');
+  panel.append(head, sub, grid);
+  let panelOpen = false;
+  let panelSig = '';
+  const closePanel = () => {
+    if (!panelOpen) return;
+    panelOpen = false;
+    panel.classList.add('hidden');
+    T.actsAt = 0;
+  };
+  const openPanel = () => {
+    panelOpen = true;
+    panelSig = '';
+    panel.classList.remove('hidden');
+    renderPanel();
+    T.actsAt = 0;
+  };
+  const renderPanel = () => {
+    if (!panelOpen) return;
+    const list = onTable();
+    const wants = new Set(S.diners.filter((d) => d.phase === 'wait').map((d) => d.want));
+    const s = JSON.stringify([list.map((g) => have(g)), [...wants]]);
+    if (s === panelSig) return;
+    panelSig = s;
+    grid.replaceChildren(...list.map((g) => {
+      const b = el('button', `town-book-good${wants.has(g) ? ' is-active' : ''}`);
+      b.type = 'button';
+      b.title = menuName(g);
+      b.append(el('span', 'town-book-good-icon', GOODS[g].emoji), el('span', 'town-book-good-n', String(have(g))),
+        el('span', 'town-book-good-label', menuName(g)));
+      b.addEventListener('click', () => take(g));
+      return b;
+    }));
+  };
+
+  // ── The service ──
+  const startServing = () => {
+    if (S.serving) return;
+    if (!inHours()) { T.feedLine('The dinner rush is from 5 to 8 in the evening.'); return; }
+    if (!foods().length) { T.feedLine('Nothing to serve — cook something first. There\'s a fire in the corner.'); return; }
+    S.serving = true;
+    S.served = 0;
+    S.earned = 0;
+    S.nextAt = T.simT;
+    for (let i = 0; i < DINERS_FIRST; i++) sendDiner();
+    S.nextAt = T.simT + rand(...DINER_EVERY_S);
+    ctx.playSfx?.('book');
+    T.feedLine(`Dinner's on! ${onTable().map((g) => GOODS[g].emoji).join(' ')} on the table — bring each table what it asks for.`);
+    T.actsAt = 0;
+  };
+  const stopServing = ({ quiet = false } = {}) => {
+    if (!S.serving) return;
+    S.serving = false;
+    putBack({ quiet: true });
+    closePanel();
+    // (those still waiting give up; those eating finish)
+    for (const d of [...S.diners]) if (d.phase !== 'eat') leave(d, { line: quiet ? null : 'Oh. Never mind, then.' });
+    if (!quiet) {
+      T.feedLine(S.served ? `Dinner's done: ${S.served} served, ${S.earned} coins.` : 'Dinner\'s done.');
+      if (S.served) T.popup?.({ icon: '🍽️', title: 'Dinner rush', sub: `${S.served} served · +${S.earned} 🪙` });
+    }
+    syncTable();
+    T.actsAt = 0;
+  };
+
+  // Who can come in to dinner: an ordinary townsperson, free now
+  const BUSY = new Set(['sell', 'deliver', 'talk', 'chat', 'flee', 'respond', 'search', 'hide', 'jailed', 'lost', 'quest', 'follow', 'ally', 'holdup', 'mug', 'arrest', 'brawl', 'defend', 'wreck', 'siege', 'rebuild', 'seek', 'dine', 'raid', 'raidHome', 'prowl', 'burgle']);
+  const canDine = (n) => n.alive && !n.dying && !n.fighter && !n.dining && !n.questing && !n.following && !n.ally && !n.captive
+    && !n.lost && !(n.jailedUntil > T.simT) && !n.inside && !n.def.outlaw && !n.def.law && !n.def.hermit && !n.def.keeper
+    && n.role !== 'merchant' && !BUSY.has(n.task?.type) && (T.mine(n) || T.netMode === 'client');
+  const sendDiner = () => {
+    const P = R();
+    if (!P || S.diners.length >= MAX_DINERS) return false;
+    const want = FOOD_IDS.filter((g) => available(g) > 0);
+    if (!want.length) return false;
+    const free = P.seats.filter((s) => !s.taken);
+    if (!free.length) return false;
+    const door = T.layout.places.rooms.restaurant.door;
+    let best = null;
+    let bs = -Infinity;
+    for (const n of T.npcs) {
+      if (!canDine(n)) continue;
+      const s = n.needs.hunger * 2 + Math.random() * 0.6 - Math.sqrt(dist2(n.x, n.z, door.x, door.z)) / 60;
+      if (s > bs) { bs = s; best = n; }
+    }
+    if (!best || !T.take(best)) return false;
+    // (a seat: at a table with company first, else any)
+    const busyTables = new Set(S.diners.map((d) => d.seat.dish));
+    const seat = free.find((s) => [...busyTables].some((t) => dist2(t.x, t.z, s.dish.x, s.dish.z) < 1.6)) ?? free[Math.floor(Math.random() * free.length)];
+    const g = want[Math.floor(Math.random() * want.length)];
+    seat.taken = best;
+    S.reserved[g] = (S.reserved[g] || 0) + 1;
+    const d = { n: best, seat, want: g, phase: 'go', at: T.simT, label: null, dish: null };
+    d.seatFn = () => d.pose;
+    best.dining = d;
+    best.inside = false;
+    S.diners.push(d);
+    seatDiner(best);
+    return true;
+  };
+  // (their task — on starting, and again whenever decide() comes round while they're dining)
+  const seatDiner = (n) => {
+    const d = n.dining;
+    if (!d) return;
+    if (d.phase === 'go') T.setTask(n, { type: 'dine', to: d.seat.approach, dur: Infinity });
+    else T.setTask(n, { type: 'dine', dur: Infinity });
+  };
+  const sitDown = (d) => {
+    const { n, seat } = d;
+    d.phase = 'wait';
+    d.at = T.simT;
+    n.x = seat.seat.x;
+    n.z = seat.seat.z;
+    n.yaw = seat.yaw;
+    n.path = null;
+    n.moving = false;
+    d.pose = {
+      pos: new THREE.Vector3(seat.seat.x, seat.seat.y - SEAT_DROP, seat.seat.z),
+      quat: new THREE.Quaternion().setFromAxisAngle(_UP, seat.yaw),
+      pose: glbCharacterConfig.sitClip,
+    };
+    n.seat = d.seatFn;
+    d.label = makeTextSprite(menuText(d.want), { height: 0.2 });
+    d.label.position.set(seat.seat.x, seat.seat.y + LABEL_Y, seat.seat.z);
+    T.root.add(d.label);
+    T.say(n, Math.random() < 0.5 ? `${menuName(d.want)}, please!` : `I'll have the ${menuName(d.want).toLowerCase()}.`);
+  };
+  // Off they go (served and fed, or tired of waiting): their seat's free, their order (if not
+  // served) let go, the plate cleared
+  const leave = (d, { line = null, keepTask = false } = {}) => {
+    const i = S.diners.indexOf(d);
+    if (i >= 0) S.diners.splice(i, 1);
+    const { n } = d;
+    if (d.phase !== 'eat') S.reserved[d.want] = Math.max(0, (S.reserved[d.want] || 0) - 1);
+    d.seat.taken = null;
+    if (d.label) disposeObject(d.label);
+    if (d.dish) disposeObject(d.dish);
+    d.label = null;
+    d.dish = null;
+    if (n.seat === d.seatFn) n.seat = null;
+    if (n.dining === d) n.dining = null;
+    if (line && n.alive) T.say(n, line);
+    if (!keepTask && n.task?.type === 'dine') {
+      // (up from the bench into the aisle, then on with their day)
+      if (d.phase !== 'go') { n.x = d.seat.approach.x; n.z = d.seat.approach.z; }
+      n.task = null;
+      n.path = null;
+    }
+  };
+  // A diner's frame (townReactions.js updateSpecialTask — the 'dine' task)
+  const updateDiner = (n, t, dt) => {
+    const d = n.dining;
+    if (!d) { n.task = null; return true; }
+    if (d.phase === 'go') {
+      if (T.stepPath(n, dt, 1.2 * n.speedScale)) sitDown(d);
+      else if (T.simT - d.at > WALK_IN_GIVE_UP_S) leave(d);
+      return true;
+    }
+    n.moving = false;
+    n.yaw = d.seat.yaw;
+    if (d.phase === 'wait' && T.simT - d.at > PATIENCE_S) {
+      leave(d, { line: 'Too slow! I\'m off.' });
+      T.feedLine(`${firstName(n.name)} gave up waiting for ${menuName(d.want).toLowerCase()}.`);
+    } else if (d.phase === 'eat' && T.simT > d.until) {
+      leave(d, { line: Math.random() < 0.5 ? 'Delicious. Thank you!' : 'Lovely. I\'ll be back!' });
+    }
+    return true;
+  };
+  // Carrying what a diner wants, near their table: down it goes, paid for
+  const tryServe = () => {
+    const g = S.carrying;
+    if (!g) return;
+    const p = T.playerPos();
+    let best = null;
+    let bd = Infinity;
+    let wrong = null;
+    for (const d of S.diners) {
+      if (d.phase !== 'wait') continue;
+      const r = Math.min(Math.sqrt(dist2(p.x, p.z, d.seat.seat.x, d.seat.seat.z)), Math.sqrt(dist2(p.x, p.z, d.seat.dish.x, d.seat.dish.z)));
+      if (r > SERVE_REACH) continue;
+      if (d.want !== g) { wrong = d; continue; }
+      if (r < bd) { bd = r; best = d; }
+    }
+    if (!best) {
+      if (wrong && T.simT - S.wrongNoteAt > 4) {
+        S.wrongNoteAt = T.simT;
+        T.feedLine(`${firstName(wrong.n.name)} wants ${menuText(wrong.want)}, not ${menuName(g).toLowerCase()}.`);
+      }
+      return;
+    }
+    // (eaten / sold since it was picked up: nothing to serve)
+    if (have(g) < 1) { putBack({ quiet: true }); T.feedLine(`No ${menuName(g).toLowerCase()} left in your bag.`); return; }
+    T.goods[g] -= 1;
+    T.renderGoods();
+    S.reserved[g] = Math.max(0, (S.reserved[g] || 0) - 1);
+    if (S.held) disposeObject(S.held);
+    S.held = null;
+    S.carrying = null;
+    const d = best;
+    const waited = T.simT - d.at;
+    const tip = waited < TIP_FAST_S ? TIP_FAST : waited < TIP_OK_S ? TIP_OK : 0;
+    const pay = GOODS[g].price + tip;
+    ctx.addCoins(pay);
+    S.served += 1;
+    S.earned += pay;
+    d.phase = 'eat';
+    d.until = T.simT + EAT_S;
+    d.n.needs.hunger = 0;
+    if (d.label) disposeObject(d.label);
+    d.label = null;
+    d.dish = makeDish(g);
+    d.dish.position.set(d.seat.dish.x, d.seat.dish.y, d.seat.dish.z);
+    d.dish.rotation.y = d.seat.yaw;
+    T.root.add(d.dish);
+    ctx.playSfx?.('coin');
+    T.say(d.n, tip ? 'That was quick — keep the change!' : 'Thank you!');
+    T.feedLine(`Served ${firstName(d.n.name)} ${menuText(g)}: +${pay} coins${tip ? ` (${tip} tip)` : ''}.`);
+    T.actsAt = 0;
+  };
+
+  // The food a waiting diner wants most (the longest waiting), if it's on the table
+  const nextWanted = () => {
+    const list = onTable();
+    const waits = S.diners.filter((d) => d.phase === 'wait' && list.includes(d.want)).sort((a, b) => a.at - b.at);
+    return waits[0]?.want ?? null;
+  };
+  // The restaurant's buttons (townActs.js computeActs — inside it)
+  const restaurantActs = () => {
+    if (!inside() || !R()) return [];
+    const out = [];
+    const atBack = backDist() < BACK_REACH;
+    if (S.carrying) {
+      if (atBack) out.push({ key: 'dinner:back', label: `Put back ${menuName(S.carrying).toLowerCase()}`, onClick: () => putBack() });
+      return out;
+    }
+    if (!atBack) return out;
+    if (!S.serving) {
+      if (!inHours()) out.push({ key: 'dinner:hours', label: 'Dinner: 5–8 pm', onClick: startServing });
+      else out.push({ key: 'dinner:start', label: foods().length ? 'Start serving' : 'Nothing to serve', onClick: startServing });
+      return out;
+    }
+    const g = nextWanted();
+    if (g) out.push({ key: 'dinner:take', label: `Take ${menuName(g).toLowerCase()}`, onClick: () => take(g) });
+    if (onTable().length) out.push({ key: 'dinner:choose', label: g ? 'Choose…' : 'Take food…', onClick: openPanel });
+    out.push({ key: 'dinner:stop', label: 'Stop serving', onClick: () => stopServing() });
+    return out;
+  };
+  const restaurantWelcome = () => {
+    if (T.simT - S.welcomeAt < 30) return;
+    S.welcomeAt = T.simT;
+    if (S.serving) return;
+    T.feedLine(inHours()
+      ? 'The restaurant — it\'s the dinner rush! Start serving at the big table at the back.'
+      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big table at the back.');
+  };
+
+  // ── Each frame (townMode.js update) ──
+  const updateRestaurant = (dt) => {
+    if (!R()) return;
+    // (diners taken off by something else — a fight, a job, the law, the host's word)
+    for (const d of [...S.diners]) {
+      const n = d.n;
+      if (!n.alive || n.fighter || n.dining !== d || n.task?.type !== 'dine' || !T.mine(n)) leave(d, { keepTask: true });
+    }
+    if (S.serving) {
+      if (!inside()) {
+        // (walked out: what's in hand goes back on the table)
+        if (S.carrying) putBack();
+      }
+      if (inHours() && T.simT >= S.nextAt) {
+        S.nextAt = T.simT + rand(...DINER_EVERY_S);
+        sendDiner();
+      }
+      // (the rush over and the last of them gone — or nothing left to serve and nobody waiting)
+      const over = !inHours() || (!foods().length && !S.carrying);
+      if (over && !S.diners.some((d) => d.phase !== 'eat')) stopServing();
+      tryServe();
+    }
+    syncTable();
+    updateHeld();
+    if (panelOpen) {
+      if (!S.serving || S.carrying || backDist() > BACK_REACH + 0.6 || ctx.isPlayerDead()) closePanel();
+      else renderPanel();
+    }
+  };
+  const resetRestaurant = () => {
+    for (const d of [...S.diners]) leave(d, { keepTask: true });
+    S.serving = false;
+    S.reserved = {};
+    putBack({ quiet: true });
+    closePanel();
+    for (const d of S.tableDishes) disposeObject(d);
+    S.tableDishes = [];
+    S.tableSig = '';
+  };
+  // The clock's pace: slower while serving (townMode.js)
+  const dinnerClockScale = () => (S.serving ? DINNER_CLOCK_SCALE : 1);
+
+  Object.assign(T, {
+    dinnerClockScale, planRestaurant, resetRestaurant, restaurantActs, restaurantWelcome, seatDiner,
+    updateDiner, updateRestaurant,
+    restaurantDebug: () => ({ S, P: R(), startServing, stopServing, take, sendDiner }),
+  });
+}

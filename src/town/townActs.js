@@ -202,6 +202,8 @@ export function installTownActs(T, ctx) {
       if (!T.rooms.isPlaced(T.inRoom) && dist2(p.x, p.z, d.x, d.z) < 1.8) out.push({ key: 'leave', label: 'Leave', onClick: T.leaveRoom });
       out.push(...T.chestActs());
       out.push(...T.bedActs());
+      // (the restaurant: the back table's — Start serving, Take <food>… — townRestaurant.js)
+      if (calm) out.push(...T.restaurantActs());
     }
     // A locked door (townHomes.js): buy the player's house, knock, pick the lock
     if (calm) out.push(...T.doorActs());

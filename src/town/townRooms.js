@@ -228,8 +228,114 @@ const wallBox = (w, h, d, material) => {
 // own place in the grid
 // (the trade shops — townEconomy.js TRADE_SHOPS — far past any home's)
 const roomIndex = (key) => (key === 'shop' ? 0 : key === 'jail' ? 1 : /^home\d+$/.test(key) ? 2 + Number(key.slice(4))
-  : TRADE_SHOP_KEYS.includes(key) ? TRADE_ROOM_INDEX + TRADE_SHOP_KEYS.indexOf(key) : -1);
+  : TRADE_SHOP_KEYS.includes(key) ? TRADE_ROOM_INDEX + TRADE_SHOP_KEYS.indexOf(key)
+    : key === 'restaurant' ? RESTAURANT_ROOM_INDEX : -1);
 const TRADE_ROOM_INDEX = 900;
+const RESTAURANT_ROOM_INDEX = 950;
+
+// A walk across a furnished room (the restaurant — its rows of tables and benches): a grid of
+// GRID_CELL m cells over its floor, the walls and every block kept off by GRID_KEEP, searched
+// (A*, 8 ways) from one spot to the other and pulled straight where nothing's in the way.
+// → route(from, to): the local waypoints after `from`, ending at `to`. The grid's made once.
+const GRID_CELL = 0.2;
+const GRID_KEEP = 0.24;
+function gridRouter(type) {
+  const nx = Math.max(1, Math.ceil((type.halfW * 2) / GRID_CELL));
+  const nz = Math.max(1, Math.ceil((type.halfD * 2) / GRID_CELL));
+  const cx = (i) => -type.halfW + (i + 0.5) * GRID_CELL;
+  const cz = (j) => -type.halfD + (j + 0.5) * GRID_CELL;
+  let free = null;
+  const build = () => {
+    free = new Uint8Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) free[j * nx + i] = freeLocal(type, cx(i), cz(j), GRID_KEEP) ? 1 : 0;
+  };
+  const cellOf = (p) => ({
+    i: THREE.MathUtils.clamp(Math.floor((p.x + type.halfW) / GRID_CELL), 0, nx - 1),
+    j: THREE.MathUtils.clamp(Math.floor((p.z + type.halfD) / GRID_CELL), 0, nz - 1),
+  });
+  // (the free cell nearest a spot — one on a bench is next to it)
+  const nearestFree = (p) => {
+    const { i, j } = cellOf(p);
+    for (let r = 0; r < Math.max(nx, nz); r++) {
+      let best = -1;
+      let bd = Infinity;
+      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+        if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+        const a = i + di;
+        const b = j + dj;
+        if (a < 0 || b < 0 || a >= nx || b >= nz || !free[b * nx + a]) continue;
+        const d = (cx(a) - p.x) ** 2 + (cz(b) - p.z) ** 2;
+        if (d < bd) { bd = d; best = b * nx + a; }
+      }
+      if (best >= 0) return best;
+    }
+    return -1;
+  };
+  // (a straight walk from a to b stays on free cells)
+  const clear = (a, b) => {
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / (GRID_CELL * 0.5));
+    for (let k = 1; k < n; k++) {
+      const { i, j } = cellOf({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+      if (!free[j * nx + i]) return false;
+    }
+    return true;
+  };
+  return (from, to) => {
+    if (!free) build();
+    if (clear(from, to)) return [to];
+    const s = nearestFree(from);
+    const g = nearestFree(to);
+    if (s < 0 || g < 0) return [to];
+    const cost = new Float32Array(nx * nz).fill(Infinity);
+    const prev = new Int32Array(nx * nz).fill(-1);
+    const done = new Uint8Array(nx * nz);
+    const open = [s];
+    cost[s] = 0;
+    const gi = g % nx;
+    const gj = Math.floor(g / nx);
+    const h = (c) => Math.hypot((c % nx) - gi, Math.floor(c / nx) - gj);
+    while (open.length) {
+      let bi = 0;
+      for (let k = 1; k < open.length; k++) if (cost[open[k]] + h(open[k]) < cost[open[bi]] + h(open[bi])) bi = k;
+      const c = open[bi];
+      open[bi] = open[open.length - 1];
+      open.pop();
+      if (c === g) break;
+      if (done[c]) continue;
+      done[c] = 1;
+      const ci = c % nx;
+      const cj = Math.floor(c / nx);
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue;
+        const a = ci + di;
+        const b = cj + dj;
+        if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
+        const k = b * nx + a;
+        // (no cutting a corner past a blocked cell)
+        if (!free[k] || done[k] || (di && dj && (!free[cj * nx + a] || !free[b * nx + ci]))) continue;
+        const nc = cost[c] + (di && dj ? Math.SQRT2 : 1);
+        if (nc < cost[k]) { cost[k] = nc; prev[k] = c; open.push(k); }
+      }
+    }
+    if (prev[g] < 0 && g !== s) return [to];
+    const cells = [];
+    for (let c = g; c >= 0; c = prev[c]) { cells.push({ x: cx(c % nx), z: cz(Math.floor(c / nx)) }); if (c === s) break; }
+    cells.reverse();
+    cells.push(to);
+    // (pulled straight: from each point, on to the furthest one in sight)
+    const out = [];
+    let at = from;
+    let k = 0;
+    while (k < cells.length) {
+      let far = k;
+      for (let m = cells.length - 1; m > k; m--) if (clear(at, cells[m])) { far = m; break; }
+      at = cells[far];
+      out.push(at);
+      k = far + 1;
+    }
+    return out;
+  };
+}
 const originOf = (index) => ({
   x: ROOMS_ORIGIN.x - (index % ROOM_COLUMNS) * ROOM_SPACING,
   y: ROOMS_ORIGIN.y,
@@ -291,6 +397,7 @@ export function createTownRooms(ctx) {
     const index = roomIndex(key);
     if (index < 0) throw new Error(`[Town] bad room key ${key}`);
     if (typeName === 'shop') return addPlacedShop(key, index, house);
+    if (typeName === 'restaurant') return addPlacedRestaurant(key, index, house);
     if (rooms[index]) return rooms[index];
     const bed = house.pieces.bed;
     const chest = bed ? placedChest(house, bed) : null;
@@ -337,6 +444,34 @@ export function createTownRooms(ctx) {
     rooms[index] = room;
     placedRooms.push(room);
     return room;
+  };
+  // The restaurant (src/town/townRestaurant.js): the house as it is — its tables and benches walked
+  // round (the player: walkInHouses.js; townsfolk: the grid — gridRouter), `extraBlocks` too (its
+  // cooking fire — local boxes)
+  const addPlacedRestaurant = (key, index, house, extraBlocks = []) => {
+    if (rooms[index]) return rooms[index];
+    const type = {
+      placed: true,
+      halfW: house.halfW, halfD: house.halfD, notches: house.notches, height: house.cameraTop,
+      door: { x: house.door.x, halfW: house.door.halfW, h: house.door.h, back: 0 },
+      blocks: [house.pieces.table, house.pieces.bench, house.pieces.bed, ...house.blocks, ...extraBlocks].filter(Boolean),
+      chest: null, bed: null,
+    };
+    type.route = gridRouter(type);
+    const room = {
+      key, type, typeName: 'restaurant', origin: { ...house.origin }, house, root: null, doorway: null, windows: [],
+      loaded: true, outMat: null, portal: null, panes: [], cube: null, capturedAt: -Infinity, capturedNight: null,
+    };
+    rooms[index] = room;
+    placedRooms.push(room);
+    return room;
+  };
+  // (something more to walk round in a placed room — local box: the restaurant's fire)
+  const addBlock = (key, box) => {
+    const r = get(key);
+    if (!r?.type.placed) return;
+    r.type.blocks.push(box);
+    if (r.typeName === 'restaurant') r.type.route = gridRouter(r.type);
   };
   // Where things are in a shop (townShopLayout.js): the walk-in house's, else the old room's
   // (a trade shop's — townEconomy.js TRADE_SHOPS: null till it's one)
@@ -863,7 +998,7 @@ export function createTownRooms(ctx) {
   const placedKeyOf = (house) => placedRooms.find((r) => r.house === house)?.key ?? null;
 
   return {
-    PLACED_DOOR_OPEN_DIST, add, addPlaced, isPlaced, placedKeyOf, shopLayout, clampInside, placedFloorAt, syncPlaced, updatePlacedDoors, withinWalls, build, get, toWorld, toLocal,
+    PLACED_DOOR_OPEN_DIST, add, addBlock, addPlaced, isPlaced, placedKeyOf, shopLayout, clampInside, placedFloorAt, syncPlaced, updatePlacedDoors, withinWalls, build, get, toWorld, toLocal,
     roomAt, kindAt, isFree, doorInside, roomPath, spotNear, bedside, somewhereIn, sleepPose, chestSpot,
     jailSpots, constrainToCell, outsideCell, cellDoor,
     constrainPlayer, leftThroughDoor, clampCamera,

@@ -16,7 +16,7 @@ import { pickTowerSite } from './townTower.js';
 
 const VEG_CROP_LENGTH = 0.24; // m, the longest side of a field crop's vegetable
 import {
-  BUILDING_RE, CABIN_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, MARKET_STALL_NUDGE, MARKET_STALL_SPOTS, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE, WOODS_MIN_DIST, WOODS_R,
+  BUILDING_RE, CABIN_RE, RESTAURANT_RE, CAMP_CHASE_DIST, CAMP_DIST, DRIVE_BOUNDS, DOOR_ENTER_DIST, EXTRA_HOUSES, HOUSE_DOORS, HOUSE_DOOR_MAX_OUT, HOUSE_DOOR_OUT, HOUSE_DOOR_STEP, MARKET_STALL_NUDGE, MARKET_STALL_SPOTS, NAV_BOUNDS, NAV_CELL, NAV_START, PLOT_COUNT, FIELD_BOX_LEN, FIELD_BOX_W, FIELD_BOX_H as FIELD_PLANTER_HEIGHT, FIELD_ROW_GAP, FIELD_SLOT_GAP, PLANTER_SLOTS, STUMP_RE, TOWN_BOUNDS, TREE_RE, WOODS_MIN_DIST, WOODS_R,
   TREE_TRUNK_RADIUS, WIZARD_CABIN_STALL, WIZARD_HUT_DIST, WIZARD_STALL_DIST, dist2,
 } from './townConfig.js';
 
@@ -199,6 +199,17 @@ export function installTownLayout(T, ctx) {
       shops[key] = { key, kind: tradeShopOf(key) ? 'trade' : key, building, door, doorway, out, exitYaw, enterDist: placed ? null : enterDist, placed };
       rooms[key] = shops[key];
     });
+    // The restaurant (townRestaurant.js): the map's restaurant.glb walk-in house, if it has one —
+    // a room of its own (townRooms.js addPlaced(…, 'restaurant')), nobody's home
+    const restaurantB = objects.find((o) => RESTAURANT_RE.test(o.file ?? ''));
+    const restaurantWi = walkInOf(restaurantB);
+    const restaurantDoor = restaurantWi ? doorOf(restaurantB) : null;
+    let restaurant = null;
+    if (restaurantDoor && T.rooms.addPlaced('restaurant', restaurantWi, 'restaurant')) {
+      rooms.restaurant = { key: 'restaurant', kind: 'restaurant', building: restaurantB, ...restaurantDoor, enterDist: null, placed: true };
+      restaurant = T.planRestaurant?.(restaurantWi) ?? null;
+      if (restaurant) T.rooms.addBlock('restaurant', restaurant.fireBlock);
+    }
     // (the houses that aren't homes)
     const notHomes = Object.values(shops).map((h) => h.building).filter(Boolean);
     const market = marketHouse.door;
@@ -524,7 +535,7 @@ export function installTownLayout(T, ctx) {
     }
     if (wizardTower) { nav.block(wizardTower.x, wizardTower.z, wizardTower.blockR); nav.refresh(); }
     const places = {
-      center: C, market, marketStalls, shops, rooms, fire,
+      center: C, market, marketStalls, shops, rooms, fire, restaurant,
       // (the shop / the jail torn down by the bandits — townRebuild.js: the weaponsmith by its
       // rubble, the cell a cage of bars outside the jail, the sheriff beside it)
       get merchantSpot() { return T.ruinSpots?.('shop')?.keeper ?? merchantSpot; },
@@ -601,6 +612,23 @@ export function installTownLayout(T, ctx) {
     const cookPot = T.makeCookPot();
     cookPot.position.copy(fire.group.position);
     group.add(cookPot);
+    // The restaurant's (townRestaurant.js): a fire and pot of its own in its corner — cooked on
+    // like the campfire's (townCooking.js) — and its sign over the door
+    let restaurantFire = null;
+    let restaurantPot = null;
+    const R = places.restaurant;
+    if (R) {
+      restaurantFire = makeCampfire();
+      restaurantFire.group.position.set(R.fire.x, R.fire.y, R.fire.z);
+      group.add(restaurantFire.group);
+      restaurantPot = T.makeCookPot();
+      restaurantPot.position.copy(restaurantFire.group.position);
+      group.add(restaurantPot);
+      const { door, exitYaw } = places.rooms.restaurant;
+      const sign = makeTextSprite('🍽️ Restaurant', { height: 0.34 });
+      sign.position.set(door.x + Math.sin(exitYaw) * 0.3, groundAt(door.x, door.z) + 3.2, door.z + Math.cos(exitYaw) * 0.3);
+      group.add(sign);
+    }
     // The jail's cell door (townRooms.js builds the cell): swung open / shut in townMode.js
     const door = T.rooms.cellDoor();
     const wood = new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 1, metalness: 0 });
@@ -682,7 +710,7 @@ export function installTownLayout(T, ctx) {
     const campSign = makeTextSprite('Bandit camp', { height: 0.28 });
     campSign.position.set(places.camp.x, groundAt(places.camp.x, places.camp.z) + 2.3, places.camp.z);
     group.add(campSign);
-    return { group, fire, door, campFire, cookPot };
+    return { group, fire, door, campFire, cookPot, restaurantFire, restaurantPot };
   };
 
   Object.assign(T, {

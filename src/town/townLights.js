@@ -21,7 +21,7 @@ export function installTownLights(T, ctx) {
   const buildSpots = () => {
     spots = [];
     for (const p of ctx.getRoadLamps?.() ?? []) spots.push({ kind: 'lamp', x: p.x, y: p.y, z: p.z });
-    for (const fire of [T.layout.props.fire, T.layout.props.campFire]) {
+    for (const fire of [T.layout.props.fire, T.layout.props.campFire, T.layout.props.restaurantFire]) {
       if (!fire) continue;
       const g = fire.group.position;
       spots.push({ kind: 'fire', x: g.x, y: g.y + TOWN_FIRE_LIGHT.y, z: g.z, fire });
@@ -63,9 +63,10 @@ export function installTownLights(T, ctx) {
       ctx.setRoadLampsLit?.(level);
     }
     for (const sp of spots) if (sp.fire) sp.fire.glow.scale.setScalar(1 + (TOWN_FIRE_GLOW_NIGHT - 1) * level);
-    // Which spots get a light: the nearest lit ones (none while the player's in a house's room)
+    // Which spots get a light: the nearest lit ones (none while the player's in a house's room —
+    // but the restaurant: its fire lights it)
     _want.clear();
-    if (!T.inRoom) {
+    if (!T.inRoom || T.inRoom === 'restaurant') {
       const p = T.playerPos();
       const max2 = TOWN_LIGHT_MAX_DIST * TOWN_LIGHT_MAX_DIST;
       const near = [];

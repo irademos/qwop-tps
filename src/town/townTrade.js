@@ -280,6 +280,7 @@ export function installTownTrade(T, ctx) {
     if (T.layout.places.rooms[key].kind === 'home') T.feedLine(homeLine(key));
     else if (key === 'shop' && !stallOpen(key)) T.feedLine('The weaponsmith\'s not in.');
     else if (tradeShopOf(key) && !T.stallSeller(`${key}K`)?.npc) T.feedLine(`Nobody's minding the ${tradeShopOf(key).label.toLowerCase()} just now.`);
+    else if (key === 'restaurant') T.restaurantWelcome?.();
   };
   let keepOutNoteAt = -Infinity;
   const walkInKeepOut = (house) => {
