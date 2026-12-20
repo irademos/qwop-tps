@@ -8224,6 +8224,9 @@ async function initCore(runtimeContext) {
     if (action === 'book') { if (!_uiNav.current()) town?.toggleBook(true); return; }
     if (action === 'bowUp') { releaseBowDraw(); return; } // (always let go)
     if (action === 'bombUp') { releaseBombAim(_gamePaused); return; } // (always let go)
+    // (a lone Joy-Con's Y held: the stick down calls the draw / aim off — nothing thrown)
+    if (action === 'bowCancel') { releaseBowDraw(true); return; }
+    if (action === 'bombCancel') { releaseBombAim(true); return; }
     if (action === 'wandShieldUp') { setWandShieldHold(false); return; } // (always let go)
     if (action === 'heldUp') { town?.useHeld(false); return; } // (always let go)
     if (action === 'heldDown') { if (!_gamePaused) town?.useHeld(true); return; }
@@ -8313,6 +8316,9 @@ async function initCore(runtimeContext) {
       _setBroomBoost(action === 'boostDown');
     } else if (action === 'wandShieldDown') {
       setWandShieldHold(true);
+    } else if (action === 'bowToBomb') {
+      // (a lone Joy-Con's Y held, the stick up mid-draw: a bomb aimed instead — the on-screen slide's)
+      appStateRef?.switchBowToBomb?.();
     }
   };
   // What the phone's Block bar does as an interact button right now (undefined: it's Block / Fire…;
@@ -8347,7 +8353,11 @@ async function initCore(runtimeContext) {
     // (the phone's ⚙️ Settings, and 📖 the town book in Town)
     status.menuBtns = { settings: document.body.classList.contains('settings-ready'), book: !!town?.isActive() && !_classicMode };
     const lookMode = !_classicMode && !!(town?.isActive() || story?.isActive() || seaStart?.isActive());
-    if (lookMode) { status.camStick = true; status.options = _phoneOptions(); }
+    if (lookMode) {
+      status.camStick = true; status.options = _phoneOptions();
+      // (a talk open: a lone Joy-Con's stick ▲ ▼ move between its answers)
+      status.talkOpen = !!(town?.isTalkOpen?.() || story?.isTalkOpen?.());
+    }
     // Town fishing, the line out: the bar is a reel (cranked round on the phone's screen)
     const fishing = town?.isActive() ? town.fishingHud() : seaStart?.isActive() ? seaStart.fishingHud()
       : story?.isActive() ? story.fishingHud() : null;
@@ -8593,6 +8603,19 @@ async function initCore(runtimeContext) {
         action: (a) => _handlePhoneAction(a),
         joystick: (angle, force) => _applyRemoteJoystick(angle, force),
         look: (x, y) => _applyRemoteLook(x, y),
+        // Fishing / a speared fish's string, the reel up: radians cranked on the stick (like the phone's reel)
+        reel: (rad) => { if (rad > 0 && Number.isFinite(rad)) _phoneReel.pending += Math.min(20, rad); },
+        // A lone Joy-Con (one stick): the camera follows the walk; the stick click snaps it round
+        autoCamera: (on) => { if (playerControls) { playerControls.autoFollowCam = !!on && !_classicMode; } },
+        snapCamera: () => { if (!_classicMode && !_gamePaused) playerControls?.snapCamera?.(); },
+        // …and its gear wheel (X held): the options, shown in the middle of the screen, picked
+        wheel: {
+          options: () => (_classicMode || _gamePaused || _mpSwordOnly() ? [] : playerControls?.controllerWheel?.() ?? []),
+          show: (opts) => playerControls?.controllerPadShow?.(opts),
+          mark: (dir) => playerControls?.controllerPadMark?.(dir),
+          hide: () => playerControls?.controllerPadHide?.(),
+          pick: (id) => { if (!_gamePaused && playerControls?.enabled) playerControls.controllerPick(id); },
+        },
         setBlocking: (on) => { if (!_phoneSwordConn?.open) window.phoneSwordGyro.blocking = !!on; },
         recalibrate: () => window.phoneSwordRecalibrate?.(),
         // Settings → Sword Gyro → Controller Vibration (0…1, saved per device)

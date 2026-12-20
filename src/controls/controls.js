@@ -25,6 +25,14 @@ const DEFAULT_CAMERA_DISTANCE = 1.0;
 // The phone controller's camera joystick (Town / Story — phone-sword.html): turn rates at full tilt
 const REMOTE_LOOK_YAW_RATE = 2.6;    // rad/s
 const REMOTE_LOOK_PITCH_RATE = 1.4;  // rad/s
+// A lone Joy-Con (one stick: no camera stick — gameController.js): walking forward with the
+// stick pushed to a side swings the camera (and the body) round that way, at up to this rate;
+// straight sideways still strafes. The pitch eases back level as you walk.
+const AUTO_FOLLOW_YAW_RATE = 1.7;   // rad/s
+const AUTO_FOLLOW_PITCH_RATE = 0.8; // 1/s
+// …and a stick click turns the camera behind the body (swimming / a ride face their own way)
+// or, already behind it, right round — eased over this long
+const CAM_SNAP_S = 0.25;
 const DEFAULT_CAMERA_RAISE = 0.0;
 const DEFAULT_CAMERA_LOOK_HEIGHT = 1.5;
 // Camera settings (Settings → Display → Camera, saved per device in CAMERA_CONFIG_KEY):
@@ -155,6 +163,10 @@ export class PlayerControls {
     this.pitch = 0;
     // The phone's camera joystick ({ x right, y up }, −1…1 — bootstrapGameApp.js _applyRemoteLook)
     this.remoteLook = { x: 0, y: 0 };
+    // A lone Joy-Con: the camera follows the walk (AUTO_FOLLOW_*) — gameController.js sets it
+    this.autoFollowCam = false;
+    // snapCamera(): { from, to, t } eased over CAM_SNAP_S
+    this._camSnap = null;
     this.renderer = renderer;
     this.domElement = this.renderer.domElement;
     this.scene = scene;
@@ -1095,6 +1107,101 @@ export class PlayerControls {
       shield: this._shieldShown(),
       diving,
     };
+  }
+
+  // A lone Joy-Con's camera (no camera stick — gameController.js): the stick click's snap
+  // (eased), and the walk swinging the camera round (autoFollowCam)
+  _followCamera(delta) {
+    const dt = Math.min(0.1, delta);
+    const snap = this._camSnap;
+    if (snap) {
+      snap.t = Math.min(1, snap.t + dt / CAM_SNAP_S);
+      const e = snap.t * snap.t * (3 - 2 * snap.t);
+      this.yaw = snap.from + (snap.to - snap.from) * e;
+      if (snap.t >= 1) this._camSnap = null;
+      return;
+    }
+    if (!this.autoFollowCam || !(this.joystickForce > 0.1) || this.holdStill || this.swimLocked) return;
+    if (this.remoteLook.x || this.remoteLook.y) return;
+    const f = this.joystickForce;
+    const fwd = Math.sin(this.joystickAngle) * f;
+    const right = Math.cos(this.joystickAngle) * f;
+    if (fwd <= 0.05) return; // (backing up / strafing: the camera stays put)
+    // (most at a diagonal: forward × sideways, so straight ahead or straight sideways don't turn)
+    this.yaw -= right * Math.min(1, fwd * 1.5) * AUTO_FOLLOW_YAW_RATE * dt;
+    this.pitch += (0 - this.pitch) * (1 - Math.exp(-AUTO_FOLLOW_PITCH_RATE * fwd * dt));
+  }
+
+  // The stick click: the camera behind the body if it faces another way (swimming, a ride),
+  // else right round (the way back)
+  snapCamera() {
+    if (this.gyroActive) return;
+    const bodyYaw = this.playerModel?.rotation?.y;
+    let to = this.yaw + Math.PI;
+    if (Number.isFinite(bodyYaw)) {
+      const d = Math.atan2(Math.sin(bodyYaw - this.yaw), Math.cos(bodyYaw - this.yaw));
+      if (Math.abs(d) > 0.2) to = this.yaw + d;
+    }
+    this._camSnap = { from: this.yaw, to, t: 0 };
+  }
+
+  // ── A lone Joy-Con's gear wheel (gameController.js: X held, the stick picks) ──
+  // Every option: the weapon wheel's (WHEEL_DIRS — the same sides as the on-screen button's) and,
+  // on the diagonals, ↖ Shield, ↗ Bubble, ↘ Broom when they're on offer
+  controllerWheel() {
+    this.refreshActionButtons();
+    const wheel = this._wheel;
+    const appState = appContext.uiState.appState ?? window.appState;
+    const out = (wheel?.options || []).map((o) => ({
+      id: o.id, dir: o.dir, label: o.label, current: o.id === wheel.equipped, def: o.id === wheel.default?.id,
+    }));
+    const diving = !!appState?.isDiving?.();
+    const story = !!appState?.isStoryMode?.();
+    if (this._shieldShown()) out.push({ action: 'shield', dir: 'up-left', label: '🛡️ Shield', current: wheel?.equipped === 'shield' });
+    if (!story) out.push({ action: 'bubble', dir: 'up-right', label: '🫧 Bubble' });
+    if (!diving && appState?.hasBroom?.()) out.push({ action: 'broom', dir: 'down-right', label: appState?.isRidingBroom?.() ? 'Land' : '🧹 Broom' });
+    return out;
+  }
+
+  // A weapon from it (the on-screen button's pick)
+  controllerPick(itemId) {
+    const appState = appContext.uiState.appState ?? window.appState;
+    if (!itemId || itemId === this._wheel?.equipped) return;
+    if (itemId === HANDS_ID) appState?.putWeaponsAway?.();
+    else appState?.equipInventoryItem?.(itemId);
+    this.refreshActionButtons();
+  }
+
+  // The wheel on screen: in the middle (no button held — the d-pad chips round the centre)
+  controllerPadShow(options) {
+    if (!options?.length) { this.controllerPadHide(); return; }
+    if (!this._ctrlPadEl) {
+      this._ctrlPadEl = document.createElement('div');
+      this._ctrlPadEl.className = 'ps-pad ps-pad-center';
+      document.body.appendChild(this._ctrlPadEl);
+    }
+    const pad = this._ctrlPadEl;
+    pad.innerHTML = '';
+    for (const o of options) {
+      const chip = document.createElement('div');
+      chip.className = `ps-pad-chip is-${o.dir}`;
+      chip.dataset.dir = o.dir;
+      chip.textContent = o.label;
+      chip.classList.toggle('is-current', !!o.current);
+      chip.classList.toggle('is-default', !!o.def);
+      chip.classList.toggle('is-cancel', !!o.cancel);
+      pad.appendChild(chip);
+    }
+    pad.classList.add('is-on');
+  }
+
+  controllerPadMark(dir) {
+    if (!this._ctrlPadEl) return;
+    for (const chip of this._ctrlPadEl.children) chip.classList.toggle('is-pick', !!dir && chip.dataset.dir === dir);
+  }
+
+  controllerPadHide() {
+    this._ctrlPadEl?.classList.remove('is-on');
   }
 
   refreshActionButtons() {
@@ -2126,6 +2233,7 @@ export class PlayerControls {
         this.pitch = Math.max(minPitch, Math.min(maxPitch, this.pitch + pitchStep));
       }
     }
+    if (this.enabled && !this.gyroActive) this._followCamera(delta);
     if (this.keys.has('ArrowUp')) {
       if (this.gyroActive) {
         this.gyroCalibPitch = Math.min(maxPitch, this.gyroCalibPitch + 0.02);
