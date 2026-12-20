@@ -138,6 +138,8 @@ import { installTownDefense } from './townDefense.js';
 import { installTownAlarm } from './townAlarm.js';
 import { installTownAllies } from './townAllies.js';
 import { installTownDiver } from './townDiver.js';
+import { installTownRestaurant } from './townRestaurant.js';
+import { installTownChopping } from './townChopping.js';
 
 // Guests (and the session before a profile loads) keep the town in memory
 let _memoryState = null;
@@ -223,7 +225,9 @@ export function createTownMode(ctx) {
   const topPlace = el('span', 'town-top-place', `${TOWN_NAME}`);
   const topSep = el('span', 'town-top-sep', '·');
   const topClock = el('span', 'town-top-clock');
-  top.append(topPlace, topSep, topClock);
+  // (the dinner rush's countdown / that it's on — townRestaurant.js dinnerTopText)
+  const topDinner = el('span', 'town-top-dinner hidden');
+  top.append(topPlace, topSep, topClock, topDinner);
   const stars = el('div', 'town-stars hidden');
   const alarmChip = el('div', 'town-alarm ui-panel hidden'); // (the raid countdown — townAlarm.js)
   const jailChip = el('div', 'town-jail ui-panel hidden');
@@ -721,6 +725,9 @@ export function createTownMode(ctx) {
     T.nightLevel = nightLevelAt(h);
     ctx.setSunHour?.(h, T.nightLevel, T.waveLight);
     topClock.textContent = clockText({ day: false });
+    const dinner = T.dinnerTopText?.() ?? null;
+    topDinner.classList.toggle('hidden', !dinner);
+    if (dinner && topDinner.textContent !== dinner) topDinner.textContent = dinner;
   };
   // From late dusk to early dawn, out past the houses, the player carries a lantern (a little nearer before it's
   // put away again, so it doesn't flicker on the edge)
@@ -945,6 +952,8 @@ export function createTownMode(ctx) {
     T.hideFishingHud();
     T.cooking = null;
     T.closeCookPanel();
+    T.resetRestaurant();
+    T.resetChopping();
     T.hidePopup();
     T.resetMemoryHud();
     T.active = false;
@@ -1009,6 +1018,7 @@ export function createTownMode(ctx) {
     dt = Math.min(dt, 0.1);
     T.simT += dt;
     // (the night holds while the sheriff leads the player out / they fight the wave — townDefense.js)
+    // (slower while the player serves the restaurant's dinner rush — townRestaurant.js)
     if (!T.defenseHoldsClock()) clock.minutes += dt * MINUTES_PER_SEC;
     if (clock.minutes >= 1440) { clock.minutes -= 1440; clock.day += 1; }
     updateWaveLight(dt);
@@ -1030,6 +1040,7 @@ export function createTownMode(ctx) {
       else if (n.task?.type === 'talk') n.task.t = 0;
     }
     updateCampfire(T.layout.props.campFire, T.simT + 3);
+    if (T.layout.props.restaurantFire) updateCampfire(T.layout.props.restaurantFire, T.simT + 1.5);
     T.updateLights(dt);
     // The jail's cell door: shut while the player (or a townsperson) is inside, open otherwise
     const door = T.layout.props.door;
@@ -1060,6 +1071,8 @@ export function createTownMode(ctx) {
     T.updateSeaMonster(dt);
     T.updateDrive(dt);
     T.updateCooking(dt);
+    T.updateRestaurant(dt);
+    T.updateChopping(dt);
     T.updateElixir(dt);
     T.updateFarm(dt);
     T.updateTower(dt);
@@ -1080,6 +1093,7 @@ export function createTownMode(ctx) {
     if (T.simT > T.saveAt) { T.saveAt = T.simT + SAVE_EVERY_S; save(); }
     // (last: the shop camera takes over from the player controls' pose this frame)
     T.stalls.update(dt, T.simT);
+    T.chopCamera(dt);   // (the chopping board's camera — townChopping.js)
   };
 
   // The player's sword swing reached `tip` (world), moving along swingDir: hits the
@@ -1147,6 +1161,8 @@ export function createTownMode(ctx) {
   installTownWire(T, ctx);
   installTownPopup(T);
   installTownCooking(T, ctx);
+  installTownRestaurant(T, ctx);
+  installTownChopping(T, ctx);
   installTownMemory(T, ctx);
   installTownQuests(T, ctx);
   installTownHomes(T, ctx);

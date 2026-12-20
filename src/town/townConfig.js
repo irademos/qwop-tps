@@ -26,6 +26,7 @@ export const MARKET_STALL_SPOTS = [
 ];
 export const MARKET_STALL_NUDGE = 1;
 export const BUILDING_RE = /house|building|cabin/i;
+export const RESTAURANT_RE = /restaurant/i;   // (the map's restaurant — townRestaurant.js; not a home)
 // (a tree model, not a house built into one — tree_trunk_house.glb)
 export const TREE_RE = /tree(?!.*house)/i;
 export const STUMP_RE = /tree_12\.glb/i;   // the pack's cut stump (a "tree" file): not chopped; felled trees leave one (townTrees.js)

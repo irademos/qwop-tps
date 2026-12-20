@@ -5037,6 +5037,7 @@ body.mobile-block-bar .classic-combo {
   backdrop-filter: none;
 }
 .town-top-sep { color: var(--text-dim); }
+.town-top-dinner { color: var(--accent); }
 .town-alarm {
   position: absolute;
   top: calc(56px + env(safe-area-inset-top, 0px));
@@ -5483,7 +5484,7 @@ body.town-book-open .town-account-prompt { display: none; }
 }
 /* Phones: just the time up top; the bag and the jobs are in the town book's Town page */
 @media (pointer: coarse) {
-  .town-top > :not(.town-top-clock) { display: none; }
+  .town-top > :not(.town-top-clock):not(.town-top-dinner) { display: none; }
   .town-hud .town-goods,
   .town-hud .town-quests { display: none; }
 }

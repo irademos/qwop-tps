@@ -70,6 +70,17 @@ export const WALK_IN_HOUSES = {
     cameraTop: 5.5, door: [-1.07, 0.211, -2.47],
     props: 'house_props.glb?v=3',
   },
+  // (Town's restaurant — one big room under a gabled roof (no upper storey), the doorway in the
+  // -x wall; its props file is in house.glb's units: the door leaf, the tables (shop_table — kept
+  // in all the time: `keepShopProps`, they're its furniture, not a shop's) and the benches. The
+  // middle of the three big tables by the back wall is where the dinner's laid out, the far-left
+  // one the chopping table — src/town/townRestaurant.js; it keeps its own textures)
+  'restaurant.glb': {
+    walls: { x0: -7.64, x1: 7.74, z0: -7.66, z1: 4.67 }, floorY: 0.03, doorTop: 3.17, doorHalfW: 0.92,
+    cameraTop: 4.0, door: [-7.79, 0.03, -1.51],
+    props: 'restaurant_props.glb?v=2',
+    keepShopProps: true,
+  },
 };
 // The surfaces' textures (bump ?v= when one changes)
 const SURFACE_DIR = '/assets/props/house/textures/';
@@ -422,7 +433,8 @@ function makeHouse(object, spec, id, propsScene, prepare, donorScene = null) {
   }
   const visit = (m) => {
     const named = PROP_NAME.exec(m.name);
-    const type = m.userData?.marker ?? named?.[1];
+    let type = m.userData?.marker ?? named?.[1];
+    if (type === 'shop' && spec.keepShopProps) type = 'prop';
     if (!type) { [...m.children].forEach(visit); return; }
     const kind = m.userData.kind ?? named?.[2] ?? 'prop';
     let meshes = false;

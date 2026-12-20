@@ -58,7 +58,7 @@ const SPOT_ITEM_GAP = 0.3;           // m between the things on a spot / a marke
 const WIZARD_ITEMS = [{ id: 'broom' }];
 export const STALL_ITEMS = { shop: SHOP_ITEMS, wizard: WIZARD_ITEMS };
 // What a selling spot's good looks like (townEconomy.js MARKET_WARES)
-const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', goldenFish: 'fish', squid: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod', life: 'lifePotion', mana: 'manaPotion', wand: 'wand' };
+const MARKET_BUILD = { wood: 'wood', fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'fish', goldenFish: 'fish', squid: 'fish', goldenElixir: 'elixir', seeds: 'seeds', rod: 'rod', life: 'lifePotion', mana: 'manaPotion', wand: 'wand' };
 
 const SHOP_FOV = 55;
 const CAMERA_LERP = 4;               // 1/s

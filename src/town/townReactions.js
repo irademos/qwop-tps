@@ -272,6 +272,7 @@ export function installTownReactions(T, ctx) {
       case 'defend': return T.updateDefenseNpc(n, t, dt); // (the sheriff's night defense — townDefense.js)
       case 'ally': return T.updateAllyNpc(n, t, dt); // (fighting beside the player — townAllies.js)
       case 'holdup': return T.updateHoldup(n, t, dt); // (a bandit robbing the player — townBandits.js)
+      case 'dine': return T.updateDiner(n, t, dt); // (at a table in the restaurant — townRestaurant.js)
       case 'mug': {
         const v = t.target;
         if (!v?.alive || v.fighter || v.inside || v.jailedUntil > T.simT) { n.task = null; T.decide(n); return true; }

@@ -253,6 +253,9 @@ export function installTownFolk(T, ctx) {
     if (n.questing) { setTask(n, { type: 'quest', dur: Infinity }); return; }
     // (fighting beside the player — townAllies.js runs their frame)
     if (n.ally) { setTask(n, { type: 'ally', dur: Infinity }); return; }
+    // (at dinner in the restaurant — townRestaurant.js runs their frame; a shared town's client
+    // keeps them till they're done)
+    if (n.dining) { T.seatDiner(n); return; }
     // (a claim's over: back to the host's town)
     if (T.netMode === 'client') { release(n); return; }
     if (def.outlaw) { T.decideBandit(n); return; }

@@ -5,7 +5,8 @@
 // the fire — the raw goods, a grid like the town book's bag: tap one and it's cooking (or the
 // acts: Cook <it> / › Next / Close, so E / the phone's interact work it too); done, a popup
 // (T.popup — townPopup.js) shows the dish and the health it gives. Cooking takes a few seconds standing by the
-// fire (walking off stops it), like fishing.
+// fire (walking off stops it), like fishing. The restaurant has a fire and pot of its own in its
+// corner (townLayout.js — places.restaurant.fire), cooked on the same way.
 
 import * as THREE from 'three';
 import { ELIXIR_S, GOODS } from './townEconomy.js';
@@ -83,11 +84,18 @@ export function installTownCooking(T, ctx) {
     return group;
   };
 
+  // The fires to cook on (the campfire, the restaurant's) with their pots
+  const fires = () => {
+    const P = T.layout?.places;
+    const props = T.layout?.props;
+    if (!P) return [];
+    const out = [{ at: P.fire, pot: props?.cookPot }];
+    if (P.restaurant) out.push({ at: P.restaurant.fire, pot: props?.restaurantPot });
+    return out;
+  };
   const nearFire = () => {
-    const f = T.layout?.places.fire;
-    if (!f) return false;
     const p = T.playerPos();
-    return dist2(p.x, p.z, f.x, f.z) < COOK_DIST;
+    return fires().some((f) => f.at && dist2(p.x, p.z, f.at.x, f.at.z) < COOK_DIST);
   };
   const canMake = (r) => Object.entries(r.from).every(([g, n]) => T.goods[g] >= n);
 
@@ -177,21 +185,22 @@ export function installTownCooking(T, ctx) {
   };
   const stopCooking = () => { T.cooking = null; };
   const updateCooking = (dt) => {
-    const pot = T.layout?.props.cookPot;
-    if (pot) {
-      // (steam while something's cooking)
+    for (const { at, pot } of fires()) {
+      if (!pot) continue;
+      // (steam while something's cooking on this one)
+      const on = !!T.cooking && dist2(T.cooking.x, T.cooking.z, at.x, at.z) < COOK_DIST + COOK_CANCEL_DIST;
       for (const s of pot.userData.steam) {
         const k = (T.simT * 0.6 + s.userData.phase) % 1;
         s.position.y = pot.userData.steamBase + k * 0.9;
         s.position.x = Math.sin((k + s.userData.phase) * 5) * 0.06;
         s.scale.setScalar(0.18 + k * 0.4);
-        const target = T.cooking ? 0.5 * (1 - k) : 0;
+        const target = on ? 0.5 * (1 - k) : 0;
         s.material.opacity += (target - s.material.opacity) * Math.min(1, dt * 4);
       }
     }
     if (open) {
       // (walked off / something came up: the list goes)
-      if (!nearFire() || T.cooking || T.sequence || T.jail || T.inRoom || ctx.isPlayerDead()) closeCookPanel();
+      if (!nearFire() || T.cooking || T.sequence || T.jail || (T.inRoom && T.inRoom !== 'restaurant') || ctx.isPlayerDead()) closeCookPanel();
       else renderCookPanel();
     }
     const c = T.cooking;

@@ -372,6 +372,7 @@ export function installTownBook(T, ctx) {
     place(P.rooms?.shop?.door, trades.length ? '⚒️' : '🛒', trades.length ? 'Weapons' : 'Shop');
     for (const d of trades) place(P.shops[d.key].door, d.emoji, d.label);
     place(P.rooms?.jail?.door, '🔒', 'Jail');
+    place(P.rooms?.restaurant?.door, '🍽️', 'Restaurant');
     place(P.fire, '🔥', null);
     place(P.fishSpot, '🎣', null);
     place(P.wizard, '🧙', 'Old Wizard');
