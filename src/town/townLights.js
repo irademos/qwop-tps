@@ -40,6 +40,10 @@ export function installTownLights(T, ctx) {
     }
     for (const s of slots) { root.add(s.light); s.light.intensity = 0; s.spot = null; s.level = 0; }
     spots = null;
+    // (the lamps' glass glow made now, dark — not as the lights first come on: that recompiles
+    // their material, a hitch then)
+    lampsLevel = 0;
+    ctx.setRoadLampsLit?.(0);
   };
 
   T.resetLights = () => {

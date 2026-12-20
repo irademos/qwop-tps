@@ -1243,6 +1243,8 @@ export function createTownMode(ctx) {
     enter,
     exit,
     update,
+    // (laid out, townsfolk in — the game keeps its loading circle up till then)
+    isReady: () => !!(T.active && T.ready),
     stashGuest,
     trySwordHit,
     // Fishing, the line out: the phone's Block bar is a reel ({ reel, cue, text, tension }) — or null
