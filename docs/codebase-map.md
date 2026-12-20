@@ -94,10 +94,12 @@ Every source file / asset folder and what it holds. Keep it accurate when you ad
 │   ├── controls/
 │   │   ├── controls.js         # PlayerControls — keyboard/touch/joystick/gyro input, movement physics, camera, action buttons (block/fire, weapons, bubble, bomb)
 │   │   ├── merchantPanel.js    # Shop UI — buy, coins, owned counts
+│   │   ├── controllerHid.js    # Switch controller ids + the WebHID device picker (`requestHidDevices`) — tiny, so the main chunk opens the picker straight from a click before gameController.js is in
+│   │   ├── swordPick.js        # The phone / controller choice popup while a picked mode loads: shown over the loading circle, a pick made before the game's handlers are in gets ✓ + the rest greyed and is finished once they are (`installSwordPick`, `showSwordPickWhileLoading`, `takePendingSwordPick`, `swordPick`)
 │   │   ├── gameController.js   # Game controllers standing in for the phone: a Switch controller's gyro as the sword (WebHID — Joy-Con L / R, Pro Controller and clones; full report mode + IMU, Mahony fusion → deviceorientation angles, HD rumble) and any gamepad's sticks / buttons (Gamepad API) → the phone's joystick / camera stick / actions (`createGameController`, lazy-loaded by `_loadGameController`)
 │   │   ├── virtualGyro.js      # The virtual gyro: a stick (controller with no gyro, L1 / L held) or a mouse drag (a computer, no device) moves the sword / gyro items by writing phone-style angles into phoneSwordGyro (`createVirtualGyro`, `installMouseDrag`, Settings' Mouse Drag Sword)
 │   │   ├── gyroHint.js         # "Move your phone" hint — an arm moving a phone (hint_arm.glb + hint_phone.glb) drawn into a HUD rect when a gyro item / ride is out and the phone's been still; stops after the player's moved it 3 times
-│   │   ├── uiNav.js            # the phone controller's d-pad over an open menu (Settings, leaderboard, Town book / chest / cook panel): highlight, Select, Exit
+│   │   ├── uiNav.js            # the phone controller's / a game controller's d-pad over an open menu (Settings, leaderboard, Town book / chest / cook panel, the "save your progress" card): highlight (at once with one connected), Select, Exit
 │   │   └── settingsPanel.js    # Settings UI (profile + stats, multiplayer, display + camera, sword gyro, about + clear cache, account, dev) + leaderboard
 │   │
 │   ├── features/               # Lazy-load facade modules (enable Vite code splitting)

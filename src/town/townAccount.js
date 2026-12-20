@@ -4,7 +4,9 @@
 // the page (bootstrapGameApp.js: arcadeOverlay.signIn) with the town kept for the account
 // (townMode.js stashGuest / guestCarry) and Town started again once signed in.
 // Only when nothing else is going on: no talk, sequence, jail, room menu, book, fight or job.
-// The book's You page has the same buttons (townBook.js). Installed onto T like the other town modules.
+// The book's You page has the same buttons (townBook.js). A controller / the phone moves over the
+// buttons like a menu's (bootstrapGameApp.js _uiNav 'account': Exit = Not now). Installed onto T
+// like the other town modules.
 import { el } from './townConfig.js';
 
 const GUEST_PROMPT_PLAY_S = 12 * 60;   // s of town play before asking (the first day not done)
@@ -29,7 +31,7 @@ export function installTownAccount(T, ctx) {
   for (const [label, cls, act] of [
     ['Sign Up', 'ui-btn', () => ctx.signIn?.('signup')],
     ['Log In', 'ui-btn-secondary', () => ctx.signIn?.('login')],
-    ['Not now', 'ui-btn-ghost', () => { hide(); _askAt = _played + GUEST_PROMPT_AGAIN_S; }],
+    ['Not now', 'ui-btn-ghost town-account-later', () => { hide(); _askAt = _played + GUEST_PROMPT_AGAIN_S; }],
   ]) {
     const b = el('button', cls, label);
     b.type = 'button';

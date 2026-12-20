@@ -19,15 +19,10 @@
 // through the Gamepad API for its sticks and buttons.
 
 // ── Switch HID protocol ──────────────────────────────────────────────────────
-const NINTENDO_VID = 0x057e;
-const PID_JOYCON_L = 0x2006;
-const PID_JOYCON_R = 0x2007;
-const HID_FILTERS = [
-  { vendorId: NINTENDO_VID },
-  // (third-party pads that don't use Nintendo's id: offered too; if they don't speak the Switch
-  // protocol they fall back to the Gamepad API)
-  { usagePage: 0x01, usage: 0x05 },
-];
+// (the ids + the device picker live in controllerHid.js — the main chunk opens the picker too)
+import { PID_JOYCON_L, PID_JOYCON_R, gameControllerHidSupported, requestHidDevices } from './controllerHid.js';
+
+export { gameControllerHidSupported };
 const NEUTRAL_RUMBLE = [0x00, 0x01, 0x40, 0x40];
 // Nominal sensitivities (±2000 dps, ±8 G) — replaced per axis by the controller's own factory
 // calibration (SPI flash 0x6020, user calibration at 0x8026 — readImuCal) when it answers: each
@@ -48,6 +43,12 @@ const NO_IMU_AFTER_MS = 2500;   // no motion data this long after opening: no gy
 const FUSION_KP = 1.2;            // how hard gravity pulls roll / pitch back (1/s)
 const FUSION_ACCEL_GATE = 0.12;   // |a| this far from 1 G (a swing): gravity ignored
 const STILL_GYRO_RAD = 0.035;     // ~2°/s — "still" for the bias learner
+// …and turning no faster than this at all (rad/s, the factory zero-rate offset taken off — a
+// controller with no factory calibration: STILL_RATE_MAX_RAW): a slow, steady turn is steady
+// too, and learned as bias it would turn the sword round and round from then on (a recalibration
+// can't fix that — it only resets the pose)
+const STILL_RATE_MAX = 0.1;       // ~6°/s
+const STILL_RATE_MAX_RAW = 0.45;  // ~26°/s
 const STILL_FOR_S = 0.5;
 const BIAS_RATE = 1.5;            // 1/s toward the still mean
 const SAMPLE_DT_DEFAULT = 0.005;  // three samples per report, ~5 ms apart
@@ -64,6 +65,10 @@ const STATUS_POLL_MS = 200;
 const WHEEL_SHOW_MS = 160;
 const WHEEL_PICK_MIN = 0.55;
 const WHEEL_PICK_DEG = 40;
+// …or by tipping the Joy-Con itself that way (its gyro — the top tipped right / left, away / back
+// toward you, from how it was held when X went down): this many degrees reads as the stick
+// pushed all the way (WHEEL_PICK_MIN of it picks: ~16°)
+const WHEEL_GYRO_FULL_DEG = 30;
 const BOW_FLICK = 0.7;
 const PLUS_HOLD_MS = 500;
 // The reel up (fishing / a speared fish — status.reelShow): the stick cranked round clockwise
@@ -122,6 +127,15 @@ const qFromUnitVectors = (a, b, out) => {
   out[2] = a[2] * b[0] - a[0] * b[2];
   out[3] = a[0] * b[1] - a[1] * b[0];
   qNormalize(out);
+  return out;
+};
+// v rotated by unit quaternion q (conj: by its inverse) → out
+const qRotate = (q, v, out, conj = false) => {
+  const w = q[0], x = conj ? -q[1] : q[1], y = conj ? -q[2] : q[2], z = conj ? -q[3] : q[3];
+  const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
+  out[0] = v[0] + w * tx + (y * tz - z * ty);
+  out[1] = v[1] + w * ty + (z * tx - x * tz);
+  out[2] = v[2] + w * tz + (x * ty - y * tx);
   return out;
 };
 // Device → earth quaternion (earth: x east, y north, z up; device: the phone's axes) →
@@ -183,6 +197,7 @@ const createSwitchDevice = (device, onUpdate) => {
     gyroEma: [0, 0, 0],
     stillFor: 0,
     accelUnit: 1,
+    lastAccel: [0, 0, 0],   // (phone frame, G — the pose restarts from it on a recalibration)
     sampleDt: SAMPLE_DT_DEFAULT,
     lastReportAt: 0,
     orient: { alpha: 0, beta: 90, gamma: 0 },
@@ -211,6 +226,7 @@ const createSwitchDevice = (device, onUpdate) => {
   const fuse = (a, g, dt) => {
     const q = st.q;
     const an = Math.hypot(a[0], a[1], a[2]);
+    st.lastAccel[0] = a[0]; st.lastAccel[1] = a[1]; st.lastAccel[2] = a[2];
     if (!st.qInit) {
       if (an < 0.2) return;
       const u = scratch.pa; u[0] = a[0] / an; u[1] = a[1] / an; u[2] = a[2] / an;
@@ -225,6 +241,10 @@ const createSwitchDevice = (device, onUpdate) => {
     for (let i = 0; i < 3; i++) {
       st.gyroEma[i] += (g[i] - st.gyroEma[i]) * k;
       if (Math.abs(g[i] - st.gyroEma[i]) > STILL_GYRO_RAD) steady = false;
+    }
+    if (steady) {
+      const max = st.cal.factory ? STILL_RATE_MAX : STILL_RATE_MAX_RAW;
+      if (Math.abs(g[0]) > max || Math.abs(g[1]) > max || Math.abs(g[2]) > max) steady = false;
     }
     st.stillFor = steady ? st.stillFor + dt : 0;
     if (st.stillFor > STILL_FOR_S) {
@@ -384,7 +404,25 @@ const createSwitchDevice = (device, onUpdate) => {
     st.counter = (st.counter + 1) & 0x0f;
     return send(0x10, [st.counter, ...side, ...side]);
   };
-  return { st, open, close, rumble };
+  // A recalibration (the controller held up as the neutral pose): the pose starts again from
+  // gravity and the gyro bias is learned afresh (biasSet false: taken whole at the next still
+  // moment) — whatever went wrong with the fusion before (a bad bias: the sword slowly turning)
+  // is gone, as a page reload would do
+  const resetFusion = () => {
+    const a = st.lastAccel;
+    const an = Math.hypot(a[0], a[1], a[2]);
+    st.bias[0] = st.bias[1] = st.bias[2] = 0;
+    st.biasSet = false;
+    st.stillFor = 0;
+    if (an < 0.2) { st.qInit = false; return false; }
+    const u = scratch.pa; u[0] = a[0] / an; u[1] = a[1] / an; u[2] = a[2] / an;
+    qFromUnitVectors(u, scratch.up, st.q);
+    st.accelUnit = an;
+    st.qInit = true;
+    qToDeviceOrientation(st.q, st.orient);
+    return true;
+  };
+  return { st, open, close, rumble, resetFusion };
 };
 
 // Raw Switch bits → logical buttons (Nintendo names; a = right face, b = bottom, x = top, y = left)
@@ -408,8 +446,6 @@ const loneLeftButtons = (b) => {
 };
 // Gamepad API standard mapping (positional: 0 = bottom face) → logical buttons
 const STD_MAP = ['b', 'a', 'y', 'x', 'l', 'r', 'zl', 'zr', 'minus', 'plus', 'ls', 'rs', 'up', 'down', 'left', 'right', 'home', 'capture'];
-
-export const gameControllerHidSupported = () => typeof navigator !== 'undefined' && !!navigator.hid;
 
 export function createGameController(ctx) {
   const devices = new Map(); // HIDDevice → switch device
@@ -498,15 +534,17 @@ export function createGameController(ctx) {
   };
   const connectHid = async () => {
     if (!gameControllerHidSupported()) return { ok: false, reason: 'unsupported' };
-    const partner = partnerNeeded();
     let picked;
     try {
-      picked = await navigator.hid.requestDevice({
-        filters: partner ? [{ vendorId: NINTENDO_VID, productId: partner === 'joyconR' ? PID_JOYCON_R : PID_JOYCON_L }] : HID_FILTERS,
-      });
+      picked = await requestHidDevices(partnerNeeded());
     } catch (err) {
       return { ok: false, reason: 'cancelled' };
     }
+    return addDevices(picked);
+  };
+  // Devices picked in the browser's picker before this was loaded (a click while the game was
+  // still loading — swordPick.js / _connectGameController): opened like the ones picked here
+  const addDevices = async (picked) => {
     if (!picked?.length) return { ok: false, reason: 'cancelled' };
     for (const d of picked) await addHid(d);
     return { ok: true };
@@ -749,8 +787,9 @@ export function createGameController(ctx) {
   //   Y bow (held draws, let go looses; no bow: a bomb) — the stick ▲ a bomb instead, ▼ called off
   //   R held: the stick turns the camera — swimming: dive, on the broom: boost
   //   + the town book (outside Town: Settings), held: Settings
-  //   a talk open with 2+ answers: the stick ▲ ▼ move the arrow (A picks)
-  const optDir = (s) => (s.ly > 0.6 ? 'optPrev' : s.ly < -0.6 ? 'optNext' : null);
+  //   a talk open with 2+ answers: the stick ◀ ▶ move the arrow (A picks) — the answers sit side
+  //     by side; 2+ options of any kind: SL / SR (the rail's buttons) move it ◀ ▶ too
+  const optDir = (s) => (s.lx < -0.6 ? 'optPrev' : s.lx > 0.6 ? 'optNext' : null);
   const wheelPickAt = (opts, x, y) => {
     if (Math.hypot(x, y) < WHEEL_PICK_MIN) return null;
     const deg = Math.atan2(y, x) * 180 / Math.PI;
@@ -763,6 +802,24 @@ export function createGameController(ctx) {
     }
     return best;
   };
+  // The gyro as a second stick for the wheel: where the controller's top points now, in the frame
+  // it was held in when the wheel came up (q0) — tipped right = +x, tipped away = +y
+  const TOP = [0, 1, 0];
+  const _wt = [0, 0, 0], _wd = [0, 0, 0];
+  const wheelGyroStick = (q0, out) => {
+    const q = gyroSource?.st.q;
+    if (!q0 || !q) { out.x = 0; out.y = 0; return out; }
+    qRotate(q, TOP, _wt);
+    qRotate(q0, _wt, _wd, true);
+    // (device frame: x right of the button face, z out of it — toward the player)
+    const k = 1 / Math.sin((WHEEL_GYRO_FULL_DEG * Math.PI) / 180);
+    let x = _wd[0] * k, y = -_wd[2] * k;
+    const m = Math.hypot(x, y);
+    if (m > 1) { x /= m; y /= m; }
+    out.x = x; out.y = y;
+    return out;
+  };
+  const _wg = { x: 0, y: 0 };
   const wheelApply = (o) => {
     if (!o || o.current) return;
     if (o.action) ctx.action(o.action);
@@ -781,13 +838,21 @@ export function createGameController(ctx) {
     // X: the gear wheel
     if (pressed('x') && !wheel && !yHold) {
       const opts = ctx.wheel?.options() ?? [];
-      if (opts.length) wheel = { at: now, opts, shown: false, pick: null };
+      // (q0: the sword controller's pose now — tipping it from there picks too)
+      if (opts.length) wheel = { at: now, opts, shown: false, pick: null, q0: gyroSource?.st.q.slice() ?? null };
     }
     if (wheel) {
       stickUsed = true;
-      const p = wheelPickAt(wheel.opts, s.lx, s.ly);
-      if (p) wheel.pick = p; // (kept once the stick springs back)
-      if (!wheel.shown && (now - wheel.at >= WHEEL_SHOW_MS || Math.hypot(s.lx, s.ly) > 0.3)) {
+      // The stick picks; left alone, the controller tipped that way does
+      let p = wheelPickAt(wheel.opts, s.lx, s.ly);
+      let tipped = false;
+      if (!p && Math.hypot(s.lx, s.ly) < WHEEL_PICK_MIN) {
+        wheelGyroStick(wheel.q0, _wg);
+        p = wheelPickAt(wheel.opts, _wg.x, _wg.y);
+        tipped = Math.hypot(_wg.x, _wg.y) > 0.3;
+      }
+      if (p) wheel.pick = p; // (kept once the stick springs back / the controller's held up again)
+      if (!wheel.shown && (now - wheel.at >= WHEEL_SHOW_MS || Math.hypot(s.lx, s.ly) > 0.3 || tipped)) {
         ctx.wheel?.show(wheel.opts);
         wheel.shown = true;
       }
@@ -823,7 +888,12 @@ export function createGameController(ctx) {
       }
     }
 
-    // A talk open with 2+ answers: the stick ▲ ▼ move the arrow
+    // 2+ options on screen: SL / SR move the arrow ◀ ▶ (the talk's answers or the interact buttons)
+    if (picking && !wheel && !yHold) {
+      if (pressed('sl')) { ctx.action('optPrev'); statusAt = 0; }
+      if (pressed('sr')) { ctx.action('optNext'); statusAt = 0; }
+    }
+    // A talk open with 2+ answers: the stick ◀ ▶ move the arrow
     if (!stickUsed && status.talkOpen && picking) {
       stickUsed = true;
       const dir = optDir(s);
@@ -885,6 +955,15 @@ export function createGameController(ctx) {
   if (gamepads().length) { ensureLoop(); setTimeout(emit, 0); }
 
   const recalibrate = () => ctx.recalibrate?.();
+  // (called by the game's recalibration before it takes the neutral pose — the sword controller's
+  // fusion starts afresh, its new pose written straight away)
+  const resetGyro = () => {
+    if (!gyroSource) return false;
+    const ok = gyroSource.resetFusion();
+    const o = gyroSource.st.orient;
+    if (ok) ctx.setGyro?.(o.alpha, o.beta, o.gamma);
+    return ok;
+  };
 
   // A buzz on the controller holding the sword (or every open one); level 1…3 (PHONE_BUZZ's)
   const rumble = (pattern, level = 1) => {
@@ -913,10 +992,12 @@ export function createGameController(ctx) {
 
   return {
     connectHid,
+    addDevices,
     // (a lone Joy-Con: the label of the one to add — 'Joy-Con (R)' — else null)
     partnerNeeded: () => { const p = partnerNeeded(); return p ? KIND_LABEL[p] : null; },
     hidSupported: gameControllerHidSupported(),
     hasGyro: () => !!gyroSource,
+    resetGyro,
     // (no gyro: L / L1 + the right stick is moving the sword now)
     stickSword: () => stickSword,
     describe,

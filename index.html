@@ -127,6 +127,8 @@
   <!-- Phone Sword: QR code modal shown on game start -->
   <div id="phone-sword-qr-modal" class="phone-sword-qr-modal hidden">
     <div class="phone-sword-qr-inner">
+      <!-- (shown while a picked mode loads — the popup sits over the loading circle: swordPick.js) -->
+      <div class="sword-pick-loading" aria-hidden="true"><span class="sword-pick-loading-spinner"></span>Loading…</div>
       <div class="phone-sword-qr-title">Phone Sword</div>
       <p class="phone-sword-qr-desc">Use your phone's gyroscope as the sword</p>
       <!-- The QR code part: hidden until Connect Phone / Connect Different Device (.qr-open) -->
@@ -183,6 +185,7 @@
   <!-- Phone Sword: post-connect calibration popup -->
   <div id="phone-sword-connect-calib" class="phone-sword-calib-modal hidden">
     <div class="phone-sword-calib-inner">
+      <div class="sword-pick-loading" aria-hidden="true"><span class="sword-pick-loading-spinner"></span>Loading…</div>
       <div class="phone-sword-calib-title">Calibrate Sword</div>
       <p class="phone-sword-calib-desc">Point the phone straight up and click <strong>Okay</strong>.</p>
       <button id="phone-sword-connect-calib-ok" class="phone-sword-calib-set">Okay</button>

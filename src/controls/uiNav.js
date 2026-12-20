@@ -5,9 +5,13 @@
 // clicks it (a checkbox toggles, a text box gets focus), left / right change a slider or a
 // drop-down while one's highlighted, and Exit closes the menu. Pure DOM — no game state.
 //
-// const nav = createUiNav(menus); menus = [{ id, label, root: () => Element | null, close() }],
-// first open one wins (put the ones that sit on top first). nav.current() → the open menu or null;
+// const nav = createUiNav(menus, { autoFocus }); menus = [{ id, label, root: () => Element | null,
+// close(), start? }] (start: a selector for the item the highlight starts on), first open one wins
+// (put the ones that sit on top first). nav.current() → the open menu or null;
 // nav.press('up' | 'down' | 'left' | 'right' | 'select' | 'exit').
+// autoFocus() true (a controller / the phone connected): a menu that comes up is highlighted at
+// once (on the next current()) rather than on the first press; Select is ignored for
+// SELECT_GRACE_MS after it came up (an A press meant for the game doesn't pick in it).
 
 const FOCUSABLE = 'button, input:not([type="hidden"]), select, textarea, a[href], [role="button"], [role="tab"]';
 const FOCUS_CLASS = 'ui-nav-focus';
@@ -15,6 +19,7 @@ const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 // How much a candidate off to the side counts against it, next to how far it is that way
 const SIDE_WEIGHT = 3;
 const CLOSE_SEL = '.settings-close, .town-book-close, .town-market-close';
+const SELECT_GRACE_MS = 400;
 
 const isShown = (el) => {
   if (!el.isConnected || el.disabled || el.getClientRects().length === 0) return false;
@@ -22,15 +27,22 @@ const isShown = (el) => {
   return cs.visibility !== 'hidden' && cs.pointerEvents !== 'none';
 };
 
-export function createUiNav(menus) {
+export function createUiNav(menus, { autoFocus = () => false } = {}) {
   let focused = null;
   let focusedMenu = null;
+  // (the menu on screen at the last look, and since when — Select's grace)
+  let seenRoot = null;
+  let seenAt = 0;
 
   const current = () => {
     for (const m of menus) {
       const root = m.root();
-      if (root && root.isConnected && root.getClientRects().length > 0) return { ...m, rootEl: root };
+      if (root && root.isConnected && root.getClientRects().length > 0) {
+        if (root !== seenRoot) { seenRoot = root; seenAt = performance.now(); }
+        return { ...m, rootEl: root };
+      }
     }
+    seenRoot = null;
     return null;
   };
   const clearFocus = () => {
@@ -48,8 +60,17 @@ export function createUiNav(menus) {
   };
   // Where the highlight starts: the active tab / chip if there is one, else the first thing that
   // isn't the close button
-  const startOf = (list) => list.find((el) => el.classList.contains('is-active') && !el.matches(CLOSE_SEL))
+  const startOf = (list, menu) => (menu?.start ? list.find((el) => el.matches(menu.start)) : null)
+    ?? list.find((el) => el.classList.contains('is-active') && !el.matches(CLOSE_SEL))
     ?? list.find((el) => !el.matches(CLOSE_SEL)) ?? list[0] ?? null;
+  const hasFocusIn = (menu, list) => !!focused && focusedMenu === menu.id && list.includes(focused);
+  // (a controller / the phone connected: the menu highlighted as soon as it's there)
+  const ensureFocus = (menu) => {
+    const list = items(menu.rootEl);
+    if (!list.length || hasFocusIn(menu, list)) return;
+    const start = startOf(list, menu);
+    if (start) setFocus(start, menu.id);
+  };
 
   // The nearest item that way from `from` (null: nothing that way)
   const neighbour = (from, list, dir) => {
@@ -114,12 +135,13 @@ export function createUiNav(menus) {
     const list = items(menu.rootEl);
     if (!list.length) return;
     // (a new menu, or the highlighted thing's gone: the first press only shows where it starts)
-    if (!focused || focusedMenu !== menu.id || !list.includes(focused)) {
-      const start = startOf(list);
+    if (!hasFocusIn(menu, list)) {
+      const start = startOf(list, menu);
       if (start) setFocus(start, menu.id);
       return;
     }
     if (what === 'select') {
+      if (performance.now() - seenAt < SELECT_GRACE_MS) return;
       const el = focused;
       if (el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'range'].includes(el.type)) el.focus();
       else if (el.tagName === 'TEXTAREA') el.focus();
@@ -129,7 +151,7 @@ export function createUiNav(menus) {
         const now = current();
         if (!now) { clearFocus(); return; }
         if (!focused?.isConnected || !isShown(focused)) {
-          const start = startOf(items(now.rootEl));
+          const start = startOf(items(now.rootEl), now);
           if (start) setFocus(start, now.id); else clearFocus();
         }
       });
@@ -145,6 +167,7 @@ export function createUiNav(menus) {
     current: () => {
       const m = current();
       if (!m && focused) clearFocus();
+      if (m && autoFocus()) ensureFocus(m);
       return m;
     },
     press,
