@@ -7,6 +7,8 @@
 // stick, and its buttons send the phone's actions (ctx.action). The Block button does what the
 // phone's bar does for what's in hand (block / bow… / interact — from ctx.status(), the same
 // status the phone gets), and over a menu the d-pad / stick + A / B are the phone's nav pad.
+// A lone Joy-Con (one stick) gets its own layout (loneTick): the camera follows the walk, a
+// gear wheel on X, the bow on Y; and with the reel up any controller's stick cranks it.
 //
 // Switch controllers (Nintendo's vendor id 057e — Joy-Con L / R, the Pro Controller and the
 // third-party ones that copy it) are opened with WebHID: put into full report mode (0x30) with
@@ -55,6 +57,21 @@ const STICK_DEADZONE = 0.16;
 const NAV_REPEAT_DELAY_MS = 380;
 const NAV_REPEAT_MS = 130;
 const STATUS_POLL_MS = 200;
+// A lone Joy-Con (one stick — loneKind): the gear wheel (X held) picks with the stick past
+// WHEEL_PICK_MIN, within WHEEL_PICK_DEG of an option's side, shown after WHEEL_SHOW_MS (a tap
+// takes the default); Y held: the stick past BOW_FLICK up / down — a bomb instead / called off;
+// + held PLUS_HOLD_MS: Settings (a tap: the town book)
+const WHEEL_SHOW_MS = 160;
+const WHEEL_PICK_MIN = 0.55;
+const WHEEL_PICK_DEG = 40;
+const BOW_FLICK = 0.7;
+const PLUS_HOLD_MS = 500;
+// The reel up (fishing / a speared fish — status.reelShow): the stick cranked round clockwise
+// winds it like the phone's reel, once pushed past REEL_STICK_MIN (radians a frame capped)
+const REEL_STICK_MIN = 0.5;
+const REEL_STEP_MAX = Math.PI / 2;
+// Which way each wheel side points (stick angle, degrees: right 0, up 90)
+const DIR_DEG = { right: 0, 'up-right': 45, up: 90, 'up-left': 135, left: 180, 'down-left': -135, down: -90, 'down-right': -45 };
 
 // HD rumble: one frequency pair + amplitude → the 4 bytes for one side (dekuNukem's encoding)
 const encodeRumble = (hiHz, loHz, amp) => {
@@ -407,6 +424,15 @@ export function createGameController(ctx) {
   let stickSword = false;    // no gyro: L / L1 held — the right stick moves the sword
   const nav = { dir: null, nextAt: 0 };
   let lastJoy = false, lastLook = false;
+  // A lone Joy-Con: which ('joyconL' / 'joyconR'), its gear wheel while X is held
+  // ({ at, opts, shown, pick }), Y held ('bow' / 'bomb' / 'cancelled'), + held since, the
+  // talk's arrow repeat, the reel's last stick angle (radians, null: not cranking)
+  let loneWas = null;
+  let wheel = null;
+  let yHold = null;
+  let plusAt = 0;
+  const opt = { dir: null, nextAt: 0 };
+  let crankAngle = null;
 
   const emit = () => ctx.onChange?.();
 
@@ -535,8 +561,12 @@ export function createGameController(ctx) {
       if (Math.hypot(ax[0] || 0, ax[1] || 0) > Math.hypot(lx, ly)) { lx = ax[0] || 0; ly = -(ax[1] || 0); }
       if (Math.hypot(ax[2] || 0, ax[3] || 0) > Math.hypot(rx, ry)) { rx = ax[2] || 0; ry = -(ax[3] || 0); }
     }
-    return { lx, ly, rx, ry };
+    // A lone Joy-Con: one Joy-Con over WebHID and nothing else (one stick: no camera stick, no
+    // d-pad on the (R) — the layout in tick's lone part)
+    const lone = sws.length === 1 && !hasLeftPad(sws) && gamepads().length === 0 ? sws[0].st.kind : null;
+    return { lx, ly, rx, ry, lone };
   };
+  const hasLeftPad = (sws) => sws.some((sw) => sw.st.kind === 'pro');
   const pressed = (k) => cur[k] && !prev[k];
   const released = (k) => !cur[k] && prev[k];
   const dz = (x, y) => {
@@ -573,6 +603,8 @@ export function createGameController(ctx) {
     if (mode === 'water') ctx.action('heldUp');
   };
   const releaseAll = () => {
+    if (wheel) { if (wheel.shown) ctx.wheel?.hide(); wheel = null; }
+    yHold = null; plusAt = 0; crankAngle = null;
     if (barPress) releaseBar();
     if (holdBow) { holdBow = false; ctx.action('bowUp'); }
     if (holdBomb) { holdBomb = null; ctx.action('bombUp'); }
@@ -600,11 +632,20 @@ export function createGameController(ctx) {
     if (now - statusAt > STATUS_POLL_MS) { status = ctx.status?.() || {}; statusAt = now; }
 
     // Recalibrate: Home / Capture / right-stick click (any mode, menus too)
-    if (pressed('home') || pressed('capture') || pressed('rs')) recalibrate();
+    const lone = s.lone;
+    if (lone !== loneWas) {
+      // (one stick: the camera follows the walk — controls.js autoFollowCam)
+      ctx.autoCamera?.(!!lone);
+      if (loneWas) releaseAll();
+      loneWas = lone;
+    }
+    // Recalibrate: Home / Capture / right-stick click (any mode, menus too) — a lone Joy-Con's
+    // stick click is the camera's
+    if (pressed('home') || pressed('capture') || (!lone && pressed('rs'))) recalibrate();
 
     if (status.nav) {
       // A menu on screen: the d-pad / stick move its highlight, A picks, B / + close it
-      if (barPress || holdBow || holdBomb || holdAux || lastJoy || lastLook || stickSword) releaseAll();
+      if (barPress || holdBow || holdBomb || holdAux || lastJoy || lastLook || stickSword || wheel || yHold || plusAt) releaseAll();
       const dir = navDir(s);
       if (dir && (dir !== nav.dir || now >= nav.nextAt)) {
         ctx.action(dir);
@@ -618,6 +659,28 @@ export function createGameController(ctx) {
     }
     nav.dir = null;
 
+    // The reel up (fishing / a speared fish's string): the (left) stick cranked clockwise winds
+    // it in — and walks nowhere meanwhile
+    if (status.reelShow) {
+      const m = Math.hypot(s.lx, s.ly);
+      if (m > REEL_STICK_MIN) {
+        const a = Math.atan2(s.ly, s.lx);
+        if (crankAngle !== null) {
+          const d = Math.atan2(Math.sin(crankAngle - a), Math.cos(crankAngle - a)); // (clockwise +)
+          if (d > 0) ctx.reel?.(Math.min(d, REEL_STEP_MAX));
+        }
+        crankAngle = a;
+      } else crankAngle = null;
+      s.lx = 0; s.ly = 0;
+    } else crankAngle = null;
+
+    if (lone) loneTick(s, now);
+    else padTick(s, now);
+    Object.assign(prev, cur);
+  };
+
+  // Two sticks (a Pro, a Joy-Con pair, a gamepad)
+  const padTick = (s, now) => {
     // Move (left stick) / camera (right stick)
     const mf = dz(s.lx, s.ly);
     if (mf > 0) { ctx.joystick?.(Math.atan2(s.ly, s.lx), mf); lastJoy = true; }
@@ -674,7 +737,146 @@ export function createGameController(ctx) {
     // +: settings, −: Town's book
     if (pressed('plus')) { ctx.action('settings'); statusAt = 0; }
     if (pressed('minus')) { ctx.action('book'); statusAt = 0; }
-    Object.assign(prev, cur);
+  };
+
+  // ── A lone Joy-Con (held upright: it's the sword) ───────────────────────
+  // One stick, A B X Y, R / ZR (a lone (L): its arrows, L / ZL, − stand in — loneLeftButtons):
+  //   stick move — the camera follows the walk (autoCamera); stick click: the camera round
+  //     (behind the body, or the way back) — with 2+ interact buttons on screen, the next one
+  //   ZR the Block bar (as ever) · A interact · B jump
+  //   X gear wheel: a tap — the default (sword ↔ hands); held, the stick picks (the weapons on
+  //     the on-screen button's sides, ↖ shield, ↗ bubble, ↘ broom)
+  //   Y bow (held draws, let go looses; no bow: a bomb) — the stick ▲ a bomb instead, ▼ called off
+  //   R held: the stick turns the camera — swimming: dive, on the broom: boost
+  //   + the town book (outside Town: Settings), held: Settings
+  //   a talk open with 2+ answers: the stick ▲ ▼ move the arrow (A picks)
+  const optDir = (s) => (s.ly > 0.6 ? 'optPrev' : s.ly < -0.6 ? 'optNext' : null);
+  const wheelPickAt = (opts, x, y) => {
+    if (Math.hypot(x, y) < WHEEL_PICK_MIN) return null;
+    const deg = Math.atan2(y, x) * 180 / Math.PI;
+    let best = null, bestD = WHEEL_PICK_DEG;
+    for (const o of opts) {
+      const od = DIR_DEG[o.dir];
+      if (od === undefined) continue;
+      const d = Math.abs(((deg - od + 540) % 360) - 180);
+      if (d <= bestD) { best = o; bestD = d; }
+    }
+    return best;
+  };
+  const wheelApply = (o) => {
+    if (!o || o.current) return;
+    if (o.action) ctx.action(o.action);
+    else ctx.wheel?.pick(o.id);
+    statusAt = 0;
+  };
+  const stopMove = () => { if (lastJoy) { ctx.joystick?.(0, 0); lastJoy = false; } };
+  const stopLook = () => { if (lastLook) { ctx.look?.(0, 0); lastLook = false; } };
+
+  const loneTick = (s, now) => {
+    // (no second stick: nothing moves the sword from the stick — the Joy-Con's own gyro does)
+    if (stickSword) { stickSword = false; ctx.virtualRelease?.(); }
+    const picking = (status.options?.length ?? 0) >= 2;
+    let stickUsed = false; // (the stick's taken by something other than walking this frame)
+
+    // X: the gear wheel
+    if (pressed('x') && !wheel && !yHold) {
+      const opts = ctx.wheel?.options() ?? [];
+      if (opts.length) wheel = { at: now, opts, shown: false, pick: null };
+    }
+    if (wheel) {
+      stickUsed = true;
+      const p = wheelPickAt(wheel.opts, s.lx, s.ly);
+      if (p) wheel.pick = p; // (kept once the stick springs back)
+      if (!wheel.shown && (now - wheel.at >= WHEEL_SHOW_MS || Math.hypot(s.lx, s.ly) > 0.3)) {
+        ctx.wheel?.show(wheel.opts);
+        wheel.shown = true;
+      }
+      if (wheel.shown) ctx.wheel?.mark(wheel.pick?.dir ?? null);
+      if (!cur.x) {
+        if (wheel.shown) ctx.wheel?.hide();
+        wheelApply(wheel.pick ?? wheel.opts.find((o) => o.def) ?? null);
+        wheel = null;
+      }
+    }
+
+    // Y: the bow (or a bomb with no bow) — held; the stick ▲ swaps the draw for a bomb, ▼ calls it off
+    if (pressed('y') && !wheel && !yHold) {
+      const bow = status.show ? status.show.gun !== false && !!status.hasGun : !!status.hasGun;
+      if (bow) { yHold = 'bow'; holdBow = true; ctx.action('bowDown'); }
+      else if ((status.bombs ?? 0) > 0 && status.show?.bomb !== false) { yHold = 'bomb'; holdBomb = 'y'; ctx.action('bombDown'); }
+      statusAt = 0;
+    }
+    if (yHold) {
+      stickUsed = true;
+      if (yHold === 'bow' && s.ly > BOW_FLICK && (status.bombs ?? 0) > 0) {
+        holdBow = false; ctx.action('bowToBomb');
+        yHold = 'bomb'; holdBomb = 'y';
+      } else if (yHold !== 'cancelled' && s.ly < -BOW_FLICK) {
+        if (yHold === 'bow') { holdBow = false; ctx.action('bowCancel'); }
+        else { holdBomb = null; ctx.action('bombCancel'); }
+        yHold = 'cancelled';
+      }
+      if (!cur.y) {
+        if (yHold === 'bow' && holdBow) { holdBow = false; ctx.action('bowUp'); }
+        if (yHold === 'bomb' && holdBomb === 'y') { holdBomb = null; ctx.action('bombUp'); }
+        yHold = null;
+      }
+    }
+
+    // A talk open with 2+ answers: the stick ▲ ▼ move the arrow
+    if (!stickUsed && status.talkOpen && picking) {
+      stickUsed = true;
+      const dir = optDir(s);
+      if (dir && (dir !== opt.dir || now >= opt.nextAt)) {
+        ctx.action(dir); statusAt = 0;
+        opt.nextAt = now + (dir !== opt.dir ? NAV_REPEAT_DELAY_MS : NAV_REPEAT_MS);
+      }
+      opt.dir = dir;
+    } else opt.dir = null;
+
+    // R: held — dive (swimming) / boost (the broom), else the stick turns the camera
+    if (pressed('r')) {
+      const aux = status.canDive ? 'dive' : status.onBroom ? 'boost' : null;
+      if (aux) { ctx.action(aux + 'Down'); holdAux = aux + 'Up'; }
+    }
+    if (released('r') && holdAux) { ctx.action(holdAux); holdAux = null; }
+    const looking = cur.r && !holdAux && !stickUsed;
+    if (looking) {
+      stickUsed = true;
+      const lf = dz(s.lx, s.ly);
+      if (lf > 0) { const m = Math.hypot(s.lx, s.ly); ctx.look?.((s.lx / m) * lf, (s.ly / m) * lf); lastLook = true; }
+      else stopLook();
+    } else stopLook();
+
+    // The stick: walking (the camera follows — controls.js _followCamera)
+    if (stickUsed) stopMove();
+    else {
+      const mf = dz(s.lx, s.ly);
+      if (mf > 0) { ctx.joystick?.(Math.atan2(s.ly, s.lx), mf); lastJoy = true; }
+      else stopMove();
+    }
+
+    // The stick click: the next interact button (2+ on screen), else the camera round
+    if (pressed('ls') || pressed('rs')) {
+      if (picking && !status.talkOpen) { ctx.action('optNext'); statusAt = 0; }
+      else ctx.snapCamera?.();
+    }
+
+    // ZR: the Block bar (block / shield / interact… for what's in hand)
+    if (pressed('zr')) { status = ctx.status?.() || status; statusAt = now; pressBar(); }
+    if (released('zr') && barPress) releaseBar();
+    // A: interact, B: jump
+    if (pressed('a')) { ctx.action('interact'); statusAt = 0; }
+    if (pressed('b')) ctx.action('jump');
+
+    // +: the town book (a tap), Settings (held — or a tap outside Town)
+    if (pressed('plus')) plusAt = now;
+    if (plusAt && cur.plus && now - plusAt >= PLUS_HOLD_MS) { plusAt = 0; ctx.action('settings'); statusAt = 0; }
+    if (released('plus') && plusAt) {
+      plusAt = 0;
+      ctx.action(status.menuBtns?.book ? 'book' : 'settings');
+      statusAt = 0;
+    }
   };
   function ensureLoop() {
     if (!rafId) rafId = requestAnimationFrame(tick);

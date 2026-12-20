@@ -3249,6 +3249,13 @@ body.bubble-cast .ps-shield-part {
 .ps-pad-chip.is-down  { left: 0; top: calc(var(--pad-reach) + var(--pad-chip) / 2); }
 .ps-pad-chip.is-left  { top: 0; left: calc(-1 * (var(--pad-reach) + var(--pad-chip) / 2)); }
 .ps-pad-chip.is-right { top: 0; left: calc(var(--pad-reach) + var(--pad-chip) / 2); }
+/* A lone Joy-Con's gear wheel (X held — controls.js controllerPadShow): in the middle of the
+   screen, the diagonals too: all eight on one circle */
+.ps-pad.ps-pad-center { left: 50%; top: 50%; --pad-reach: 68px; --pad-chip: 62px; }
+.ps-pad-chip.is-up-left    { left: calc(-0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); top: calc(-0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); }
+.ps-pad-chip.is-up-right   { left: calc(0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); top: calc(-0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); }
+.ps-pad-chip.is-down-left  { left: calc(-0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); top: calc(0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); }
+.ps-pad-chip.is-down-right { left: calc(0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); top: calc(0.7071 * (var(--pad-reach) + var(--pad-chip) / 2)); }
 .ps-pad-chip.is-current { opacity: 0.5; }
 .ps-pad-chip.is-default { border-color: var(--accent, #f5c451); }
 .ps-pad-chip.is-cancel { color: #fca5a5; border-color: rgba(248, 113, 113, 0.6); }
