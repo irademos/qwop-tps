@@ -36,6 +36,10 @@ const ACCEL_G_PER_LSB = 0.000244;
 const SPI_IMU_FACTORY = 0x6020;   // 24 bytes: accel origin / sensitivity, gyro origin / sensitivity (int16 LE ×3 each)
 const SPI_IMU_USER = 0x8026;      // 26 bytes: magic 0xA1B2, then the same (only the origins are used — as SDL does)
 const SPI_REPLY_MS = 350;
+// A Switch controller over Bluetooth sends ~60 reports a second; one that's gone quiet this long
+// (a dropout) counts as let go — sticks centred, buttons up — rather than held as it last was
+// (the character walking off to one side until the link comes back)
+const HID_STALE_MS = 150;
 const NO_IMU_AFTER_MS = 2500;   // no motion data this long after opening: no gyro (sticks / buttons only)
 
 // ── Sensor fusion ────────────────────────────────────────────────────────────
@@ -506,8 +510,10 @@ export function createGameController(ctx) {
     const sws = Array.from(devices.values()).filter((sw) => sw.st.open && sw.st.reports > 0);
     const hasL = sws.some((sw) => sw.st.kind === 'joyconL');
     const hasR = sws.some((sw) => sw.st.kind === 'joyconR');
+    const now = performance.now();
     for (const sw of sws) {
       const s = sw.st;
+      if (now - s.lastReportAt > HID_STALE_MS) continue; // (dropped out: nothing held)
       const b = {};
       switchButtons(s, b);
       if (s.kind === 'joyconL' && !hasR) loneLeftButtons(b);

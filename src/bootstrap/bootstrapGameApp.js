@@ -12391,7 +12391,9 @@ async function initCore(runtimeContext) {
     setRoadLampsLit: (level) => {
       const k = Math.max(0, Math.min(1, Number(level) || 0));
       const lamps = _mapRoadLamps();
-      if (k > 0 && !_roadLampsGlowing) { lamps.forEach(_addRoadLightGlow); _roadLampsGlowing = true; }
+      // (the glow's made on the first call — Town calls this at 0 as it comes in, so the lamps'
+      // material recompiles then, under the loading circle, not as the lights first come on)
+      if (!_roadLampsGlowing) { lamps.forEach(_addRoadLightGlow); _roadLampsGlowing = true; }
       for (const o of lamps) {
         o.traverse((m) => {
           if (m.isMesh && m.material?.userData.roadLightGlow) m.material.emissiveIntensity = ROAD_LIGHT_GLOW.intensity * k;
@@ -13047,12 +13049,16 @@ async function initCore(runtimeContext) {
     if (!town?.isActive() || playerDead) _townLanternLevel = 0;
     const held = want || _townLanternLevel > 0;
     if (playerModel) playerModel.userData.lanternHeld = held;
-    if (!held && !_townLantern) return;
+    // (made and hung on the hand — hidden, its light at 0 — as soon as Town is on, not the first
+    // time it's wanted: a light joining the scene recompiles every material, a freeze of seconds
+    // on a slow GPU; the lantern's own model is loaded and compiled with the rest of the town too)
+    const townOn = !!town?.isActive();
+    if (!townOn && !_townLantern) return;
     if (!_townLantern) _townLantern = createLantern();
-    const hand = held ? playerModel.children.find((c) => c.userData?.proceduralHand === 'right') : null;
+    const hand = townOn && playerModel ? playerModel.children.find((c) => c.userData?.proceduralHand === 'right') : null;
     if (hand && _townLantern.group.parent !== hand) hand.add(_townLantern.group);
     // (the light stays put while Town is on, dark, so it doesn't recompile the scene's shaders)
-    if (!town?.isActive() && _townLantern.group.parent) _townLantern.group.parent.remove(_townLantern.group);
+    if (!townOn && _townLantern.group.parent) _townLantern.group.parent.remove(_townLantern.group);
     _townLantern.setLit(held, _townLanternLevel * _townLanternLevel * (3 - 2 * _townLanternLevel));
   };
   // Town's character: picked in the town book's You page (townBook.js) from Endless' characters,
@@ -13424,6 +13430,47 @@ async function initCore(runtimeContext) {
   };
   _prefetchModeModules();
 
+  // Town starts over a few frames after its pick (the layout and nav grid, the cloud save, the
+  // townsfolk): wait for that, then compile every material in the scene off the main thread where
+  // the GPU driver can (KHR_parallel_shader_compile) — so the first seconds of play don't stutter
+  // as each new thing comes into view. Never longer than TOWN_READY_MAX_MS (a shared town still
+  // finding its room says so in the feed).
+  const TOWN_READY_MAX_MS = 15000;
+  const _whenTownReady = (token) => new Promise((resolve) => {
+    const until = performance.now() + TOWN_READY_MAX_MS;
+    const check = () => {
+      if (token !== _modeStartToken || !town?.isActive() || performance.now() > until) { resolve(); return; }
+      if (!town.isReady?.()) { setTimeout(check, 100); return; }
+      _warmShaders().finally(resolve);
+    };
+    check();
+  });
+  const _warmShaders = () => {
+    if (!renderer || !scene || !camera) return Promise.resolve();
+    // (renderer.compileAsync's own wait throws on a material it compiled no program for — an
+    // invisible one — so: compile, then wait on the programs that were made)
+    const done = new Promise((resolve) => {
+      let materials;
+      try {
+        materials = renderer.compile(scene, camera);
+      } catch (err) {
+        console.warn('[shaders] warm-up skipped:', err);
+        resolve();
+        return;
+      }
+      const check = () => {
+        for (const m of materials) {
+          const program = renderer.properties.get(m)?.currentProgram;
+          if (!program || program.isReady()) materials.delete(m);
+        }
+        if (materials.size) setTimeout(check, 30); else resolve();
+      };
+      check();
+    });
+    // (a driver without the parallel compile extension still finishes, only not in the background)
+    return Promise.race([done, new Promise((r) => setTimeout(r, TOWN_READY_MAX_MS))]);
+  };
+
   const _startMode = (gameMode) => {
     _birdsMode = false;
     birds.clear();
@@ -13493,10 +13540,12 @@ async function initCore(runtimeContext) {
         try {
           _startMode(gameMode);
         } finally {
-          // the loading circle off once the started mode has drawn a frame or two
-          requestAnimationFrame(() => requestAnimationFrame(() => {
+          // the loading circle off once the started mode has drawn a frame or two (Town: once
+          // it's laid out and its shaders are compiled — _whenTownReady)
+          const ready = gameMode === 'town' ? _whenTownReady(token) : Promise.resolve();
+          void ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
             if (token === _modeStartToken) hideModeLoading();
-          }));
+          })));
         }
       }, (err) => { if (token === _modeStartToken) _modeLoadFailed(gameMode, err); });
   });
