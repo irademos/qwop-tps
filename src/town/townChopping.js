@@ -51,17 +51,6 @@ function makeKnife() {
   g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
   return g;
 }
-// A line across the fish where the next cut goes (its group turned along the fish: +X)
-function makeGuide() {
-  const g = new THREE.Group();
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(0.012, 0.22), new THREE.MeshBasicMaterial({
-    color: 0xffe08a, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false,
-  }));
-  m.rotation.x = -Math.PI / 2;
-  m.renderOrder = 10;   // (drawn over the fish)
-  g.add(m);
-  return g;
-}
 function disposeObject(o) {
   o.parent?.remove(o);
   o.traverse((m) => {
@@ -74,7 +63,7 @@ function disposeObject(o) {
 
 // T: the town's shared state + functions (createTownMode in townMode.js); ctx: the game
 export function installTownChopping(T, ctx) {
-  let C = null;   // the chop under way: { table, o, u, w, y, pieces, cut, phase, x, knife, guide, … }
+  let C = null;   // the chop under way: { table, o, u, w, y, pieces, cut, phase, x, knife, … }
   const P = () => T.layout?.places.restaurant ?? null;
   const table = () => P()?.chop ?? null;
   const inside = () => T.inRoom === 'restaurant';
@@ -145,7 +134,7 @@ export function installTownChopping(T, ctx) {
     C = {
       // (w: across the fish, toward the player; with the phone, lifted first — 'lift')
       o, u, w: new THREE.Vector3(-u.z, 0, u.x), y, cut: 0, phase: phonePitch() != null ? 'lift' : 'ready', x: CUT_AT[0] * FISH_LEN - 0.2,
-      height: KNIFE_LIFT, pieces: [], knife: makeKnife(), guide: makeGuide(), doneAt: 0, buttonAt: 0,
+      height: KNIFE_LIFT, pieces: [], knife: makeKnife(), doneAt: 0, buttonAt: 0,
       gyro: phonePitch() != null,
     };
     // (the slices between the cuts: CUTS + 1 pieces, the ends open)
@@ -168,9 +157,8 @@ export function installTownChopping(T, ctx) {
       clipPiece(pc);
     }
     C.knife.rotation.y = yaw - Math.PI / 2 + KNIFE_TURN;   // (across the fish, its handle toward the player)
-    C.guide.rotation.y = yaw;
     placeKnife(0);
-    T.root.add(C.knife, C.guide);
+    T.root.add(C.knife);
     ctx.playSfx?.('pickup');
     T.feedLine(C.gyro
       ? 'Swing the phone down to chop — lift it to move along the fish.'
@@ -181,7 +169,6 @@ export function installTownChopping(T, ctx) {
     if (!C) return;
     for (const pc of C.pieces) disposeObject(pc.g);
     disposeObject(C.knife);
-    disposeObject(C.guide);
     C = null;
     if (!quiet) T.feedLine('Left the fish for now.');
     T.actsAt = 0;
@@ -195,13 +182,6 @@ export function installTownChopping(T, ctx) {
     // (the handle toward the player: the blade's across the fish, its middle over the cut)
     C.knife.position.copy(C.o).addScaledVector(C.u, C.x).addScaledVector(C.w, 0.02);
     C.knife.position.y = C.y + 0.02 + C.height;
-    // (the cut line: where the next chop lands)
-    const next = C.cut < CUTS && C.phase === 'ready';
-    C.guide.visible = next;
-    if (next) {
-      C.guide.position.copy(C.o).addScaledVector(C.u, CUT_AT[C.cut] * FISH_LEN);
-      C.guide.position.y = C.y + 0.08;
-    }
   };
   // A cut: the pieces right of it pushed along
   const chop = () => {

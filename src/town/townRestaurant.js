@@ -1,6 +1,6 @@
 // Town: the restaurant (the map's restaurant.glb — a walk-in house, src/environment/walkInHouses.js;
-// its room 'restaurant' — townRooms.js addPlaced(…, 'restaurant'), townLayout.js). Its door shuts
-// for the night like the shops' (townHomes.js doorAccess); a fire and pot in its corner cook like
+// its room 'restaurant' — townRooms.js addPlaced(…, 'restaurant'), townLayout.js). It's always open
+// (no door — townHomes.js doorAccess); a fire and pot in its corner cook like
 // the campfire's (townCooking.js). From DINNER_FROM_H to DINNER_TO_H it's the **dinner rush**:
 // at the middle one of the big tables by the back wall the player starts serving — one of each
 // cooked food in their bag (MENU_IDS) is laid out on it (planRestaurant's `back`). The far-left big
@@ -29,7 +29,7 @@ const DINERS_FIRST = 2;               // sent in at once when the service starts
 const MAX_DINERS = 8;                 // at the tables at once (walking in included)
 const PATIENCE_S = 100;               // s a diner waits at the table for their food
 const WALK_IN_GIVE_UP_S = 90;         // s on the way in before they give up (stuck)
-const EAT_S = 12;                     // s eating before they go
+const EAT_S = 35;                     // s eating before they go
 const TIP_FAST_S = 25;                // served within this: a tip of TIP_FAST…
 const TIP_FAST = 3;
 const TIP_OK_S = 50;                  // …within this: TIP_OK
