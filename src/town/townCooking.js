@@ -1,7 +1,7 @@
 // Town: cooking at the campfire — a pot hangs over the town's fire (buildProps puts it there),
 // and the player cooks what they caught or picked into food that heals more and sells for more
 // (the cooked GOODS in townEconomy.js): fish → grilled fish, veg → stew, a drumstick → roast
-// chicken, an egg → a fried egg. By the fire one Cook button opens the list of what can go on
+// chicken, an egg → a fried egg, and every other catch (a crab, a squid…) → its own dish. By the fire one Cook button opens the list of what can go on
 // the fire — the raw goods, a grid like the town book's bag: tap one and it's cooking (or the
 // acts: Cook <it> / › Next / Close, so E / the phone's interact work it too); done, a popup
 // (T.popup — townPopup.js) shows the dish and the health it gives. Cooking takes a few seconds standing by the
@@ -9,7 +9,8 @@
 // corner (townLayout.js — places.restaurant.fire), cooked on the same way.
 
 import * as THREE from 'three';
-import { ELIXIR_S, GOODS } from './townEconomy.js';
+import { ELIXIR_S, FISH_KINDS, GOODS, cookedIdOf, shownWhenHeld } from './townEconomy.js';
+import { fishGoodIconEl, fishIconsVersion } from './fishGoods.js';
 import { dist2, el } from './townConfig.js';
 
 // from: goods it takes; secs: how long it cooks
@@ -19,6 +20,8 @@ export const RECIPES = [
   { id: 'roastChicken', from: { chicken: 1 }, secs: 4 },
   { id: 'friedEgg', from: { egg: 1 }, secs: 2 },
   { id: 'goldenElixir', from: { goldenFish: 1 }, secs: 6 },
+  // (every other catch — its own dish: the clownfish → grilled clownfish… townEconomy.js FISH_KINDS)
+  ...FISH_KINDS.map((k) => ({ id: cookedIdOf(k.id), from: { [k.id]: 1 }, secs: 3 })),
 ];
 const COOK_DIST = 2.6;            // m from the fire for the Cook button
 const COOK_CANCEL_DIST = 0.8;     // m walked off: cooking stops
@@ -148,10 +151,11 @@ export function installTownCooking(T, ctx) {
   };
   const renderCookPanel = () => {
     if (!open) return;
-    const s = JSON.stringify([RECIPES.map((r) => T.goods[ingredientOf(r)] || 0), picked]);
+    const s = JSON.stringify([RECIPES.map((r) => T.goods[ingredientOf(r)] || 0), picked, fishIconsVersion()]);
     if (s === sig) return;
     sig = s;
-    grid.replaceChildren(...RECIPES.map((r) => {
+    // (the catches but the koi — a crab, a squid, the golden fish… — only once there's one to cook)
+    grid.replaceChildren(...RECIPES.filter((r) => canMake(r) || !(GOODS[ingredientOf(r)].model && shownWhenHeld(ingredientOf(r)))).map((r) => {
       const g = ingredientOf(r);
       const G = GOODS[g];
       const n = T.goods[g] || 0;
@@ -159,7 +163,7 @@ export function installTownCooking(T, ctx) {
       const b = el('button', `town-book-good${r.id === picked && ok ? ' is-active' : ''}${ok ? '' : ' is-empty'}`);
       b.type = 'button';
       b.title = r.from[g] > 1 ? `${G.label} (takes ${r.from[g]})` : G.label;
-      b.append(el('span', 'town-book-good-icon', G.emoji), el('span', 'town-book-good-n', String(n)),
+      b.append(fishGoodIconEl(g, el('span', 'town-book-good-icon', G.emoji)), el('span', 'town-book-good-n', String(n)),
         el('span', 'town-book-good-label', G.label));
       b.disabled = !ok;
       if (ok) b.addEventListener('click', () => cook(r));

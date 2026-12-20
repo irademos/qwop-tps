@@ -15,6 +15,7 @@
 // Nothing here pauses the town. DOM + canvas only; installed onto T like the other town modules.
 import { NAV_BOUNDS, el } from './townConfig.js';
 import { TRADE_SHOPS } from './townEconomy.js';
+import { fishGoodIconEl, fishIconsVersion } from './fishGoods.js';
 
 const PAGES = [
   { id: 'map', label: 'Map' },
@@ -528,14 +529,14 @@ export function installTownBook(T, ctx) {
     const { health, max } = ctx.getHealth?.() ?? {};
     const full = Number.isFinite(health) && health >= max;
     const canPlant = !!T.canPlant?.();
-    const sig = JSON.stringify([items.map((it) => [it.id, it.n]), pickedItem, full, canPlant, roster.bag.max]);
+    const sig = JSON.stringify([items.map((it) => [it.id, it.n]), pickedItem, full, canPlant, roster.bag.max, fishIconsVersion()]);
     if (sig === bagSig) return;
     bagSig = sig;
     bag.replaceChildren(...items.map((it) => {
       const b = el('button', `town-book-good${it.id === pickedItem ? ' is-active' : ''}${it.n > 0 ? '' : ' is-empty'}`);
       b.type = 'button';
       b.title = it.label;
-      b.append(el('span', 'town-book-good-icon', it.emoji), el('span', 'town-book-good-n', String(it.n)),
+      b.append(fishGoodIconEl(it.id, el('span', 'town-book-good-icon', it.emoji)), el('span', 'town-book-good-n', String(it.n)),
         el('span', 'town-book-good-label', it.label));
       b.disabled = it.n <= 0;
       if (it.n > 0) b.addEventListener('click', () => { pickedItem = pickedItem === it.id ? null : it.id; renderBag(); });
