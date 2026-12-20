@@ -6,7 +6,7 @@
 // The shop's back counter is the weaponsmith's: the rest of the gear.
 
 // price: what one costs (coins, set — no haggling); heal: health a bite gives the player;
-// cooked: made at the campfire's pot (townCooking.js — RECIPES) — nobody else makes them, so
+// cooked: made at the campfire's pot (townCooking.js — RECIPES) or the restaurant's chopping table — nobody else makes them, so
 // only the player sells them (from a stall); wild: gathered by the player (the chickens —
 // townChickens.js), no townsperson makes them: like cooked, left out of shortages and shown once
 // the player has some; target: for jobs (townMissions.js — what's short)
@@ -22,6 +22,8 @@ export const GOODS = {
   // (cooked from them at the campfire — townCooking.js)
   roastChicken: { label: 'Roast Chicken', emoji: '🍖', price: 13, target: 4, food: true, heal: 5, cooked: true },
   friedEgg: { label: 'Fried Egg', emoji: '🍳', price: 6, target: 4, food: true, heal: 2, cooked: true },
+  // (a raw fish chopped at the restaurant's chopping table — townChopping.js)
+  choppedFish: { label: 'Chopped Fish', emoji: '🍣', price: 10, target: 4, food: true, heal: 3, cooked: true },
   // (the fisher's golden fish — given to the player after his rescue, quests/jobs.js; one of a
   // kind: shown once held, never food, worth a fortune)
   // (the fishmonger / the fisher pay `sell` for one — DEEP_CATCH_SELL below; diving, a wild one

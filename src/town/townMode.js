@@ -139,6 +139,7 @@ import { installTownAlarm } from './townAlarm.js';
 import { installTownAllies } from './townAllies.js';
 import { installTownDiver } from './townDiver.js';
 import { installTownRestaurant } from './townRestaurant.js';
+import { installTownChopping } from './townChopping.js';
 
 // Guests (and the session before a profile loads) keep the town in memory
 let _memoryState = null;
@@ -947,6 +948,7 @@ export function createTownMode(ctx) {
     T.cooking = null;
     T.closeCookPanel();
     T.resetRestaurant();
+    T.resetChopping();
     T.hidePopup();
     T.resetMemoryHud();
     T.active = false;
@@ -1065,6 +1067,7 @@ export function createTownMode(ctx) {
     T.updateDrive(dt);
     T.updateCooking(dt);
     T.updateRestaurant(dt);
+    T.updateChopping(dt);
     T.updateElixir(dt);
     T.updateFarm(dt);
     T.updateTower(dt);
@@ -1085,6 +1088,7 @@ export function createTownMode(ctx) {
     if (T.simT > T.saveAt) { T.saveAt = T.simT + SAVE_EVERY_S; save(); }
     // (last: the shop camera takes over from the player controls' pose this frame)
     T.stalls.update(dt, T.simT);
+    T.chopCamera(dt);   // (the chopping board's camera — townChopping.js)
   };
 
   // The player's sword swing reached `tip` (world), moving along swingDir: hits the
@@ -1153,6 +1157,7 @@ export function createTownMode(ctx) {
   installTownPopup(T);
   installTownCooking(T, ctx);
   installTownRestaurant(T, ctx);
+  installTownChopping(T, ctx);
   installTownMemory(T, ctx);
   installTownQuests(T, ctx);
   installTownHomes(T, ctx);

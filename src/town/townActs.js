@@ -203,7 +203,7 @@ export function installTownActs(T, ctx) {
       out.push(...T.chestActs());
       out.push(...T.bedActs());
       // (the restaurant: the back table's — Start serving, Take <food>… — townRestaurant.js)
-      if (calm) out.push(...T.restaurantActs());
+      if (calm) out.push(...T.restaurantActs(), ...T.chopActs());
     }
     // A locked door (townHomes.js): buy the player's house, knock, pick the lock
     if (calm) out.push(...T.doorActs());

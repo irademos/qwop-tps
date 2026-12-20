@@ -73,17 +73,13 @@ export const WALK_IN_HOUSES = {
   // (Town's restaurant — one big room under a gabled roof (no upper storey), the doorway in the
   // -x wall; its props file is in house.glb's units: the door leaf, the tables (shop_table — kept
   // in all the time: `keepShopProps`, they're its furniture, not a shop's) and the benches. The
-  // big table by the back wall is where the dinner's laid out — src/town/townRestaurant.js)
+  // middle of the three big tables by the back wall is where the dinner's laid out, the far-left
+  // one the chopping table — src/town/townRestaurant.js; it keeps its own textures)
   'restaurant.glb': {
     walls: { x0: -7.64, x1: 7.74, z0: -7.66, z1: 4.67 }, floorY: 0.03, doorTop: 3.17, doorHalfW: 0.92,
     cameraTop: 4.0, door: [-7.79, 0.03, -1.51],
-    props: 'restaurant_props.glb?v=1',
+    props: 'restaurant_props.glb?v=2',
     keepShopProps: true,
-    // (its one material's own wood texture comes out smeared across the big walls: box-mapped
-    // like the houses' instead — planks on the floor, wood boards on the walls and the roof)
-    surfaces: {
-      wood: { tile: 1.6, split: { floor: { map: 'planks.webp', tile: 1.6 }, frame: { map: 'wood.webp', tile: 1.6 }, rest: { map: 'wood.webp', tile: 1.6 } } },
-    },
   },
 };
 // The surfaces' textures (bump ?v= when one changes)

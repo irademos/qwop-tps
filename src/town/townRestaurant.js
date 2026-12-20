@@ -2,8 +2,9 @@
 // its room 'restaurant' — townRooms.js addPlaced(…, 'restaurant'), townLayout.js). Its door shuts
 // for the night like the shops' (townHomes.js doorAccess); a fire and pot in its corner cook like
 // the campfire's (townCooking.js). From DINNER_FROM_H to DINNER_TO_H it's the **dinner rush**:
-// at the big table by the back wall the player starts serving — one of each food in their bag is
-// laid out on it (planRestaurant's `back`). Townsfolk come in (hungry ones first), sit at the
+// at the middle one of the big tables by the back wall the player starts serving — one of each
+// cooked food in their bag (MENU_IDS) is laid out on it (planRestaurant's `back`). The far-left big
+// table is the chopping table (planRestaurant's `chop` — townChopping.js: raw fish → chopped fish). Townsfolk come in (hungry ones first), sit at the
 // tables (the benches — `seats`, the Sitting clip) and want one of the foods the player has (each
 // order kept back from what's left — `reserved`), shown over their heads. Taking one off the back
 // table (Take <it> / the Choose panel) puts it in the player's hands (it stays in the bag till
@@ -41,11 +42,12 @@ const DISH_IN = 0.2;                  // m in from the table's edge: where a ser
 const LABEL_Y = 1.05;                 // m over the bench top: a diner's order
 const FIRE_IN = 0.95;                 // m in from the walls: the fire in the corner
 const FIRE_KEEP = 0.55;               // m round the fire walked round
-// What a food is called on the menu (the rest: its bag label)
-const MENU_NAME = { fish: 'Chopped Fish' };
-// What a food looks like on a plate (villageMode.js buildItemMesh; 'stew': a bowl)
-const DISH_BUILD = { fish: 'fish', crops: 'veg', grilledFish: 'fish', stew: 'stew', chicken: 'chicken', egg: 'egg', roastChicken: 'chicken', friedEgg: 'egg' };
-const menuName = (g) => MENU_NAME[g] ?? GOODS[g].label;
+const BIG_TABLE = 0.5;                // × the biggest table's area: a big (back) table, not an eating one
+// What's served: the made dishes (cooked at a fire, chopped at the chopping table) — not raw goods
+export const MENU_IDS = FOOD_IDS.filter((g) => GOODS[g].cooked);
+// What a food looks like on a plate (villageMode.js buildItemMesh; 'stew': a bowl, 'sushi': slices)
+const DISH_BUILD = { grilledFish: 'fish', stew: 'stew', roastChicken: 'chicken', friedEgg: 'egg', choppedFish: 'sushi' };
+const menuName = (g) => GOODS[g].label;
 const menuText = (g) => `${GOODS[g].emoji} ${menuName(g)}`;
 
 const _q = new THREE.Quaternion();
@@ -56,6 +58,24 @@ const _fwd = new THREE.Vector3();
 function makeDish(g) {
   const group = new THREE.Group();
   const kind = DISH_BUILD[g] ?? 'fish';
+  if (kind === 'sushi') {
+    // (chopped fish: a row of pink slices on a plate)
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.016, 18), new THREE.MeshStandardMaterial({ color: 0xf1ece2, roughness: 0.5, metalness: 0 }));
+    plate.position.y = 0.008;
+    group.add(plate);
+    const flesh = new THREE.MeshStandardMaterial({ color: 0xf08a6c, roughness: 0.55, metalness: 0 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.4, metalness: 0.1 });
+    for (let i = 0; i < 4; i++) {
+      const slice = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.022, 0.09), flesh);
+      slice.position.set(-0.06 + i * 0.04, 0.027, 0);
+      slice.rotation.z = -0.25;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.006, 0.09), skin);
+      back.position.y = 0.013;
+      slice.add(back);
+      group.add(slice);
+    }
+    return group;
+  }
   if (kind === 'stew') {
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.05, 0.055, 14), new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.9, metalness: 0 }));
     bowl.position.y = 0.0275;
@@ -114,19 +134,24 @@ export function installTownRestaurant(T, ctx) {
   const inside = () => T.inRoom === 'restaurant';
   const have = (g) => T.goods[g] || 0;
   const available = (g) => have(g) - (S.reserved[g] || 0);
-  const foods = () => FOOD_IDS.filter((g) => have(g) > 0);
-  // (on the back table: one of each food the bag holds, but the one in hand if it's the last)
-  const onTable = () => FOOD_IDS.filter((g) => have(g) - (S.carrying === g ? 1 : 0) > 0);
+  const foods = () => MENU_IDS.filter((g) => have(g) > 0);
+  // (on the back table: one of each dish the bag holds, but the one in hand if it's the last)
+  const onTable = () => MENU_IDS.filter((g) => have(g) - (S.carrying === g ? 1 : 0) > 0);
 
-  // ── The plan (townLayout.js buildLayout): from the house's furniture — the big table at the back
-  // (the biggest), the benches' seats facing their tables, the fire's corner ──
+  // ── The plan (townLayout.js buildLayout): from the house's furniture — the big tables at the back
+  // (far bigger than the eating tables; left to right from the door: the chopping table, the
+  // serving table in the middle — `back`), the benches' seats facing their tables, the fire's corner ──
   const planRestaurant = (house) => {
     const tables = house.markers.filter((m) => m.kind === 'table' && m.own.inside).map((m) => m.own);
     const benches = house.markers.filter((m) => m.kind === 'bench' && m.own.inside).map((m) => m.own);
     if (!tables.length) return null;
     const area = (b) => (b.x1 - b.x0) * (b.z1 - b.z0);
-    const back = tables.reduce((a, b) => (area(b) > area(a) ? b : a));
-    const small = tables.filter((t) => t !== back);
+    const maxArea = Math.max(...tables.map(area));
+    // (local −x: the left, seen from the doorway — the door's in the +z wall)
+    const big = tables.filter((t) => area(t) > maxArea * BIG_TABLE).sort((a, b) => a.cx - b.cx);
+    const chop = big.length > 1 ? big[0] : null;
+    const back = big.length > 1 ? big[Math.floor(big.length / 2)] : big[0];
+    const small = tables.filter((t) => !big.includes(t));
     const world = (l, y = 0) => ({ ...house.toWorld(l.x, l.z), y: house.origin.y + y });
     const yawOf = (l, f) => {
       const a = house.toWorld(l.x, l.z);
@@ -164,10 +189,12 @@ export function installTownRestaurant(T, ctx) {
       Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.z0 - p.z, 0, p.z - b.z1))));
     const fireL = corners.reduce((a, b) => (clearance(b) > clearance(a) ? b : a));
     // (the back table's side to the room, and its long way — the dishes laid along it)
-    const roomSide = back.alongX ? { x: 0, z: Math.sign(-back.cz) || 1 } : { x: Math.sign(-back.cx) || 1, z: 0 };
+    const sideOf = (t) => (t.alongX ? { x: 0, z: Math.sign(-t.cz) || 1 } : { x: Math.sign(-t.cx) || 1, z: 0 });
+    const roomSide = sideOf(back);
     return {
       key: 'restaurant', house, seats,
       back: { ...back, world: world({ x: back.cx, z: back.cz }, back.top), roomSide },
+      chop: chop && { ...chop, world: world({ x: chop.cx, z: chop.cz }, chop.top), roomSide: sideOf(chop) },
       fire: world(fireL),
       fireBlock: { x0: fireL.x - FIRE_KEEP, x1: fireL.x + FIRE_KEEP, z0: fireL.z - FIRE_KEEP, z1: fireL.z + FIRE_KEEP, top: 0.4 },
     };
@@ -296,7 +323,7 @@ export function installTownRestaurant(T, ctx) {
   const startServing = () => {
     if (S.serving) return;
     if (!inHours()) { T.feedLine('The dinner rush is from 5 to 8 in the evening.'); return; }
-    if (!foods().length) { T.feedLine('Nothing to serve — cook something first. There\'s a fire in the corner.'); return; }
+    if (!foods().length) { T.feedLine('Nothing to serve — cook something at the fire in the corner, or chop a fish at the table on the left.'); return; }
     S.serving = true;
     S.served = 0;
     S.earned = 0;
@@ -330,7 +357,7 @@ export function installTownRestaurant(T, ctx) {
   const sendDiner = () => {
     const P = R();
     if (!P || S.diners.length >= MAX_DINERS) return false;
-    const want = FOOD_IDS.filter((g) => available(g) > 0);
+    const want = MENU_IDS.filter((g) => available(g) > 0);
     if (!want.length) return false;
     const free = P.seats.filter((s) => !s.taken);
     if (!free.length) return false;
@@ -510,7 +537,7 @@ export function installTownRestaurant(T, ctx) {
     if (S.serving) return;
     T.feedLine(inHours()
       ? 'The restaurant — it\'s the dinner rush! Start serving at the big table at the back.'
-      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big table at the back.');
+      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big table at the back. Chop fish at the table on the left.');
   };
 
   // ── Each frame (townMode.js update) ──
