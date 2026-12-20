@@ -434,7 +434,7 @@ export function installTownHomes(T, ctx) {
     }
     else if (a.why === 'player') T.feedLine(`${a.owner.n || 'Another player'}'s home — locked.`);
     else if (a.why === 'kept') T.feedLine(`This house is kept for ${a.owner.n || 'another player'}.`);
-    else if (a.why === 'closed') T.feedLine(key === 'restaurant' ? 'The restaurant\'s shut for the night. Dinner\'s from 5 to 8.' : 'The shop\'s shut for the night. Come back in the morning.');
+    else if (a.why === 'closed') T.feedLine(key === 'restaurant' ? 'The restaurant\'s shut for the night. Dinner\'s from 4 to 9.' : 'The shop\'s shut for the night. Come back in the morning.');
     else if (a.why === 'ruined') T.feedLine('Nothing left of it but rubble.');
     else T.feedLine(`${whose(key)} locked for the night. Knock?`);
   };
