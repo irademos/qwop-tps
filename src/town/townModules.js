@@ -3,6 +3,7 @@
 // (MODE_MODULES / _loadModeModules in bootstrapGameApp.js).
 export { createTownMode } from './townMode.js';
 export { createTownNet } from './townNet.js';
+export { createTownCoopWave } from './townCoopWave.js';
 export { createTownDive } from './townDive.js';
 export { createSeaStart } from './seaStart.js';
 export { createStoryMode } from '../story/storyMode.js';

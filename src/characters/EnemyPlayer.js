@@ -1406,7 +1406,9 @@ export class EnemyPlayer {
    * the blade stays in the block stance — it only gives a little along `swingDir` (world
    * space, optional) and eases back — so the visible blade always matches what blocksSwing checks.
    */
-  applyBlockImpact(swingDir = null) {
+  // (flash: false — a block in a fight between others, Town's allies and bandits: no block flash on
+  // the player's screen / phone buzz)
+  applyBlockImpact(swingDir = null, { flash = true } = {}) {
     this.swordBounces += 1;
     this._bounceActive = false;
     if (swingDir && this._attackPhase === 'block') {
@@ -1418,13 +1420,13 @@ export class EnemyPlayer {
         this._swordQuaternion.premultiply(_tmpQ); // block-stance slerp in _updateSword eases it back
       }
     }
-    window._pswShowBlockFlash?.('enemy');
+    if (flash) window._pswShowBlockFlash?.('enemy');
   }
 
   /** Called externally when this sword is blocked / bounced (its own swing stopped). */
-  applySwordBounce() {
+  applySwordBounce({ flash = true } = {}) {
     // A blocking enemy did the blocking — never recoil out of its stance
-    if (this.isBlocking()) { this.applyBlockImpact(); return; }
+    if (this.isBlocking()) { this.applyBlockImpact(null, { flash }); return; }
     const dur = (window.phoneSwordSwingCfg?.enemyBounceHoldDur ?? 2.0) * 1000;
     this.swordBounces += 1;
     this._bounceActive    = true;
@@ -1444,7 +1446,7 @@ export class EnemyPlayer {
       this._attackPhaseDur = Math.max(0.6, BLOCKED_STAGGER_S);
     }
     // Show enemy block flash (gray spiky) if a callback is registered
-    window._pswShowBlockFlash?.('enemy');
+    if (flash) window._pswShowBlockFlash?.('enemy');
   }
 
   _updateSword(dt) {
@@ -1552,7 +1554,8 @@ export class EnemyPlayer {
       this.group.getWorldQuaternion(_rootQ);
       _swingDirWorld.subVectors(this._swingPreset.to, this._swingPreset.from).applyQuaternion(_rootQ);
       const result = this.targetHitHandler(targetModel, _swingDirWorld);
-      if (result === 'blocked') this.applySwordBounce();
+      // (blocked by someone other than the local player: no block flash on the player's screen)
+      if (result === 'blocked') this.applySwordBounce({ flash: false });
       else if (result === 'hit') this._flashSword();
       if (result) this._lastHitTime = now;
       return;
