@@ -42,6 +42,8 @@ export function installTownActs(T, ctx) {
           if (said) farewell(n, said, 'Let\'s go');
         } });
       }
+      // (a pirate by the ship: Hire for tonight — townMercenaries.js)
+      if (n.def.mercenary) choices.push(...T.mercChoices(n));
       // (a seller: Buy / Sell their good — townMarket.js)
       choices.push(...T.tradeChoices(n, (line) => { if (n.alive) chat(n, line); }));
       choices.push({ label: `Give ${GIFT_COINS}`, act: true, onClick: () => gift(n) });
@@ -231,6 +233,8 @@ export function installTownActs(T, ctx) {
       // (❗ a job to give, ❓ a reward waiting — as the marker over them)
       const j = T.jobOf(n);
       const icon = T.isQuestGiver(n) ? '❗' : j && j.status !== 'active' ? (j.status === 'done' ? '❓' : '❗') : null;
+      // (a pirate by the ship: 🤝 Hire them for tonight — townMercenaries.js)
+      if (n.def.mercenary && calm) out.push(...T.mercActs(n));
       out.push({ key: `talk:${n.id}`, label: icon ? `${icon} ${firstName(n.name)}` : `Talk to ${firstName(n.name)}`, onClick: () => talkTo(n) });
     }
     // (the first day / a job: walk the player to the goal again — townQuests.js / townGuide.js)

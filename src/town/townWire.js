@@ -465,7 +465,7 @@ export function installTownWire(T, ctx) {
         n.anim = null;
       }
     }
-    if (T.isHost()) T.ensureGang();
+    if (T.isHost()) { T.ensureGang(); T.ensureMercs?.(); }
     T.netT.full = 0;
     T.netT.send = 0;
   };

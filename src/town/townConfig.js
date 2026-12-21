@@ -413,6 +413,15 @@ export const STAND_SHERIFF_HURT = 0.3;      // …and that he's wounded
 export const STAND_TOWER_KILL = Object.freeze({ tower: 0.5, wizardTower: 0.4 });
 export const STAND_WIZARD_SPLASH = 0.3;     // chance the wizard's bolt takes a second one too
 export const STAND_TOWER_ROUNDS = 6;
+// The pirate mercenaries by the ship (townMercenaries.js): hired for one night's fighting
+export const MERC_COUNT = 3;
+export const MERC_PRICE = 30;               // coins each
+export const MERC_NIGHT_ENDS = 6;           // hour: before it, "tonight" is the night that's on
+// …standing in for the player (townStandIn.js): each hired one, each round, like the sheriff
+export const STAND_MERC_HP = 6;
+export const STAND_MERC_FLEE_HP = 2;
+export const STAND_MERC_KILL = 0.4;
+export const STAND_MERC_HURT = 0.25;
 // Nobody in town to defend it: when no player has fought a night's wave and no raid has happened
 // for this long (real time — T.lastStand), the next one into the town finds it raided
 export const AWAY_RAID_AFTER_MS = 24 * 60 * 60 * 1000;

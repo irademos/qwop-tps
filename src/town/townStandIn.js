@@ -20,6 +20,7 @@
 import { firstName } from './townPeople.js';
 import {
   AWAY_RAID_AFTER_MS, BURGLE_MAX, BURGLE_SHARE, DEAD_BODY_S, STAND_SHERIFF_FLEE_HP, STAND_SHERIFF_HP, STAND_SHERIFF_HURT,
+  STAND_MERC_FLEE_HP, STAND_MERC_HP, STAND_MERC_HURT, STAND_MERC_KILL,
   STAND_SHERIFF_KILL, STAND_TOWER_KILL, STAND_TOWER_ROUNDS, STAND_WIZARD_SPLASH,
 } from './townConfig.js';
 
@@ -33,18 +34,28 @@ export function installTownStandIn(T, ctx) {
   const towersUp = () => (T.siegeTargets?.() ?? []).filter((k) => k in STAND_TOWER_KILL);
 
   // The fight in rounds: how many of `total` each defender takes down, and whether the sheriff fell back
-  const fight = (total, sheriff, towers) => {
-    const by = { sheriff: 0, tower: 0, wizardTower: 0 };
+  // (mercs: how many pirates the player hired for tonight — townMercenaries.js; each fights like
+  // the sheriff, with STAND_MERC_* odds)
+  const fight = (total, sheriff, towers, mercs = 0) => {
+    const by = { sheriff: 0, tower: 0, wizardTower: 0, mercs: 0 };
+    const mercHp = Array.from({ length: mercs }, () => STAND_MERC_HP);
     let left = total;
     let hp = STAND_SHERIFF_HP;
     let up = sheriff;
     let fled = false;
     let extra = STAND_TOWER_ROUNDS;
     for (let round = 0; left > 0 && round < MAX_ROUNDS; round++) {
+      const mercsUp = mercHp.some((h) => h > STAND_MERC_FLEE_HP);
       if (up) {
         if (Math.random() < STAND_SHERIFF_KILL) { left -= 1; by.sheriff += 1; }
         if (left > 0 && Math.random() < STAND_SHERIFF_HURT && --hp <= STAND_SHERIFF_FLEE_HP) { up = false; fled = true; }
-      } else if (!towers.length || extra-- <= 0) break;
+      } else if (!mercsUp && (!towers.length || extra-- <= 0)) break;
+      for (let i = 0; i < mercHp.length && left > 0; i++) {
+        if (mercHp[i] <= STAND_MERC_FLEE_HP) continue;
+        if (Math.random() < STAND_MERC_KILL) { left -= 1; by.mercs += 1; }
+        if (left > 0 && Math.random() < STAND_MERC_HURT) mercHp[i] -= 1;
+      }
+      if (left <= 0) break;
       for (const k of towers) {
         if (left <= 0) break;
         if (Math.random() >= STAND_TOWER_KILL[k]) continue;
@@ -72,9 +83,10 @@ export function installTownStandIn(T, ctx) {
     T.onJobDeath?.(n, false);
   };
 
-  // Who stood: "Sheriff Bo and the archer tower"
-  const whoStood = (sheriff, towers) => {
-    const names = [sheriff ? `Sheriff ${firstName(sheriff.name)}` : null, ...towers.map((k) => TOWER_NAME[k])].filter(Boolean);
+  // Who stood: "Sheriff Bo, the hired pirates and the archer tower"
+  const whoStood = (sheriff, towers, mercs = 0) => {
+    const names = [sheriff ? `Sheriff ${firstName(sheriff.name)}` : null, mercs ? (mercs > 1 ? 'the hired pirates' : 'the hired pirate') : null,
+      ...towers.map((k) => TOWER_NAME[k])].filter(Boolean);
     if (!names.length) return null;
     const s = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
     return s[0].toUpperCase() + s.slice(1);
@@ -88,11 +100,13 @@ export function installTownStandIn(T, ctx) {
     if (!gang.length) return null;
     const sheriff = sheriffOf();
     const towers = towersUp();
-    const r = fight(gang.length, !!sheriff, towers);
+    // (the pirates hired for tonight — not when nobody's here: they were hired for one night)
+    const mercs = away ? 0 : (T.hiredMercs?.() ?? []).length;
+    const r = fight(gang.length, !!sheriff, towers, mercs);
     // (the chief last: the cutthroats in front of him go down first)
     const order = gang.slice().sort((a, b) => (a.role === 'banditBoss') - (b.role === 'banditBoss'));
     for (const n of order.slice(0, r.killed)) fell(n);
-    const who = whoStood(sheriff, towers);
+    const who = whoStood(sheriff, towers, mercs);
     const lines = [];
     if (!who) lines.push(`Nobody stood in the bandits' way${away ? '' : ' tonight'}.`);
     else if (!r.left) lines.push(`${who} held off all ${gang.length} bandits${away ? '' : ' — nobody\'s raiding the town tonight'}!`);

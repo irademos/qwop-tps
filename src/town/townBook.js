@@ -517,7 +517,7 @@ export function installTownBook(T, ctx) {
     zoomBy(Math.exp(-e.deltaY * 0.0015), x, y);
   }, { passive: false });
 
-  // ── The Bag page: tap a thing for its card (Eat / Plant / Drop) ──
+  // ── The Bag page: tap food to eat it (at full health: its card, to drop it); tap anything else for its card (Plant / Drop) ──
   const renderBag = () => {
     const roster = T.roster?.();
     if (!roster?.bag) return;
@@ -529,6 +529,8 @@ export function installTownBook(T, ctx) {
     const { health, max } = ctx.getHealth?.() ?? {};
     const full = Number.isFinite(health) && health >= max;
     const canPlant = !!T.canPlant?.();
+    // (a food's card is only for dropping it at full health: hurt again, it closes — a tap eats)
+    if (!full && items.some((it) => it.id === pickedItem && it.food)) pickedItem = null;
     const sig = JSON.stringify([items.map((it) => [it.id, it.n]), pickedItem, full, canPlant, roster.bag.max, fishIconsVersion()]);
     if (sig === bagSig) return;
     bagSig = sig;
@@ -539,14 +541,21 @@ export function installTownBook(T, ctx) {
       b.append(fishGoodIconEl(it.id, el('span', 'town-book-good-icon', it.emoji)), el('span', 'town-book-good-n', String(it.n)),
         el('span', 'town-book-good-label', it.label));
       b.disabled = it.n <= 0;
-      if (it.n > 0) b.addEventListener('click', () => { pickedItem = pickedItem === it.id ? null : it.id; renderBag(); });
+      if (it.n > 0) b.addEventListener('click', () => {
+        // (food: eaten at a tap — no card — unless the player's at full health: then its card, to drop it)
+        const hp = ctx.getHealth?.() ?? {};
+        const fullNow = Number.isFinite(hp.health) && hp.health >= hp.max;
+        if (it.food && !fullNow) { pickedItem = null; T.eat(it.id); renderBag(); return; }
+        pickedItem = pickedItem === it.id ? null : it.id;
+        renderBag();
+      });
       return b;
     }));
     const it = items.find((e) => e.id === pickedItem);
     itemCard.classList.toggle('hidden', !it);
     if (!it) {
       itemCard.replaceChildren();
-      if (!bag.querySelector('.town-book-hint')) bag.append(el('div', 'settings-muted town-book-hint', 'Tap something for what you can do with it.'));
+      if (!bag.querySelector('.town-book-hint')) bag.append(el('div', 'settings-muted town-book-hint', 'Tap food to eat it, anything else for what you can do with it.'));
       return;
     }
     const facts = [];
@@ -564,10 +573,9 @@ export function installTownBook(T, ctx) {
       b.addEventListener('click', () => { fn(); renderBag(); });
       actions.append(b);
     };
-    if (it.food) {
-      if (it.elixir) act('Drink', () => T.eat(it.id), { primary: true });
-      else act('Eat', () => T.eat(it.id), { primary: true, disabled: full, title: full ? 'You\'re not hungry.' : '' });
-    }
+    // (food's card only shows at full health — a tap eats it otherwise: the elixir can still be drunk
+    // for its swim, anything else only dropped)
+    if (it.food && it.elixir) act('Drink', () => T.eat(it.id), { primary: true });
     if (it.plant) {
       act('Plant', () => T.plantSeed?.(), { primary: true, disabled: !canPlant, title: canPlant ? '' : (T.plantHint?.() ?? '') });
     }
