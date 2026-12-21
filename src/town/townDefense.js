@@ -5,14 +5,18 @@
 // there the wave begins: the walk heads into the woods, the bandits coming out of them ahead
 // (ctx.startWave → bootstrapGameApp.js `_townWave`: the player auto-walks a stretch of the
 // walk from there while an Endless wave comes at them — the player's own Town gear, no auto-buy;
-// every DEFENSE_HARDER_EVERY nights a step harder). The wave IS the camp's gang (townBandits.js —
-// GANG_MIN … GANG_MAX of them): as many enemies as there are bandits at the camp (their frog / the
-// chief's tree looks; the chief is the wave's champion, last), and each one beaten in the wave is
-// one of them dead in town (`waveKill`).
+// the same every night: DEFENSE_LEVEL, DEFENSE_WAVE_KINDS, DEFENSE_MAX_ATTACKERS). The wave IS the
+// camp's gang (townBandits.js — GANG_SIZE of them): as many enemies as there are bandits at the
+// camp (their frog / the chief's tree looks; the chief is the wave's champion, last), and each one
+// beaten in the wave is one of them dead in town (`waveKill`).
 //   won     — no raid tonight (nobody's left to raid), the sheriff's reward
 //   lost    — (the player went down) the bandits they didn't beat raid the town — on from where
 //             they stood, no break (carryOn)
-//   missed  — (the window went by, or "Not tonight") the whole gang raids it
+//   missed  — (the window went by, or "Not tonight") the sheriff
+//             and the towers hold the trail without the player (townStandIn.js — worked out at
+//             once); the bandits they didn't stop raid the town
+//   none    — (no sheriff to ask, or nothing to fight with) at the raid's hour, the sheriff / the
+//             towers stand in its way all the same (townBandits.js updateNightRaid → townStandIn.js)
 // The raid itself is townBandits.js' (startRaidNight(max) — the gang's survivors, up to that many).
 // The sheriff fights beside the player with his bow (townAllies.js); badly hurt he runs home and
 // hides like everyone else, and the bandits after him turn back on the player.
@@ -24,7 +28,7 @@
 
 import { firstName, fillLine } from './townPeople.js';
 import {
-  DEAD_BODY_S, GANG_MAX, DEFENSE_HARDER_EVERY, DEFENSE_HOURS, DEFENSE_LEVEL_MAX, DEFENSE_REASK_S, DEFENSE_START_R,
+  DEAD_BODY_S, GANG_MAX, DEFENSE_HOURS, DEFENSE_LEVEL, DEFENSE_MAX_ATTACKERS, DEFENSE_REASK_S, DEFENSE_START_R, DEFENSE_WAVE_KINDS,
   TALK_RANGE, dist2, inHours, pickOf,
 } from './townConfig.js';
 import { newLead } from './townGuide.js';
@@ -57,7 +61,8 @@ export function installTownDefense(T, ctx) {
   T.defense = null; // { night, phase: seek | lead | fight | won | lost | missed | none, level, total, left, start, lead, sheriffId }
   // (the night an hour belongs to: the evening's day — as townBandits.js')
   const nightOf = () => (T.hour() >= 12 ? T.clock.day : T.clock.day - 1);
-  const levelFor = (night) => Math.min(DEFENSE_LEVEL_MAX, 1 + Math.floor(Math.max(0, night - 1) / DEFENSE_HARDER_EVERY));
+  // (the same every night, however many days the town has seen)
+  const levelFor = () => DEFENSE_LEVEL;
   const sheriffOf = () => T.npcs.find((n) => n.alive && n.role === 'sheriff' && !n.fighter && n.jailedUntil <= T.simT
     && !n.questing && !n.following) ?? null;
   const sheriffById = (id) => T.npcs.find((n) => n.id === id && n.alive && !n.fighter) ?? null;
@@ -93,10 +98,14 @@ export function installTownDefense(T, ctx) {
     T.feedLine(`${n.name} is down.`);
   };
 
+  // Missed: the sheriff (if he's about) and the towers hold the trail without the player — the
+  // ones they don't stop raid (townStandIn.js)
   const miss = (D, why) => {
     D.phase = 'missed';
-    D.left = D.total;
     if (why) T.feedLine(why);
+    const r = T.standInDefense?.();
+    D.left = r ? r.left : D.total;
+    T.lastStand = Date.now();
   };
 
   // ── Each tick (0.5 s, townBandits' updateNightRaid): tonight's defense set up, the window running out ──
@@ -109,7 +118,9 @@ export function installTownDefense(T, ctx) {
       if (!inHours(T.hour(), DEFENSE_HOURS)) return;
       const level = levelFor(night);
       D = T.defense = { night, phase: 'seek', level, total: waveGang().length, left: 0, start: null, lead: null, sheriffId: null, askAt: 0 };
-      // (no sheriff, nothing to fight with, or no gang left: tonight's raid as it always was)
+      // (no sheriff to ask, nothing to fight with, or no gang left: tonight's raid at its hour —
+      // the sheriff / the towers still stand in its way first: townBandits.js updateNightRaid →
+      // townStandIn.js)
       if (!sheriffOf() || !ctx.hasWeapon() || !D.total) { D.phase = 'none'; return; }
     }
     if (D.phase !== 'seek') return;
@@ -230,6 +241,7 @@ export function installTownDefense(T, ctx) {
     if (!gang.length) { endFight(D, { won: true, killed: 0, total: 0 }); return; }
     D.total = ctx.startWave({
       x: D.start.x, z: D.start.z, level: D.level, count: gang.length, champion: !!boss,
+      kinds: DEFENSE_WAVE_KINDS, maxAttackers: DEFENSE_MAX_ATTACKERS,
       championName: boss?.name, look: 'bandit', toward: T.layout.places.woods ?? null,
       onKill: (k) => waveKill(D, k),
       onEnd: (res) => endFight(D, res),
@@ -308,6 +320,7 @@ export function installTownDefense(T, ctx) {
   const endFight = (D, { won, killed = 0, total = D.total, standing, ahead }) => {
     if (D.phase !== 'fight') return;
     D.total = total;
+    T.lastStand = Date.now(); // (someone fought tonight's wave — townStandIn.js' away raid waits)
     // (won: every one of them's down — any the kill count missed go too)
     if (won) while (D.bossId != null || D.queue?.length) waveKill(D, { champion: D.bossId != null });
     const ally = sheriffById(D.sheriffId);
@@ -397,6 +410,8 @@ export function installTownDefense(T, ctx) {
     defenseFighting: () => T.defense?.phase === 'fight',
     // (the clock holds while the player's led / fighting — their own town only)
     defenseHoldsClock: () => busy() && !T.mp(),
-    defenseDebug: () => ({ D: T.defense, night: nightOf(), level: levelFor(nightOf()), sheriff: sheriffOf()?.name ?? null }),
+    defenseDebug: () => ({ D: T.defense, night: nightOf(), level: levelFor(), sheriff: sheriffOf()?.name ?? null }),
+    // (the gang who'd come tonight / the sheriff who'd stand — townStandIn.js)
+    waveGang, defenseSheriff: sheriffOf,
   });
 }

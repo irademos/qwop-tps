@@ -97,7 +97,7 @@ import { glbCharacterConfig, isMiiCharacterUrl } from '../models/glbCharacterMod
 import { createSpeech } from '../audio/speech.js';
 import { updateCampfire } from '../village/villageMode.js';
 import {
-  BOUNTY_PER_STAR, MINUTES_PER_SEC, MP_SAVE_PREFIX, NET_JOIN_TIMEOUT_S,
+  BOUNTY_PER_STAR, clockRate, MP_SAVE_PREFIX, NET_JOIN_TIMEOUT_S,
   BAG_MAX, FEED_LOG_MAX, FEED_MAX_SHOWN, FEED_SHOW_MS, LANTERN_DIST, LANTERN_FROM_DARK, LANTERN_PUT_AWAY_DIST, NEWCOMER_DELAY_S, NIGHT_FROM_H, NIGHT_TO_H, TWILIGHT_H, PVP_CREDIT_S, RAID_NOTICE_DIST, SAVE_EVERY_S, SAVE_PREFIX,
   START_MINUTES, SPEECH_DIST, SPEECH_SHOUT_DIST, TALK_RANGE, WALLET_MAX, ARRIVAL_SNAP_DIST, _v2, angleLerp, dist2, el, heightScale, rand,
 } from './townConfig.js';
@@ -135,6 +135,7 @@ import { installTownRebuild } from './townRebuild.js';
 import { installTownBook } from './townBook.js';
 import { installTownAccount } from './townAccount.js';
 import { installTownDefense } from './townDefense.js';
+import { installTownStandIn } from './townStandIn.js';
 import { installTownAlarm } from './townAlarm.js';
 import { installTownAllies } from './townAllies.js';
 import { installTownDiver } from './townDiver.js';
@@ -531,6 +532,7 @@ export function createTownMode(ctx) {
     jobs: T.jobs.map((j) => ({ ...j, data: { ...j.data, raiders: undefined } })),
     nextJobId: T.nextJobId,
     raidNight: T.raidNight,
+    lastStand: T.lastStand ?? undefined,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
     gangTopDay: T.gangTopDay,
@@ -572,6 +574,7 @@ export function createTownMode(ctx) {
     tower: T.tower,
     wizardTower: T.wizardTower,
     raidNight: T.raidNight,
+    lastStand: T.lastStand ?? undefined,
     gangSize: T.gangSize,
     gangDay: T.gangDay,
     gangTopDay: T.gangTopDay,
@@ -824,6 +827,9 @@ export function createTownMode(ctx) {
     // (the first day, then the jobs — townQuests.js; an old save's `intro` was the first day's own
     // step machine: picked up from there)
     T.startQuests(own?.quests, own ? own.intro : undefined);
+    // (nobody's fought a wave nor seen a raid for a day of real time: one came while they were away — townStandIn.js)
+    if (state && T.isHost()) T.awayRaid();
+    else if (!Number.isFinite(T.lastStand)) T.lastStand = Date.now();
     // Start mid-day: everyone already at whatever they'd be doing
     T.isNight = null;
     applyTime();
@@ -1019,7 +1025,8 @@ export function createTownMode(ctx) {
     T.simT += dt;
     // (the night holds while the sheriff leads the player out / they fight the wave — townDefense.js)
     // (slower while the player serves the restaurant's dinner rush — townRestaurant.js)
-    if (!T.defenseHoldsClock()) clock.minutes += dt * MINUTES_PER_SEC;
+    // (by day the clock runs DAY_SLOWDOWN × slower than at night — clockRate)
+    if (!T.defenseHoldsClock()) clock.minutes += dt * clockRate(hour());
     if (clock.minutes >= 1440) { clock.minutes -= 1440; clock.day += 1; }
     updateWaveLight(dt);
     applyTime();
@@ -1185,6 +1192,7 @@ export function createTownMode(ctx) {
   installTownAllies(T, ctx);
   installTownDiver(T, ctx);
   installTownDefense(T, ctx);
+  installTownStandIn(T, ctx);
   installTownAlarm(T, ctx);
 
   // ── The town book's Town page (townBook.js): everyone in town, their coins and a few stats ──

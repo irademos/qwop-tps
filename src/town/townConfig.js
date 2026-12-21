@@ -61,11 +61,29 @@ export const HOUSE_DOOR_STEP = 0.5;         // m above the lowest ground in fron
 export const DOOR_ENTER_PAST = 0.1;         // m out past the door spot: the line where walking toward the house goes in…
 export const DOOR_ENTER_HALF_WIDTH = 0.6;   // …this far to either side of the door
 export const TREE_TRUNK_RADIUS = 0.6;
-// ── Clock ── (an hour = 20 s, a day = 8 min)
-export const MINUTES_PER_SEC = 3;
+// ── Clock ── at night an hour = 20 s; by day the clock runs DAY_SLOWDOWN × slower (an hour = 40 s)
+// — the day (NIGHT_TO_H … NIGHT_FROM_H) ~10 min, the night ~3 min (`clockRate`, `realSecsBetween`)
+export const MINUTES_PER_SEC = 3;           // town minutes a real second, at night
+export const DAY_SLOWDOWN = 2;              // by day: MINUTES_PER_SEC / this
 export const START_MINUTES = 8 * 60;
 export const NIGHT_FROM_H = 21;
 export const NIGHT_TO_H = 5.5;
+const isNightHour = (h) => h >= NIGHT_FROM_H || h < NIGHT_TO_H;
+// Town minutes a real second at hour h (0…24)
+export const clockRate = (h) => (isNightHour(h) ? MINUTES_PER_SEC : MINUTES_PER_SEC / DAY_SLOWDOWN);
+// Real seconds the clock takes from town minute `from` to `to` (to ≥ from; any minutes, past 1440 too)
+export const realSecsBetween = (from, to) => {
+  let s = 0;
+  let m = from;
+  while (m < to - 1e-6) {
+    const base = Math.floor(m / 1440) * 1440;
+    const edges = [NIGHT_TO_H * 60, NIGHT_FROM_H * 60, 1440 + NIGHT_TO_H * 60].map((e) => base + e);
+    const next = Math.min(to, edges.find((e) => e > m + 1e-6));
+    s += (next - m) / clockRate(((m % 1440) + 1440) % 1440 / 60);
+    m = next;
+  }
+  return s;
+};
 // Twilight: for this many hours before night / after it the town darkens / brightens
 // (T.nightLevel 0 → 1): the sun and sky (bootstrapGameApp.js), the sea, the road lamps and
 // the campfires' glow fade with it, so nothing jumps at NIGHT_FROM_H / NIGHT_TO_H
@@ -189,7 +207,7 @@ export const PLOT_PLANTERS = 3;             // planter boxes a plot holds
 export const PLANTER_WOOD = 3;              // wood a planter box takes
 export const PLANTER_SLOTS = 5;             // seeds a planter box holds
 export const PLANT_DIST = 1.9;              // m from a free spot in a planter box: Plant a seed (the middle row from beside)
-export const VEG_DRY_S = 480;               // s for a seed to grow unwatered (a town day: 1440 min / MINUTES_PER_SEC)
+export const VEG_DRY_S = 790;               // s for a seed to grow unwatered (a town day: realSecsBetween(0, 1440))
 export const VEG_WET_S = 40;                // s while its soil is wet
 export const VEG_MAX = 90;                  // seeds planted at once
 export const VEG_PICK_DIST = 1.9;           // m — 🥕 Pick your veg
@@ -356,11 +374,13 @@ export const NIGHT_ROB_EVERY_S = 60;        // …at most once in this long
 export const HOLDUP_REACH_S = 12;           // s a bandit holding the player up walks after them before giving up
 // The gang (townBandits.js): the bandits at the camp are the ones who raid — and the night
 // defense's wave (townDefense.js): the ones the player beats are gone for good, and each morning
-// one more turns up (a gang of `T.gangSize`), never fewer than GANG_MIN by nightfall
-export const GANG_GROW_PER_DAY = 1;         // newcomers at the camp each morning…
+// the gang's topped back up (a gang of `T.gangSize`), never fewer than GANG_MIN by nightfall
+// (for now the gang is always GANG_SIZE strong: topped back up to it each morning and evening)
+export const GANG_SIZE = 20;
+export const GANG_GROW_PER_DAY = 0;         // newcomers at the camp each morning…
 export const GANG_GROW_HOUR = 7;            // …at this hour…
-export const GANG_MAX = 40;                 // …up to this many (Endless's biggest wave — _endlessWave)
-export const GANG_MIN = 7;                  // the gang's never smaller than this come the morning…
+export const GANG_MAX = GANG_SIZE;          // …up to this many
+export const GANG_MIN = GANG_SIZE;          // the gang's never smaller than this come the morning…
 export const GANG_TOPUP_HOUR = 18;          // …nor at this hour (beaten down by day: more turn up for the night)
 // A bigger gang is better armed: from this many bandits, some carry this (the chief all of it)
 export const BANDIT_GEAR_FROM = { bombs: 8, shield: 10, gun: 12, wand: 15, bubble: 18 };
@@ -371,11 +391,30 @@ export const BANDIT_GEAR_SHARE = 0.5;       // of the bandits who carry each pie
 // IS the camp's gang: each one beaten in it is dead in town. Missed, turned down or lost: the
 // ones the player didn't beat raid the town; won: no raid tonight (and no gang left)
 export const DEFENSE_HOURS = [21, 24];      // the sheriff's window to find the player
-export const DEFENSE_HARDER_EVERY = 3;      // nights: every this many the wave is a step harder
-export const DEFENSE_LEVEL_MAX = 15;        // (the Endless wave it plays at most)
+// The wave's the same every night, however many days the town has seen: the Endless wave it plays
+// (hearts / swings / speed), its line-up besides the chief (the rest swordsmen), one swordsman
+// attacking at a time
+export const DEFENSE_LEVEL = 1;
+export const DEFENSE_WAVE_KINDS = Object.freeze({ bomber: 3, wand: 2, archer: 1, shield: 2 });
+export const DEFENSE_MAX_ATTACKERS = 1;
 export const DEFENSE_START_R = 3;           // m from the start spot: the wave begins
 export const DEFENSE_REASK_S = 10;          // s after walking off his question before he asks again
 export const SHERIFF_SEEK_S = 120;          // s the sheriff looks for the player before leaving it to them (❓ / ❗ stays)
+// The sheriff and the towers hold the trail without the player (townStandIn.js — turned down,
+// not found, nothing to fight with, or nobody in town): a quick fight worked out at once, the
+// bandits beaten dead in town, the rest raid. Each round the sheriff (while up) and each tower
+// with someone on top may take one down; the bandits may wound the sheriff — down to
+// STAND_SHERIFF_FLEE_HP he runs for home; the towers then get STAND_TOWER_ROUNDS more at them
+export const STAND_SHERIFF_HP = 10;
+export const STAND_SHERIFF_FLEE_HP = 3;
+export const STAND_SHERIFF_KILL = 0.45;     // chance a round he takes one down…
+export const STAND_SHERIFF_HURT = 0.3;      // …and that he's wounded
+export const STAND_TOWER_KILL = Object.freeze({ tower: 0.5, wizardTower: 0.4 });
+export const STAND_WIZARD_SPLASH = 0.3;     // chance the wizard's bolt takes a second one too
+export const STAND_TOWER_ROUNDS = 6;
+// Nobody in town to defend it: when no player has fought a night's wave and no raid has happened
+// for this long (real time — T.lastStand), the next one into the town finds it raided
+export const AWAY_RAID_AFTER_MS = 24 * 60 * 60 * 1000;
 // The raid alarm (townAlarm.js): a red beacon by the jail flashes and wails for the last
 // ALARM_LEAD_S real seconds before the bandits come (a countdown under the clock)
 export const ALARM_LEAD_S = 60;

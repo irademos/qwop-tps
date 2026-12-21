@@ -16,14 +16,14 @@
 
 import * as THREE from 'three';
 import { FOOD_IDS, GOODS } from './townEconomy.js';
-import { MINUTES_PER_SEC, dist2, el, rand } from './townConfig.js';
+import { dist2, el, rand, realSecsBetween } from './townConfig.js';
 import { firstName } from './townPeople.js';
 import { createFishGoodMesh, fishGoodIconEl, fishIconsVersion } from './fishGoods.js';
 import { buildItemMesh, makeTextSprite } from '../village/villageMode.js';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 
-export const DINNER_FROM_H = 16;      // the dinner rush: 4 pm…
-export const DINNER_TO_H = 21;        // …to 9 pm (no new diners after; those in finish)
+export const DINNER_FROM_H = 17;      // the dinner rush: 5 pm…
+export const DINNER_TO_H = 20;        // …to 8 pm (no new diners after; those in finish)
 const DINNER_COUNTDOWN_S = 60;        // s (real) before the rush the top bar counts down
 const DINER_EVERY_S = [3, 7];         // s between townsfolk sent in to dinner
 const DINERS_FIRST = 2;               // sent in at once when the service starts
@@ -361,7 +361,7 @@ export function installTownRestaurant(T, ctx) {
   // ── The service ──
   const startServing = () => {
     if (S.serving) return;
-    if (!inHours()) { T.feedLine('The dinner rush is from 4 to 9 in the evening.'); return; }
+    if (!inHours()) { T.feedLine('The dinner rush is from 5 to 8 in the evening.'); return; }
     if (!foods().length) { T.feedLine('Nothing to serve — cook something at the fire in the corner, or chop a fish at the table on the left.'); return; }
     S.serving = true;
     S.served = 0;
@@ -561,7 +561,7 @@ export function installTownRestaurant(T, ctx) {
     }
     if (!atBack) return out;
     if (!S.serving) {
-      if (!inHours()) out.push({ key: 'dinner:hours', label: 'Dinner: 4–9 pm', onClick: startServing });
+      if (!inHours()) out.push({ key: 'dinner:hours', label: 'Dinner: 5–8 pm', onClick: startServing });
       else out.push({ key: 'dinner:start', label: foods().length ? 'Start serving' : 'Nothing to serve', onClick: startServing });
       return out;
     }
@@ -577,7 +577,7 @@ export function installTownRestaurant(T, ctx) {
     if (S.serving) return;
     T.feedLine(inHours()
       ? 'The restaurant — it\'s the dinner rush! Start serving at the big table at the back.'
-      : 'The restaurant. The dinner rush is from 4 to 9 — serve it from the big table at the back. Chop fish at the table on the left.');
+      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big table at the back. Chop fish at the table on the left.');
   };
 
   // ── Each frame (townMode.js update) ──
@@ -620,12 +620,12 @@ export function installTownRestaurant(T, ctx) {
     S.tableSig = '';
   };
   // The top bar's dinner note (townMode.js applyTime): a countdown in the last
-  // DINNER_COUNTDOWN_S before the rush (real seconds — the clock's MINUTES_PER_SEC), then that
+  // DINNER_COUNTDOWN_S before the rush (real seconds — the clock's realSecsBetween), then that
   // it's on; else null
   const dinnerTopText = () => {
     if (!R()) return null;
     if (inHours()) return '🍽️ Dinner rush';
-    const secs = Math.ceil(((DINNER_FROM_H - hour()) * 60) / MINUTES_PER_SEC);
+    const secs = hour() < DINNER_FROM_H ? Math.ceil(realSecsBetween(hour() * 60, DINNER_FROM_H * 60)) : 0;
     if (secs <= 0 || secs > DINNER_COUNTDOWN_S) return null;
     return `🍽️ Dinner in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
   };

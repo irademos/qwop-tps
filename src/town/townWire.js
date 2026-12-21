@@ -211,6 +211,7 @@ export function installTownWire(T, ctx) {
     if (Number.isFinite(s.minutes)) T.clock.minutes = s.minutes;
     if (Array.isArray(s.departed)) T.departed = s.departed;
     if (Number.isFinite(s.raidNight)) T.raidNight = s.raidNight;
+    if (Number.isFinite(s.lastStand)) T.lastStand = s.lastStand;
     if (Number.isFinite(s.gangSize)) T.gangSize = s.gangSize;
     if (Number.isFinite(s.gangDay)) T.gangDay = s.gangDay;
     if (Number.isFinite(s.gangTopDay)) T.gangTopDay = s.gangTopDay;
