@@ -22,7 +22,9 @@ export function installTownFolk(T, ctx) {
         : Math.floor(Math.random() * homes.filter((h) => !h.extra).length);
     // (a shopkeeper: over their shop — in it, by its door; no shop yet: by the market)
     const shop = def.keeper ? T.layout.places.rooms[def.keeper] : null;
-    const homeSpot = def.outlaw ? T.layout.places.camp : def.hermit ? T.layout.places.wizard.hut
+    // (a pirate mercenary: their post on the shore by the ship — townMercenaries.js)
+    const homeSpot = def.mercenary ? (T.mercHome?.() ?? { ...T.layout.places.entrance, room: null })
+      : def.outlaw ? T.layout.places.camp : def.hermit ? T.layout.places.wizard.hut
       : def.keeper ? (shop ? { x: shop.door.x, z: shop.door.z, room: def.keeper } : { ...T.layout.places.market, room: null }) : homes[homeIndex];
     return {
       id, name, role, url, def,
@@ -259,6 +261,8 @@ export function installTownFolk(T, ctx) {
     // (a claim's over: back to the host's town)
     if (T.netMode === 'client') { release(n); return; }
     if (def.outlaw) { T.decideBandit(n); return; }
+    // (the pirates by the ship: at their posts — townMercenaries.js)
+    if (def.mercenary) { T.decideMercenary(n); return; }
     // (the sheriff's night defense under way: everyone stays hidden at home — townDefense.js)
     if (T.defenseFighting?.() && T.hideFromWave(n)) return;
     // The wizard keeps to his place up the mountain (no walk joins it to the town): his stall

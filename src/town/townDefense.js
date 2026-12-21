@@ -55,6 +55,13 @@ const DEFENDER_ALLY = {
   lowHp: { at: 3, then: 'flee', line: 'That\'s me done — I\'ll bar my door! Show \'em, {name}!' },
   shouts: ['For Brindlewick!', 'Like spearing fish!', 'Watch your left, {name}!', 'Ha — got one!', 'You came for me — I\'ll stand with you!'],
 };
+// The pirates the player's hired for tonight (townMercenaries.js): hardier, a bow too; badly
+// hurt they fall back to their ship
+const MERC_ALLY = {
+  hp: 12, attack: 'bow',
+  lowHp: { at: 3, then: 'flee', line: 'Arr, I\'m holed below the waterline! Back to the ship!' },
+  shouts: ['Yo ho, {name}!', 'Have at ye, ye bilge rats!', 'Worth every coin!', 'Another one for Davy Jones!', 'Arrr!'],
+};
 const DEFENDER_JOIN_DIST = 30; // m: further off (or indoors) they're there beside the player at once
 
 export function installTownDefense(T, ctx) {
@@ -212,7 +219,7 @@ export function installTownDefense(T, ctx) {
   };
   // Off home to hide (true: sent)
   const hideFromWave = (n) => {
-    if (!n.alive || n.fighter || n.questing || n.ally || n.def.outlaw || n.def.hermit || !n.home || n.jailedUntil > T.simT) return false;
+    if (!n.alive || n.fighter || n.questing || n.ally || n.def.outlaw || n.def.hermit || n.def.mercenary || !n.home || n.jailedUntil > T.simT) return false;
     if (n.inside && n.task?.type === 'hide') return true;
     const to = n.home.room ? T.rooms.somewhereIn(n.home.room) : n.home;
     T.setTask(n, { type: 'flee', to, dur: 0, run: true, hide: true });
@@ -220,7 +227,7 @@ export function installTownDefense(T, ctx) {
   };
   const hideEveryone = () => {
     for (const n of T.npcs) {
-      if (!n.alive || n.fighter || n.questing || n.ally || n.def.outlaw || n.def.hermit || !T.mine(n)) continue;
+      if (!n.alive || n.fighter || n.questing || n.ally || n.def.outlaw || n.def.hermit || n.def.mercenary || !T.mine(n)) continue;
       if (n.inside && (n.task?.type === 'hide' || n.task?.type === 'sleep')) continue;
       if (!T.take(n)) continue;
       if (T.talking?.npc === n && T.jobTalk.isOpen()) T.jobTalk.close();
@@ -258,34 +265,44 @@ export function installTownDefense(T, ctx) {
         },
       });
     }
-    // (and whoever else a job's won over — the fisher: there beside the player, bow in hand)
+    // (and whoever else a job's won over — the fisher — and the pirates hired for tonight: there
+    // beside the player, bow in hand)
     D.allyIds = [];
-    for (const n of T.questDefenders?.() ?? []) {
-      if (n.role === 'sheriff' || T.isAlly?.(n) || !T.mine(n) || !T.take(n)) continue;
-      if (T.talking?.npc === n && T.jobTalk.isOpen()) T.jobTalk.close();
-      T.clearTalk?.(n);
-      n.following = false;
-      if (n.inside || T.distToPlayer(n) > DEFENDER_JOIN_DIST) {
-        const p = T.playerPos();
-        const a = Math.random() * Math.PI * 2;
-        n.x = p.x + Math.sin(a) * 2.5;
-        n.z = p.z + Math.cos(a) * 2.5;
-        n.path = null;
-      }
-      n.inside = false;
-      T.allyJoin(n, {
-        ...DEFENDER_ALLY,
-        onFlee: (who) => {
-          T.feedLine(`${firstName(who.name)} is badly hurt — off home to hide.`);
-          if (!hideFromWave(who)) T.decide(who);
-        },
-      });
-      D.allyIds.push(n.id);
-      T.say(n, `I'm with you, ${ctx.getPlayerName?.() ?? 'friend'}!`, { big: true });
-    }
+    for (const n of [...(T.questDefenders?.() ?? []), ...(T.hiredMercs?.() ?? [])]) joinDefender(D, n);
     hideEveryone();
     T.feedLine('The townsfolk bar their doors.');
     T.actsAt = 0;
+  };
+  // One more beside the player in tonight's fight (D.allyIds — they leave with the others)
+  const joinDefender = (D, n) => {
+    if (!n?.alive || n.role === 'sheriff' || n.fighter || T.isAlly?.(n) || !T.mine(n) || !T.take(n)) return false;
+    if (T.talking?.npc === n && T.jobTalk.isOpen()) T.jobTalk.close();
+    T.clearTalk?.(n);
+    n.following = false;
+    if (n.inside || T.distToPlayer(n) > DEFENDER_JOIN_DIST) {
+      const p = T.playerPos();
+      const a = Math.random() * Math.PI * 2;
+      n.x = p.x + Math.sin(a) * 2.5;
+      n.z = p.z + Math.cos(a) * 2.5;
+      n.path = null;
+    }
+    n.inside = false;
+    const merc = !!n.def.mercenary;
+    T.allyJoin(n, {
+      ...(merc ? MERC_ALLY : DEFENDER_ALLY),
+      onFlee: (who) => {
+        T.feedLine(merc ? `${firstName(who.name)} is badly hurt — back to the ship.` : `${firstName(who.name)} is badly hurt — off home to hide.`);
+        if (!hideFromWave(who)) T.decide(who);
+      },
+    });
+    (D.allyIds ??= []).push(n.id);
+    T.say(n, merc ? `Paid an' here, ${ctx.getPlayerName?.() ?? 'matey'}! Let's carve 'em up!` : `I'm with you, ${ctx.getPlayerName?.() ?? 'friend'}!`, { big: true });
+    return true;
+  };
+  // (hired mid-fight — townMercenaries.js: there at once)
+  const defenseJoin = (n) => {
+    const D = T.defense;
+    if (D?.phase === 'fight') joinDefender(D, n);
   };
   // Lost: the wave's bandits still standing go on into town from right where they stood — the
   // gang's survivors put there (the chief where the champion was), the ones the wave hadn't
@@ -403,7 +420,7 @@ export function installTownDefense(T, ctx) {
 
   Object.assign(T, {
     tickDefense, updateDefense, hideFromWave, updateDefenseNpc, defenseDown, resetDefense, defenseRaid,
-    defenseEntry, defenseMarkers, defenseActs,
+    defenseEntry, defenseMarkers, defenseActs, defenseJoin,
     defenseBusy: busy,
     // (will the sheriff come asking tonight — tickDefense's own test; the raid alarm's countdown, townAlarm.js)
     defenseWillAsk: () => !!sheriffOf() && !!ctx.hasWeapon() && waveGang().length > 0,

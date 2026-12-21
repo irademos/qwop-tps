@@ -124,6 +124,7 @@ import { installTownFarming } from './townFarming.js';
 import { installTownTower } from './townTower.js';
 import { installTownCanoe } from './townCanoe.js';
 import { installTownPirates } from './townPirates.js';
+import { installTownMercenaries } from './townMercenaries.js';
 import { installTownOctopus } from './townOctopus.js';
 import { installTownSeaMonster } from './townSeaMonster.js';
 import { installTownChickens } from './townChickens.js';
@@ -536,6 +537,7 @@ export function createTownMode(ctx) {
     gangSize: T.gangSize,
     gangDay: T.gangDay,
     gangTopDay: T.gangTopDay,
+    ...T.mercSnapshot(),
     nightKills: { ...T.nightKills },
     pending: T.arrivals.map((a) => a.role),
     departed: T.departed,
@@ -578,6 +580,7 @@ export function createTownMode(ctx) {
     gangSize: T.gangSize,
     gangDay: T.gangDay,
     gangTopDay: T.gangTopDay,
+    ...T.mercSnapshot(),
     ...T.ruinsSnapshot(),
     at: Date.now(),
   });
@@ -668,6 +671,16 @@ export function createTownMode(ctx) {
       const home = livesOut(ROLES[a.role]) ? -1 : T.freeHome();
       if (home < 0 && !livesOut(ROLES[a.role])) continue;
       const n = T.makeNpc({ id: T.nextId++, name: randomName(a.role, usedNames()), role: a.role, url: characterForRole(a.role, residentUrls()), home });
+      if (n.def.mercenary) {
+        // (a new pirate signed on: off to their post by the ship)
+        const E = T.layout.places.entrance;
+        n.x = E.x;
+        n.z = E.z;
+        T.npcs.push(n);
+        T.decide(n);
+        if (T.distToPlayer(n) < 40) feedLine(`${n.name} the pirate is standing by the ship now.`);
+        continue;
+      }
       if (n.def.outlaw) {
         // (a new face at the bandit camp)
         n.x = T.layout.places.camp.x;
@@ -781,6 +794,8 @@ export function createTownMode(ctx) {
     T.restoreTower(state);
     // (the last raid night, the bandits the player beat last night — townBandits.js)
     T.restoreBandits(state, own);
+    // (the pirates hired for tonight — townMercenaries.js)
+    T.restoreMercs(state);
     // (a building the bandits tore down — the wizard's cabin: townRuins.js)
     T.restoreRuins(state);
     // (what's in the cart's bed — the player's own: townCart.js)
@@ -818,7 +833,7 @@ export function createTownMode(ctx) {
     }
     // (one to a house — old saves had families sharing — and the player's house kept)
     T.settleAfterSpawn();
-    if (T.isHost()) { T.ensureGang(); ensureWizard(); ensureKeepers(); }
+    if (T.isHost()) { T.ensureGang(); ensureWizard(); ensureKeepers(); T.ensureMercs(); }
     T.assignWork();
     if (T.mp()) applyOwn(own);
     for (const n of T.npcs) n.memBias = T.memBiasOf(n);
@@ -1182,6 +1197,7 @@ export function createTownMode(ctx) {
   installTownRebuild(T, ctx);
   installTownCanoe(T, ctx);
   installTownPirates(T, ctx);
+  installTownMercenaries(T, ctx);
   installTownOctopus(T, ctx);
   installTownSeaMonster(T, ctx);
   installTownChickens(T, ctx);

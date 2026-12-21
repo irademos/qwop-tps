@@ -12,7 +12,8 @@ export const TOWN_NAME = 'Brindlewick';
 // outlaw: bandits (live at the camp outside town, raid at night, attack the player on sight —
 // hurting them is no crime); hermit: lives out of town in a place of their own (the wizard, by
 // his stall in the woods) — no town house; keeper: a trade shop's keeper (its room key) — lives
-// over the shop, no town house either; gear: what they fight with (createBossFighter) — law gear grows
+// over the shop, no town house either; mercenary: the pirates by the ship (townMercenaries.js) —
+// no house, stand at their posts on the shore; gear: what they fight with (createBossFighter) — law gear grows
 // with the stars (townMode fighterGear)
 export const ROLES = {
   merchant:   { label: 'Weaponsmith', emoji: '⚒️', work: 'market', hours: [7, 20], hp: 3, brave: 0.2 },
@@ -35,12 +36,14 @@ export const ROLES = {
   kid:        { label: 'Kid',        emoji: '🧒', work: null,     hours: null,    hp: 2, brave: 0, speed: 1.15, unhurt: true },
   drifter:    { label: 'Drifter',    emoji: '🍺', work: null,     hours: null,    hp: 3, brave: 0.5, nightOwl: true },
   bandit:     { label: 'Bandit',     emoji: '🗡️', work: null,     hours: null,    hp: 3, brave: 1, outlaw: true, nightOwl: true, bounty: 25 },
+  // (the pirates on the shore by the ship's anchor — townMercenaries.js: hired for a night's fighting)
+  mercenary:  { label: 'Pirate Mercenary', emoji: '☠️', work: null, hours: null, hp: 6, brave: 1, mercenary: true },
   banditBoss: { label: 'Bandit Chief', emoji: '💀', work: null,   hours: null,    hp: 6, brave: 1, outlaw: true, nightOwl: true, bounty: 60, gear: { gun: true } },
 };
 // The bandit camp's gang (outside the town's roster — they come back after a while)
 export const BANDIT_ROLES = ['banditBoss', 'bandit', 'bandit', 'bandit'];
 // Out of town (the bandits, the wizard) or over their shop (the shopkeepers): no house of the town's (townHomes.js)
-export const livesOut = (def) => !!(def?.outlaw || def?.hermit || def?.keeper);
+export const livesOut = (def) => !!(def?.outlaw || def?.hermit || def?.keeper || def?.mercenary);
 
 // Who lives here when the town is first founded, in the order the town needs them: one to a
 // house, so a town with fewer free houses takes the first ones, and a player moving into a full
@@ -66,6 +69,7 @@ const CIVILIAN_URLS = [
   glbCharacterConfig.url, // gemhorn
   glbCharacterConfig.pandaUrl,
 ];
+const MERC_URLS = [glbCharacterConfig.frogManUrl, glbCharacterConfig.antlerGuyUrl, glbCharacterConfig.pandaUrl];
 const KID_URLS = [glbCharacterConfig.villageBoyUrl, glbCharacterConfig.villageGirlUrl];
 // The least used of `pool` among `others` (the town's residents' urls), ties broken at random:
 // one of each model first, then the rest filled in evenly
@@ -88,6 +92,7 @@ export const characterForRole = (role, others = []) => {
   if (role === 'kid') return leastUsed(KID_URLS, others);
   if (role === 'bandit') return glbCharacterConfig.frogManUrl;
   if (role === 'banditBoss') return glbCharacterConfig.treeCreatureUrl;
+  if (role === 'mercenary') return leastUsed(MERC_URLS, others);
   return leastUsed(CIVILIAN_URLS, others);
 };
 
@@ -106,8 +111,9 @@ export const BANDIT_NAMES = [
   'Lurk', 'Blister', 'Hob', 'Sneer', 'Rusty', 'Crud', 'Fink', 'Mangle', 'Pox', 'Slop',
   'Grizzle', 'Dreg', 'Shank', 'Ooze', 'Grubby',
 ];
+export const PIRATE_NAMES = ['Barnacle', 'Scurvy', 'Bones', 'Gully', 'Rummy', 'Patch', 'Flint', 'Marrow', 'Pegleg', 'Squid', 'Bosun', 'Keelhaul'];
 export const randomName = (role, taken = new Set()) => {
-  const names = role === 'bandit' || role === 'banditBoss' ? BANDIT_NAMES : FIRST_NAMES;
+  const names = role === 'bandit' || role === 'banditBoss' ? BANDIT_NAMES : role === 'mercenary' ? PIRATE_NAMES : FIRST_NAMES;
   const free = names.filter((n) => !taken.has(n));
   const pool = free.length ? free : names;
   const first = pool[Math.floor(Math.random() * pool.length)];
@@ -455,6 +461,8 @@ export function talkLine(npc, { playerName = 'friend', taskType = null, market =
   const fill = (s) => s.replace(/\{name\}/g, playerName);
   if (npc.fear > 0) return flavoured(npc, 'scared', SCARED_LINES);
   if (npc.attitude < -0.35) return fill(flavoured(npc, 'cold', COLD_LINES));
+  // (the pirates by the ship — townMercenaries.js: hired tonight or not)
+  if (npc.def?.mercenary) return fill(pick(npc.hired ? MERC_HIRED_LINES : MERC_LINES));
   if (npc.attitude > 0.55 && Math.random() < 0.5) return fill(flavoured(npc, 'friend', FRIEND_LINES));
   // How the market's doing
   if (market?.scarce && (npc.role === 'merchant' || market.scarce.seller === npc.role) && Math.random() < 0.5) {
@@ -482,6 +490,18 @@ export function talkLine(npc, { playerName = 'friend', taskType = null, market =
   if (t === 'work') return pick(TASK_LINES.work[npc.role] ?? TASK_LINES.wander);
   return pick(TASK_LINES[t] ?? TASK_LINES.wander);
 }
+const MERC_LINES = [
+  'Bandits botherin\' yer town, {name}? Thirty coins and we\'ll stand with ye tonight.',
+  'Arr. We fight for coin. Thirty buys ye one of us till sunrise.',
+  'The ship don\'t sail itself, but we\'ve a night free. For a price.',
+  'Cutlass sharp, bow strung, pockets empty. Thirty coins fixes the last one.',
+  'Ever seen a pirate guard a town? Pay up and ye will.',
+];
+const MERC_HIRED_LINES = [
+  'We\'re yours tonight, {name}. Let \'em come.',
+  'Paid an\' ready. When the bandits show, so will we.',
+  'Keep yer blade handy. We\'ve got yer back tonight.',
+];
 export const giftLine = (npc, playerName, broke = false) =>
   (broke ? pick(GIFT_BROKE) : flavoured(npc, 'gift', GIFT_LINES).replace(/\{name\}/g, playerName));
 
