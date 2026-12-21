@@ -55,10 +55,10 @@ const DEFENDER_ALLY = {
   lowHp: { at: 3, then: 'flee', line: 'That\'s me done — I\'ll bar my door! Show \'em, {name}!' },
   shouts: ['For Brindlewick!', 'Like spearing fish!', 'Watch your left, {name}!', 'Ha — got one!', 'You came for me — I\'ll stand with you!'],
 };
-// The pirates the player's hired for tonight (townMercenaries.js): hardier, a bow too; badly
-// hurt they fall back to their ship
+// The pirates the player's hired for tonight (townMercenaries.js): hardier, into the thick of it
+// with swords (townAllies.js 'sword'); badly hurt they fall back to their ship
 const MERC_ALLY = {
-  hp: 12, attack: 'bow',
+  hp: 12, attack: 'sword',
   lowHp: { at: 3, then: 'flee', line: 'Arr, I\'m holed below the waterline! Back to the ship!' },
   shouts: ['Yo ho, {name}!', 'Have at ye, ye bilge rats!', 'Worth every coin!', 'Another one for Davy Jones!', 'Arrr!'],
 };
@@ -265,8 +265,8 @@ export function installTownDefense(T, ctx) {
         },
       });
     }
-    // (and whoever else a job's won over — the fisher — and the pirates hired for tonight: there
-    // beside the player, bow in hand)
+    // (and whoever else a job's won over — the fisher, bow in hand — and the pirates hired for
+    // tonight, swords drawn: there beside the player)
     D.allyIds = [];
     for (const n of [...(T.questDefenders?.() ?? []), ...(T.hiredMercs?.() ?? [])]) joinDefender(D, n);
     hideEveryone();

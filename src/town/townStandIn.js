@@ -100,8 +100,9 @@ export function installTownStandIn(T, ctx) {
     if (!gang.length) return null;
     const sheriff = sheriffOf();
     const towers = towersUp();
-    // (the pirates hired for tonight — not when nobody's here: they were hired for one night)
-    const mercs = away ? 0 : (T.hiredMercs?.() ?? []).length;
+    // (the pirates hired for tonight — away: the ones hired before the player left, for a night
+    // whose fight hadn't come yet — townMercenaries.js awayMercs)
+    const mercs = ((away ? T.awayMercs?.() : T.hiredMercs?.()) ?? []).length;
     const r = fight(gang.length, !!sheriff, towers, mercs);
     // (the chief last: the cutthroats in front of him go down first)
     const order = gang.slice().sort((a, b) => (a.role === 'banditBoss') - (b.role === 'banditBoss'));
@@ -130,6 +131,8 @@ export function installTownStandIn(T, ctx) {
     if (now - T.lastStand < AWAY_RAID_AFTER_MS) return;
     T.lastStand = now;
     const r = standInDefense({ away: true });
+    // (the pirates hired before the player left: that was their night — paid for, fought)
+    T.mercHire = null;
     if (!r) return;
     const tally = { wrecked: 0, houses: 0, chest: false };
     if (r.left) {
