@@ -10998,17 +10998,22 @@ async function initCore(runtimeContext) {
   // `toward` ({ x, z } — the night defense's: the woods) — the walk heads that way, the enemies
   // coming at the player out of it.
   const _townWaveStart = ({ x, z, level = 1, count = null, champion = null, pathLen = TOWN_WAVE_PATH_LEN,
-    banner = undefined, isOn = null, onEnd = null, onKill = null, look = null, championName = null, toward = null }) => {
+    banner = undefined, isOn = null, onEnd = null, onKill = null, look = null, championName = null, toward = null,
+    kinds: lineup = null, maxAttackers = null }) => {
     if (_townWave || !playerModel || _endless) return 0;
     let def = _endlessWave(Math.max(1, level));
     if (Number.isFinite(count) || champion != null) {
       const ch = champion ?? def.champion;
       def = { ...def, count: Math.max(1, Math.round(count ?? def.count)), champion: !!ch };
     }
+    // (a fixed line-up — { bomber, wand, archer, shield }: that many of each, the rest swordsmen,
+    // fewer swordsmen first if the wave's smaller)
+    if (lineup) def = { ...def, kinds: { bomber: 0, wand: 0, archer: 0, shield: 0, ...lineup } };
     const kinds = _endlessLineup(def);
     _townWave = {
       wave: Math.max(1, level), def, diff: def.diff, kinds, toSpawn: kinds.length, total: kinds.length,
       enemies: [], nextSpawnAt: performance.now() + 1800, onEnd, onKill, look, championName, wasNight: _psCurrentIsNight,
+      maxAttackers: Number.isFinite(maxAttackers) ? Math.max(1, maxAttackers) : null,
       isOn: isOn ?? (() => !!town?.isActive()),
     };
     (look === 'bandit' ? ['frog', 'tree'] : ENDLESS_CHAMPION_CHARACTERS)
@@ -14818,7 +14823,7 @@ async function initCore(runtimeContext) {
 
       // Determine which swordsmen get an attack slot (closest alive ones, count by stage;
       // bombers don't use slots)
-      const _MAX_ATTACKERS = _psMaxAttackers(_psDiffStage());
+      const _MAX_ATTACKERS = _townWave?.maxAttackers ?? _psMaxAttackers(_psDiffStage());
       const _liveEnemies = hordeEnemies.filter(e => !e.isDead && !(e instanceof BombThrowerEnemy) && !e.wand
         && e.script?.mode !== 'passive'); // (a stage boss waiting to talk)
       _liveEnemies.sort((a, b) =>

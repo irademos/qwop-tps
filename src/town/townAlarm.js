@@ -13,7 +13,7 @@
 
 import * as THREE from 'three';
 import {
-  ALARM_FLASH_HZ, ALARM_LEAD_S, ALARM_LIGHT, ALARM_SIREN_EVERY_S, DEFENSE_HOURS, MINUTES_PER_SEC, NIGHT_RAID_HOURS,
+  ALARM_FLASH_HZ, ALARM_LEAD_S, ALARM_LIGHT, ALARM_SIREN_EVERY_S, DEFENSE_HOURS, NIGHT_RAID_HOURS, realSecsBetween,
 } from './townConfig.js';
 
 const POST_H = 3.4;        // m: the post; the beacon sits on top
@@ -116,7 +116,7 @@ export function installTownAlarm(T, ctx) {
       checkAt = T.simT + CHECK_S;
       const at = targetMinutes();
       const now = T.clock.minutes % 1440;
-      secsLeft = at == null ? null : (at - now) / MINUTES_PER_SEC;
+      secsLeft = at == null ? null : (at > now ? realSecsBetween(now, at) : 0);
       if (secsLeft != null && (secsLeft <= 0 || secsLeft > ALARM_LEAD_S)) secsLeft = null;
       const was = ringing;
       ringing = secsLeft != null || leading();
