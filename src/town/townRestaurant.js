@@ -12,7 +12,8 @@
 // carried to the table of someone who wants it, it's set down in front of them and paid for
 // (its price, a tip for a quick one). They eat, then go. Waiting too long, they leave. While the
 // clock runs at its usual pace; the last DINNER_COUNTDOWN_S before the rush, the top bar counts
-// down to it (`dinnerTopText` — townMode.js applyTime).
+// down to it (`dinnerTopText` — townMode.js applyTime). A raid can blow it up (townRebuild.js —
+// rebuilt with wood): while it's rubble, no dinner rush (`restaurantRuined`), its fire and pot gone.
 
 import * as THREE from 'three';
 import { FOOD_IDS, GOODS } from './townEconomy.js';
@@ -153,6 +154,8 @@ export function installTownRestaurant(T, ctx) {
   const hour = () => T.hour();
   const inHours = () => hour() >= DINNER_FROM_H && hour() < DINNER_TO_H;
   const inside = () => T.inRoom === 'restaurant';
+  // (blown up on a raid night — townRebuild.js: no dinner till it's built back)
+  const ruined = () => !!T.isRuined?.('restaurant');
   const have = (g) => T.goods[g] || 0;
   const available = (g) => have(g) - (S.reserved[g] || 0);
   const foods = () => MENU_IDS.filter((g) => have(g) > 0);
@@ -552,7 +555,7 @@ export function installTownRestaurant(T, ctx) {
   };
   // The restaurant's buttons (townActs.js computeActs — inside it)
   const restaurantActs = () => {
-    if (!inside() || !R()) return [];
+    if (!inside() || !R() || ruined()) return [];
     const out = [];
     const atBack = backDist() < BACK_REACH;
     if (S.carrying) {
@@ -583,6 +586,7 @@ export function installTownRestaurant(T, ctx) {
   // ── Each frame (townMode.js update) ──
   const updateRestaurant = (dt) => {
     if (!R()) return;
+    if (ruined() && (S.serving || S.diners.length)) restaurantRuined();
     // (diners taken off by something else — a fight, a job, the law, the host's word)
     for (const d of [...S.diners]) {
       const n = d.n;
@@ -609,6 +613,27 @@ export function installTownRestaurant(T, ctx) {
       else renderPanel();
     }
   };
+  // The restaurant came down (townRebuild.js onRuinChange): the rush is over, everyone at the
+  // tables — eating or not — goes
+  const restaurantRuined = () => {
+    if (S.serving) {
+      stopServing({ quiet: true });
+      T.feedLine('The restaurant\'s gone — no dinner rush till it\'s rebuilt.');
+    }
+    const door = T.layout?.places.rooms.restaurant?.door;
+    for (const d of [...S.diners]) {
+      const { n } = d;
+      leave(d, { keepTask: true });
+      // (out by the rubble, not left on a bench that's no longer there)
+      if (n.task?.type !== 'dine' || !T.mine(n)) continue;
+      if (door && d.phase !== 'go') { n.x = door.x; n.z = door.z; n.inside = false; }
+      n.task = null;
+      n.path = null;
+      T.decide(n);
+    }
+    syncTable();
+    T.actsAt = 0;
+  };
   const resetRestaurant = () => {
     for (const d of [...S.diners]) leave(d, { keepTask: true });
     S.serving = false;
@@ -623,7 +648,7 @@ export function installTownRestaurant(T, ctx) {
   // DINNER_COUNTDOWN_S before the rush (real seconds — the clock's realSecsBetween), then that
   // it's on; else null
   const dinnerTopText = () => {
-    if (!R()) return null;
+    if (!R() || ruined()) return null;
     if (inHours()) return '🍽️ Dinner rush';
     const secs = hour() < DINNER_FROM_H ? Math.ceil(realSecsBetween(hour() * 60, DINNER_FROM_H * 60)) : 0;
     if (secs <= 0 || secs > DINNER_COUNTDOWN_S) return null;
@@ -631,7 +656,7 @@ export function installTownRestaurant(T, ctx) {
   };
 
   Object.assign(T, {
-    dinnerTopText, planRestaurant, resetRestaurant, restaurantActs, restaurantWelcome, seatDiner,
+    dinnerTopText, planRestaurant, resetRestaurant, restaurantActs, restaurantRuined, restaurantWelcome, seatDiner,
     updateDiner, updateRestaurant,
     restaurantDebug: () => ({ S, P: R(), startServing, stopServing, take, sendDiner }),
   });

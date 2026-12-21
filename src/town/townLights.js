@@ -72,6 +72,7 @@ export function installTownLights(T, ctx) {
       const near = [];
       for (const sp of spots) {
         if (!level && sp.kind === 'lamp') continue;
+        if (sp.fire && !sp.fire.group.visible) continue; // (the restaurant's, while it's rubble)
         const d2 = (sp.x - p.x) ** 2 + (sp.z - p.z) ** 2;
         if (d2 <= max2) near.push([d2, sp]);
       }

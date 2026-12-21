@@ -353,12 +353,13 @@ export const NIGHT_RAID_STAY = 1;           // bandits (the chief first) who sta
 export const RAID_PLAYER_HOUSE_CHANCE = 0.35; // a night a player's (bought) house is one of the break-ins
 // Wrecking (townRebuild.js): a raid of WRECK_MIN_RAIDERS or more bandits tears down a building —
 // one more for every WRECK_PER_RAIDERS past that, at most WRECK_MAX a night (a townsperson's home,
-// the shop, the jail); a raider lights a bomb's fuse WRECK_S, then lobs it at it; the building's owner rebuilds it with
+// the shop, the jail, the restaurant — first on WRECK_RESTAURANT_CHANCE of nights); a raider lights a bomb's fuse WRECK_S, then lobs it at it; the building's owner rebuilds it with
 // REBUILD_WOOD wood brought to the rubble (the job pays REBUILD_REWARD)
 export const WRECK_MIN_RAIDERS = 5;
 export const WRECK_PER_RAIDERS = 4;
 export const WRECK_MAX = 3;
 export const WRECK_S = [6, 9];
+export const WRECK_RESTAURANT_CHANCE = 0.5;
 export const REBUILD_WOOD = 15;
 export const REBUILD_REWARD = 10;          // (small: fishing's the way to coins)
 export const REBUILD_S = 8;                 // s the owner works at the rubble (in a cloud of smoke) before it stands again

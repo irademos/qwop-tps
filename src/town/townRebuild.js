@@ -3,7 +3,8 @@
 // • Wrecking: a night's raid of WRECK_MIN_RAIDERS or more bandits (the night defense lost or
 //   missed — townDefense.js —, or no defense: townBandits.js startRaidNight) tears down buildings —
 //   one, and one more for every WRECK_PER_RAIDERS past that (≤ WRECK_MAX): townsfolk's homes, the
-//   shop, the jail (planWrecks; not a player's house). A raider goes to a spot back from its door,
+//   shop, the jail, the restaurant (first, WRECK_RESTAURANT_CHANCE of nights — planWrecks; not a
+//   player's house). A raider goes to a spot back from its door,
 //   lights a fuse for WRECK_S and lobs a bomb at it (the `wreck` task — startWreck / updateWreck;
 //   beat them first and it stands; not while the player's inside it); the blast brings it down in
 //   a cloud of smoke (wreckNow → T.ruinBuilding(key, { now }) —
@@ -16,9 +17,10 @@
 //   weaponsmith stands by the rubble (places.merchantSpot — ruinSpots). The jail: a cage of iron
 //   bars outside it (jailCage — src/items/ironCage.js) holds whoever's locked up, the player too
 //   (townLaw.js startJail / endJail — constrainToCage), the sheriff beside it (places.jail /
-//   jailYaw / officeSpot follow it — townLayout.js).
+//   jailYaw / officeSpot follow it — townLayout.js). The restaurant: its fire and pot gone, no
+//   dinner rush (townRestaurant.js restaurantRuined / R()).
 // • Rebuilding: a job (townMissions.js kind 'rebuild') from its owner — the resident, the
-//   weaponsmith (the shop), the sheriff (the jail) — who comes up to the player by day to ask
+//   weaponsmith (the shop), the sheriff (the jail), a townsperson (the restaurant) — who comes up to the player by day to ask
 //   (the `seek` task — townBandits.js updateSeek). Taken: REBUILD_WOOD wood brought to the rubble
 //   (Add wood from the bag, or Unload the cart's — rebuildActs; a bag holds 40, so one trip or
 //   the cart), then the owner walks over and works at it REBUILD_S in a cloud of smoke, it stands
@@ -37,11 +39,11 @@ import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 import { firstName } from './townPeople.js';
 import {
   EXTRA_HOUSES, REBUILD_REWARD, REBUILD_S, REBUILD_WOOD, SHERIFF_SEEK_S, WAKE_HOUR, WRECK_MAX, WRECK_MIN_RAIDERS,
-  WRECK_PER_RAIDERS, WRECK_S, dist2, pickOf, rand,
+  WRECK_PER_RAIDERS, WRECK_RESTAURANT_CHANCE, WRECK_S, dist2, pickOf, rand,
 } from './townConfig.js';
 import { TRADE_SHOP_KEYS, tradeShopOf } from './townEconomy.js';
 
-const HOUSE_KEY = new RegExp(`^(shop|jail|home\\d+|${TRADE_SHOP_KEYS.join('|')})$`);
+const HOUSE_KEY = new RegExp(`^(shop|jail|restaurant|home\\d+|${TRADE_SHOP_KEYS.join('|')})$`);
 const CAGE_SIZE = 1.6;        // m — the jail's stand-in cage (square)
 const CAGE_HEIGHT = 2.1;
 const CAGE_OUT = 3.2;         // m out from the jail's door…
@@ -65,6 +67,7 @@ const DESC = {
   home: 'The bandits tore my house down last night — nothing left but a heap of dirt and splintered logs. I can build it back up, but I need wood: thirty logs. Bring them to what\'s left of it?',
   shop: 'They wrecked my shop! The forge, the anvil, every blade — buried. Nobody can buy or sell a thing in there till it\'s built again. Thirty wood would do it. Bring it to the rubble?',
   trade: 'The bandits smashed up my shop — the tables, the shelves, the lot. Nobody\'s buying a thing from a heap of rubble. Thirty wood and I can put it back together. Bring it to what\'s left?',
+  restaurant: 'The bandits blew the restaurant to bits — the tables, the benches, the kitchen fire, all of it. No dinner for anyone till it\'s built again. Bring fifteen wood to the rubble and I\'ll put it back up?',
   jail: 'The bandits pulled the jail down round my ears. I\'ve had to put up a cage out front for the prisoners — it won\'t do for long. Bring thirty wood to the rubble and I\'ll have it standing again.',
 };
 
@@ -79,7 +82,7 @@ export function installTownRebuild(T, ctx) {
 
   const P = () => T.layout.places;
   const roomOf = (key) => P().rooms[key] ?? null;
-  const kindOf = (key) => (key === 'shop' || key === 'jail' ? key : tradeShopOf(key) ? 'trade' : 'home');
+  const kindOf = (key) => (key === 'shop' || key === 'jail' || key === 'restaurant' ? key : tradeShopOf(key) ? 'trade' : 'home');
   const homeIndex = (key) => (/^home\d+$/.test(key) ? roomOf(key)?.home ?? -1 : -1);
   const ruinedHouses = () => Object.keys(T.ruins ?? {}).filter((k) => HOUSE_KEY.test(k) && T.isRuined(k));
   // Whose it is: the weaponsmith's shop, the sheriff's jail, a home's resident (a grown-up first)
@@ -87,6 +90,12 @@ export function installTownRebuild(T, ctx) {
     const ok = (n) => n.alive && !n.def.outlaw;
     if (key === 'shop') return T.npcs.find((n) => ok(n) && n.role === 'merchant') ?? null;
     if (key === 'jail') return T.npcs.find((n) => ok(n) && n.role === 'sheriff') ?? null;
+    // (the restaurant's nobody's: an ordinary townsperson who eats there looks after it — the
+    // first of the roster's, so the same one each time)
+    if (key === 'restaurant') {
+      const civ = (n) => ok(n) && !n.def.law && !n.def.keeper && !n.def.hermit && n.role !== 'merchant' && n.role !== 'kid';
+      return T.npcs.find((n) => civ(n) && n.role === 'townsfolk') ?? T.npcs.find(civ) ?? null;
+    }
     if (tradeShopOf(key)) return T.npcs.find((n) => ok(n) && n.role === tradeShopOf(key).role) ?? null;
     const i = homeIndex(key);
     if (i < 0) return null;
@@ -96,6 +105,7 @@ export function installTownRebuild(T, ctx) {
   const nameOf = (key, { the = true } = {}) => {
     if (key === 'shop') return the ? 'the shop' : 'The shop';
     if (key === 'jail') return the ? 'the jail' : 'The jail';
+    if (key === 'restaurant') return the ? 'the restaurant' : 'The restaurant';
     if (tradeShopOf(key)) return `${the ? 'the' : 'The'} ${tradeShopOf(key).label.toLowerCase()}`;
     const o = ownerOf(key);
     return o ? `${firstName(o.name)}'s house` : (the ? 'a house' : 'A house');
@@ -129,6 +139,9 @@ export function installTownRebuild(T, ctx) {
     const count = Math.min(WRECK_MAX, 1 + Math.floor((raiders - WRECK_MIN_RAIDERS) / WRECK_PER_RAIDERS));
     const keys = Object.keys(P().rooms).filter(wreckable);
     for (let i = keys.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [keys[i], keys[j]] = [keys[j], keys[i]]; }
+    // (the restaurant's a favourite of theirs: first on the list, often)
+    const ri = keys.indexOf('restaurant');
+    if (ri > 0 && Math.random() < WRECK_RESTAURANT_CHANCE) keys.unshift(...keys.splice(ri, 1));
     return keys.slice(0, count);
   };
   // Where a raider throws the bomb from: back from the door, away from the building, on open ground
@@ -243,6 +256,13 @@ export function installTownRebuild(T, ctx) {
     const sign = P().shops?.[key]?.sign;
     if (sign) sign.visible = !ruined;
     if (key === 'jail') syncCage();
+    // (the restaurant's fire and pot go with it; the dinner rush stops — townRestaurant.js)
+    if (key === 'restaurant') {
+      const props = T.layout.props;
+      if (props?.restaurantFire) props.restaurantFire.group.visible = !ruined;
+      if (props?.restaurantPot) props.restaurantPot.visible = !ruined;
+      if (ruined) T.restaurantRuined?.();
+    }
     if (!ruined) return;
     // Whoever was inside (or on their way in) out by the rubble
     const d = doorOf(key);
@@ -357,7 +377,7 @@ export function installTownRebuild(T, ctx) {
     : `Wood at the rubble: ${j.data.wood} / ${REBUILD_WOOD}`);
   const makeRebuildJob = (key, owner) => {
     const d = doorOf(key);
-    const title = key === 'shop' ? 'Rebuild the shop' : tradeShopOf(key) ? `Rebuild ${nameOf(key)}` : key === 'jail' ? 'Rebuild the jail' : `Rebuild ${firstName(owner.name)}'s house`;
+    const title = key === 'shop' ? 'Rebuild the shop' : key === 'restaurant' ? 'Rebuild the restaurant' : tradeShopOf(key) ? `Rebuild ${nameOf(key)}` : key === 'jail' ? 'Rebuild the jail' : `Rebuild ${firstName(owner.name)}'s house`;
     const j = T.makeJob({
       kind: 'rebuild', giverId: owner.id, title, desc: DESC[kindOf(key)],
       reward: { coins: REBUILD_REWARD, attitude: 0.25, ...(kindOf(key) === 'home' ? {} : { town: 0.05 }) },
