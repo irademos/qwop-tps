@@ -8212,6 +8212,8 @@ async function initCore(runtimeContext) {
     { id: 'leaderboard', label: 'Leaderboard', root: () => document.querySelector('#leaderboard-overlay[aria-hidden="false"]') },
     { id: 'settings', label: 'Settings', root: () => document.querySelector('#settings-overlay[aria-hidden="false"]') },
     { id: 'book', label: 'Town Book', root: () => (town?.isBookOpen() ? document.querySelector('.town-book-overlay:not(.hidden)') : null) },
+    // (the restaurant's Pick food — the dishes' names over the back table: townRestaurant.js)
+    { id: 'dishPick', label: 'Pick food', root: () => town?.dishPickRoot?.() ?? null, close: () => town?.closeDishPick?.() },
     { id: 'townPanel', label: 'Menu', root: () => (town?.isActive() || story?.isActive() ? document.querySelector('.town-market:not(.hidden)') : null) },
     // (Exit = Not now)
     { id: 'account', label: 'Save progress', root: () => (town?.isActive() ? document.querySelector('.town-account-prompt:not(.hidden)') : null),
@@ -11244,6 +11246,9 @@ async function initCore(runtimeContext) {
   let _townCamTarget = null;          // the threat tracked last frame (its feet)
   const TOWN_AIM_RANGE = 12;          // m
   const TOWN_AIM_MANUAL_MS = 2500;    // ms turning by hand pauses it
+  const RESTAURANT_CAM_TURN = 2.4;    // 1/s — the camera turning to the restaurant table the player's nearest
+  let _restCamLastYaw = null;         // (its yaw after the last frame: turned by hand since → leave it be…
+  let _restCamSkipKey = null;         // …till another table's the nearest)
   const TOWN_AIM_SWITCH_CLOSER = 2.5; // m another threat must be closer to take over
   const _teleportPlayer = (x, z, yaw) => {
     // (in a walk-in house: its floor, not the roof — the top of the ground there)
@@ -14615,6 +14620,27 @@ async function initCore(runtimeContext) {
         playerControls.yaw += wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * 4);
       }
       _aimCameraPitchAt(_townTalker, frameDelta);
+    }
+
+    // ── Town, in the restaurant: the camera eases round to the table the player's nearest (the
+    // back tables, the eating tables — like the Showdown village's stations); turning it by hand
+    // leaves it be till another table's the nearest ──
+    const _restFocus = !_townTalker && !_fishCamTurn && town?.isActive() && playerControls && !playerDead ? town.restaurantFocus?.() : null;
+    if (_restFocus) {
+      if (_restCamLastYaw !== null && Math.abs(wrapDeltaRad(playerControls.yaw - _restCamLastYaw)) > 0.01) _restCamSkipKey = _restFocus.key;
+      if (_restCamSkipKey !== _restFocus.key) {
+        _restCamSkipKey = null;
+        const _pp = playerModel.position;
+        const _dx = _restFocus.at.x - _pp.x;
+        const _dz = _restFocus.at.z - _pp.z;
+        if (Math.hypot(_dx, _dz) > 0.3) {
+          playerControls.yaw += wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
+        }
+      }
+      _restCamLastYaw = playerControls.yaw;
+    } else {
+      _restCamLastYaw = null;
+      _restCamSkipKey = null;
     }
 
     // ── Fishing: the camera turns once toward where the cast's bobber lands (not after it) ──

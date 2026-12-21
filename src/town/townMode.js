@@ -1371,6 +1371,12 @@ export function createTownMode(ctx) {
       if (!n?.alive || n.inside || (T.rooms.roomAt(n.x, n.z) && !T.inRoom)) return null;
       return _talkFocus.set(n.x, T.groundY(n), n.z);
     },
+    // Inside the restaurant: the table the player's nearest — the camera turns to it
+    // (townRestaurant.js restaurantFocus: { at, key, w }), or null
+    restaurantFocus: () => (T.active && T.ready && T.inRoom === 'restaurant' && !T.jobTalk.isOpen() && !T.sequence ? T.restaurantFocus() : null),
+    // The dinner rush's Pick food: the dishes' names as a menu (uiNav — the stick / d-pad, A, B)
+    dishPickRoot: () => (T.active && T.ready ? T.dishPickRoot() : null),
+    closeDishPick: () => { if (T.active) T.closeDishPick(); },
     // Something grabbed in hand (townGrab.js): its Block bar mode ('water' — the hose; null: none),
     // the bar held down / let go, dropping it (the phone's 🗡/✋ button)
     holding: () => !!(T.active && T.ready && T.held),
