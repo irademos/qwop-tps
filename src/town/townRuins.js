@@ -11,7 +11,7 @@
 // snapshot); a shared town: `ruin` op to everyone (the host passes it on).
 //
 // What can be ruined (by key): 'wizardCabin', and the town's houses by their room's key — 'shop',
-// 'jail', 'home<i>' (the bandits wreck them on a big raid night; their owner rebuilds them with
+// 'jail', 'restaurant', 'home<i>' (the bandits wreck them on a big raid night; their owner rebuilds them with
 // the wood the player brings — townRebuild.js) → the house's map object ({ object, x, z, radius }).
 // `now`: at once, in a cloud of smoke (T.smokeAt — townRebuild.js), even in the player's sight.
 // Each change in the world calls T.onRuinChange(key, ruined) (townRebuild.js: the jail's cage,
@@ -33,7 +33,7 @@ export function installTownRuins(T, ctx) {
   const shown = new Map();  // key → { group, target } — a ruin standing in the world now
   let checkAt = 0;
 
-  const HOUSE_KEY = new RegExp(`^(shop|jail|home\\d+|${TRADE_SHOP_KEYS.join('|')})$`);
+  const HOUSE_KEY = new RegExp(`^(shop|jail|restaurant|home\\d+|${TRADE_SHOP_KEYS.join('|')})$`);
   const isTarget = (key) => key === 'wizardCabin' || HOUSE_KEY.test(key);
   const targetOf = (key) => {
     if (key === 'wizardCabin') {

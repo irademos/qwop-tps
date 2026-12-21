@@ -93,7 +93,7 @@ export function installTownCooking(T, ctx) {
     const props = T.layout?.props;
     if (!P) return [];
     const out = [{ at: P.fire, pot: props?.cookPot }];
-    if (P.restaurant) out.push({ at: P.restaurant.fire, pot: props?.restaurantPot });
+    if (P.restaurant && !T.isRuined?.('restaurant')) out.push({ at: P.restaurant.fire, pot: props?.restaurantPot });
     return out;
   };
   const nearFire = () => {
