@@ -5,7 +5,9 @@
 //
 //   T.allyJoin(n, opts)  — n fights beside the player until T.allyLeave(n). opts:
 //     hp           hits they take (default ALLY_HP)
-//     attack       'wand' (fire / ice blasts — ctx.castAllySpell) | 'bow' (arrows — ctx.allyShoot)
+//     attack       'wand' (fire / ice blasts — ctx.castAllySpell) | 'bow' (arrows — ctx.allyShoot) |
+//                  'sword' (up close: they go for the nearest foe near the player — SWORD_SEEK —
+//                  and strike it at SWORD_REACH, a swing of the sword in their hand — ctx.allyStrike)
 //     lowHp        { at: hits left, then: 'flee' | 'retreat', line } — what they do once that hurt:
 //                  'flee' — out of the fight (onFlee(n), else T.decide), foes stop going for them;
 //                  'retreat' — keep further back, still attacking
@@ -31,6 +33,7 @@
 import * as THREE from 'three';
 import { glbCharacterConfig } from '../models/glbCharacterModel.js';
 import { createBowMesh } from '../items/bowModel.js';
+import { createSwordModelInstance, loadSwordModelTemplate } from '../items/swordModel.js';
 import { RUN_SPEED, WALK_SPEED, dist2, pickOf } from './townConfig.js';
 
 export const ALLY_HP = 8;
@@ -46,7 +49,13 @@ const SPOT_SLACK = 1.1;       // m from their spot: close enough, they stand and
 const CATCH_UP = 8;           // m off their spot: running at the most (CATCH_UP_SPEED×) — the player auto-walks
 const CATCH_UP_SPEED = 1.9;
 const ATTACK_RANGE = 16;      // m
-const ATTACK_S = { wand: [2, 3], bow: [2.4, 3.4] }; // s between attacks
+const ATTACK_S = { wand: [2, 3], bow: [2.4, 3.4], sword: [1.1, 1.7] }; // s between attacks
+const SWORD_SEEK = 12;        // m — a sword ally goes for a foe this near the player…
+const SWORD_REACH = 1.5;      // m — …and strikes it from this close
+const SWING_S = 0.35;         // s of the swing (the blade raised, then down through)
+const SWORD_REST_PITCH = -0.9;   // rad: the blade held up and forward
+const SWORD_RAISED_PITCH = -2.2; // …raised behind for the blow…
+const SWORD_DOWN_PITCH = 0.6;    // …and down through it
 const SHOUT_CHANCE = 0.25;
 const ASSIGN_CHANCE = 0.45;   // a plain swordsman near an ally (ASSIGN_DIST, nearer them than the player) going for them…
 const ASSIGN_DIST = 7;        // m
@@ -71,8 +80,9 @@ export function installTownAllies(T, ctx) {
       onFlee: opts.onFlee ?? null, shouts: opts.shouts ?? [], drive: opts.drive !== false,
       // (which side of the player: the other side from an ally already there)
       side: [...allies.values()].filter(up).reduce((s, o) => s - o.side, 1) >= 0 ? 1 : -1,
-      attackAt: T.simT + 1 + Math.random(), low: false, fled: false, down: false, bow: null, mv: {},
+      attackAt: T.simT + 1 + Math.random(), low: false, fled: false, down: false, bow: null, sword: null, swingAt: -1e9, mv: {},
     };
+    if (A.attack === 'sword') loadSwordModelTemplate();
     allies.set(n.id, A);
     n.ally = true;
     n.following = false;
@@ -82,6 +92,7 @@ export function installTownAllies(T, ctx) {
     return A;
   };
   const dropBow = (A) => {
+    if (A.sword) { A.sword.removeFromParent(); A.sword = null; }
     if (!A.bow) return;
     A.bow.removeFromParent();
     A.bow = null;
@@ -190,7 +201,28 @@ export function installTownAllies(T, ctx) {
     }
     if (!T.walkable(sx, sz)) { sx = p.x - fx * 1.5; sz = p.z - fz * 1.5; }
     const ds = Math.hypot(sx - n.x, sz - n.z);
-    const attacking = foe && fd < ATTACK_RANGE * ATTACK_RANGE;
+    // (a sword: into the fight — the nearest foe to them that's near the player, or after them)
+    if (A.attack === 'sword' && !retreat) {
+      let target = null;
+      let td = Infinity;
+      for (const e of foes) {
+        const q = e.group.position;
+        if (e._allyId !== n.id && dist2(p.x, p.z, q.x, q.z) > SWORD_SEEK) continue;
+        const d = dist2(n.x, n.z, q.x, q.z);
+        if (d < td) { td = d; target = e; }
+      }
+      if (target) {
+        const q = target.group.position;
+        if (td > SWORD_REACH) move(A, q.x, q.z, dt, true, (td - 2) / (CATCH_UP - 2));
+        else {
+          stand(n, q.x, q.z, dt);
+          if (T.simT > A.attackAt) attack(A, target);
+        }
+        updateBow(A);
+        return true;
+      }
+    }
+    const attacking = foe && fd < ATTACK_RANGE * ATTACK_RANGE && A.attack !== 'sword';
     if (mine && !retreat && ds < CATCH_UP) stand(n, foe.group.position.x, foe.group.position.z, dt);
     else if (ds > SPOT_SLACK) move(A, sx, sz, dt, ds > 2, (ds - 2) / (CATCH_UP - 2));
     else if (attacking) stand(n, foe.group.position.x, foe.group.position.z, dt);
@@ -210,7 +242,12 @@ export function installTownAllies(T, ctx) {
     const d = Math.hypot(q.x - n.x, q.z - n.z) || 1;
     const dir = { x: (q.x - n.x) / d, z: (q.z - n.z) / d };
     const y = T.groundY(n);
-    if (A.attack === 'bow') {
+    if (A.attack === 'sword') {
+      n.body?.character.playAction(glbCharacterConfig.throwClip);
+      A.swingAt = T.simT;
+      ctx.allyStrike?.(foe, dir);
+      ctx.playSfx?.('hit', { x: q.x, y: y + 1, z: q.z });
+    } else if (A.attack === 'bow') {
       ctx.allyShoot?.({ x: n.x + dir.x * 0.5, y: y + 1.2, z: n.z + dir.z * 0.5 }, foe);
     } else {
       n.body?.character.playAction(glbCharacterConfig.throwClip);
@@ -219,8 +256,29 @@ export function installTownAllies(T, ctx) {
     if (A.shouts.length && Math.random() < SHOUT_CHANCE) say(n, pickOf(A.shouts));
   };
 
-  // The sheriff's bow in his hand (nothing else for townsfolk bodies to hold)
+  // The sheriff's bow in his hand (nothing else for townsfolk bodies to hold) — or a sword ally's
+  // sword: held up and forward, swung down through a blow (SWING_S)
+  const updateSword = (A) => {
+    const body = A.n.body;
+    if (!body) { dropBow(A); return; }
+    if (!A.sword) {
+      A.sword = createSwordModelInstance({ characterUrl: A.n.url });
+      if (!A.sword) return; // (its GLB not in yet)
+      A.sword.rotation.order = 'YXZ';
+      T.root.add(A.sword);
+    }
+    const ch = body.character;
+    const at = ch.getPalmWorldPosition?.('left', _v) ?? _v.set(A.n.x, T.groundY(A.n) + 1, A.n.z);
+    A.sword.position.copy(at);
+    const k = (T.simT - A.swingAt) / SWING_S;
+    const pitch = k < 0 || k >= 1 ? SWORD_REST_PITCH
+      : k < 0.3 ? SWORD_REST_PITCH + (SWORD_RAISED_PITCH - SWORD_REST_PITCH) * (k / 0.3)
+        : SWORD_RAISED_PITCH + (SWORD_DOWN_PITCH - SWORD_RAISED_PITCH) * ((k - 0.3) / 0.7);
+    A.sword.rotation.set(pitch, A.n.yaw ?? 0, 0);
+    A.sword.visible = body.container.visible !== false;
+  };
   const updateBow = (A) => {
+    if (A.attack === 'sword') { updateSword(A); return; }
     if (A.attack !== 'bow') return;
     const body = A.n.body;
     if (!body) { dropBow(A); return; }

@@ -8,6 +8,9 @@
 //     MERC_ALLY: a bow, hardier than the townsfolk); hired while the wave's on, they join it at once
 //   · nobody fights the wave (turned down, missed, no sheriff…) — they hold the trail with the
 //     sheriff and the towers (townStandIn.js' rounds: STAND_MERC_*)
+//   · hired, then the player left before that night's fight and nobody played for a day of real
+//     time — they fight the raid that came while everyone was away (townStandIn.js awayRaid →
+//     awayMercs; the hire's used up then)
 // Past the night (or the fighting's done) they're back at their posts; hiring again after the
 // night's fight is over is refused ("come back tomorrow"). A dead mercenary's place is taken by a
 // newcomer (worldDeath's arrivals) who walks to the ship; there are always MERC_COUNT (ensureMercs).
@@ -101,6 +104,9 @@ export function installTownMercenaries(T, ctx) {
     if (D && D.night === tonight() && ['won', 'lost', 'missed'].includes(D.phase)) return true;
     return T.raidNight === tonight();
   };
+  // (the away raid's — townStandIn.js: hired for a night whose fight hadn't come yet when the
+  // player left; the town's clock stood still while they were gone)
+  const awayMercs = () => (nightOver() ? [] : hiredMercs());
   const canHire = (n) => !!n?.alive && n.def?.mercenary && T.isHost() && !isHired(n) && !n.fighter && !n.ally;
 
   const hire = (n) => {
@@ -159,7 +165,7 @@ export function installTownMercenaries(T, ctx) {
   const resetMercPosts = () => { posts = null; face = null; };
 
   Object.assign(T, {
-    mercPosts, mercHome, decideMercenary, ensureMercs, mercActs, mercChoices, isHiredMerc: isHired, hiredMercs,
+    mercPosts, mercHome, decideMercenary, ensureMercs, mercActs, mercChoices, isHiredMerc: isHired, hiredMercs, awayMercs,
     mercSnapshot, restoreMercs, resetMercPosts,
     mercDebug: () => ({ posts: mercPosts(), anchor: shipAnchor(), hire: T.mercHire, tonight: tonight(), over: nightOver() }),
   });

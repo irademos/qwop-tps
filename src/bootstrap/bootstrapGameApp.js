@@ -12603,6 +12603,18 @@ async function initCore(runtimeContext) {
       }
       audioManager?.playSynth?.('bowRelease');
     },
+    // A Town ally's sword (the hired pirates — townAllies.js): a blow on `foe` (one of fightFoes)
+    // from `dir` ({ x, z } — the way it was struck); true if it killed it
+    allyStrike: (foe, dir) => {
+      if (!foe || foe.isDead || !foe._fightFoe) return false;
+      const d = new THREE.Vector3(dir?.x ?? 0, 0, dir?.z ?? 0);
+      if (d.lengthSq() < 1e-6) d.set(0, 0, 1);
+      d.normalize();
+      const killed = foe.applyDamage(1);
+      if (killed) foe.applyDirectKnockback({ direction: d, horizSpeed: 7, upVelocity: 3, torqueMag: 60, ragdoll: true });
+      else foe.applyKnockback({ direction: d, strength: 2.5 });
+      return killed;
+    },
     // A Town ally casting (the wizard beside the player — townAllies.js): a wand blast from
     // `origin` ({ x, y, z }) along `dir` ({ x, z }) that only hits fight foes (side 'ally')
     castAllySpell: (origin, dir) => {
