@@ -385,7 +385,8 @@ export function installTownFolk(T, ctx) {
     }
     // (heard, not shown: spoken in their own voice, quieter further off — townMode.js speakNear —
     // only from someone drawn near the player, further for a shout)
-    if (!n.body || !text || n.dying) return;
+    // (a sword ally fighting as a swordsman — townAllies.js: no body, still heard)
+    if ((!n.body && !n.allyFighter) || !text || n.dying) return;
     if (distToPlayer(n) > (big ? SPEECH_SHOUT_DIST : SPEECH_DIST)) return;
     T.speakNear?.(n, text, { big });
   };
@@ -473,7 +474,7 @@ export function installTownFolk(T, ctx) {
   // it counts as out and about, those asleep / hiding in it too)
   const roomSeen = (r) => (r && T.rooms.isPlaced(r) ? null : r);
   const drawable = (n, room) => {
-    if (n.fighter || n.hidden) return false;
+    if (n.fighter || n.allyFighter || n.hidden) return false; // (allyFighter: a swordsman stands in — townAllies.js)
     const at = T.rooms.roomAt(n.x, n.z);
     return roomSeen(at) === roomSeen(room) && (!n.inside || !!roomSeen(room) || at !== roomSeen(at));
   };

@@ -6,8 +6,7 @@
 //   T.allyJoin(n, opts)  — n fights beside the player until T.allyLeave(n). opts:
 //     hp           hits they take (default ALLY_HP)
 //     attack       'wand' (fire / ice blasts — ctx.castAllySpell) | 'bow' (arrows — ctx.allyShoot) |
-//                  'sword' (up close: they go for the nearest foe near the player — SWORD_SEEK —
-//                  and strike it at SWORD_REACH, a swing of the sword in their hand — ctx.allyStrike)
+//                  'sword' (up close — see "Sword allies" below)
 //     lowHp        { at: hits left, then: 'flee' | 'retreat', line } — what they do once that hurt:
 //                  'flee' — out of the fight (onFlee(n), else T.decide), foes stop going for them;
 //                  'retreat' — keep further back, still attacking
@@ -23,6 +22,22 @@
 //                  questTarget): the ally it goes for, or null (→ the player). Each foe rolls once
 //                  (ASSIGN_CHANCE, at most PER_ALLY on an ally); one that's fled / down is let go.
 //   T.allyAssign(foe, n) — that foe goes for n (a job's ambush: `onAlly`)
+//
+// Sword allies (the hired pirates): while they fight, the townsperson is swapped for a real
+// swordsman — ctx.spawnAllyFighter, an EnemyPlayer, the AI Multiplayer's bots fight each other
+// with (matchMode.js updateBots / resolveBotHit) — and the body is put away (`n.allyFighter`:
+// not drawn — townFolk.js drawable). Like a battle bot, each one goes for the foe closest to
+// them (re-picked every FIGHTER_RETARGET_S; only foes within FIGHTER_SEEK of the player, so they
+// stay with the fight), winding up, swinging and blocking; a swing of theirs that a blocking foe's
+// blade crosses is blocked (foe.blocksSwing — they recoil), else it lands (ctx.allyStrike). A
+// foe's swing at them is the same the other way round (allyTargetFor's onHit: their block, else
+// allyHit). Foes come for a sword ally more readily (FIGHTER_ASSIGN_CHANCE, rolled again every
+// FIGHTER_REROLL_S), and one they swing at turns on them (`provoke`, at most PER_ALLY on one) —
+// the fight spreads over them as in a battle. No foe: back to their spot
+// beside the player, standing there (FIGHTER_HOME) — and back there too, the fight broken off,
+// once they're FIGHTER_LEASH off the player. Leaving / fleeing: the townsperson back
+// where the swordsman stood. Without ctx.spawnAllyFighter (or indoors) a sword ally stands in
+// with the townsperson's body and a sword in its hand (SWORD_SEEK / SWORD_REACH — ctx.allyStrike).
 //
 // Who hurts whom: allies can't hurt each other. The player's sword / arrows / wand blasts / bombs
 // don't hit an ally (`n.ally` — skipped like a job's cast in townMode trySwordHit / townTrade's
@@ -62,6 +77,21 @@ const ASSIGN_DIST = 7;        // m
 const PER_ALLY = 2;           // …at most this many on one ally
 const HIT_RADIUS = 1.0;       // m — a foe's sword tip this near an ally's middle hits (EnemyPlayer targetHitRadius: they stop
                               // a step off a townsperson's body, its tip short of the player's 0.55)
+// Sword allies as swordsmen (ctx.spawnAllyFighter)
+const FIGHTER_RETARGET_S = 0.4;    // s between picks of the closest foe (matchMode's BOT_RETARGET_MS)
+const FIGHTER_SEEK = 16;           // m — foes further than this from the player are left be
+const FIGHTER_SWING_CHANCE = 0.45; // each attack decision a swing (the rest block / idle — EnemyPlayer)
+const FIGHTER_HOME = 3.0;          // m from their spot: there (standing; more than EnemyPlayer's ATTACK_RANGE)…
+const FIGHTER_HOME_GO = 4.5;       // …and off again past this
+const FIGHTER_FAR = 8;             // m off: hurrying (FIGHTER_FAR_SPEED×) — the player auto-walks
+const FIGHTER_FAR_SPEED = 1.8;
+const FIGHTER_SPEED = 1.15;
+const FIGHTER_LEASH = 26;          // m from the player: they break off and run back to their side…
+const FIGHTER_LEASH_BACK = 10;     // …till this near again (the foes after them follow)
+const FIGHTER_ASSIGN_CHANCE = 0.8; // a foe near a sword ally going for them…
+const FIGHTER_REROLL_S = 2.5;      // …rolled again this often while it isn't
+const PASSIVE = { mode: 'passive' };
+const NO_HIT = () => null;
 
 export function installTownAllies(T, ctx) {
   const allies = new Map(); // id → A
@@ -81,7 +111,10 @@ export function installTownAllies(T, ctx) {
       // (which side of the player: the other side from an ally already there)
       side: [...allies.values()].filter(up).reduce((s, o) => s - o.side, 1) >= 0 ? 1 : -1,
       attackAt: T.simT + 1 + Math.random(), low: false, fled: false, down: false, bow: null, sword: null, swingAt: -1e9, mv: {},
+      // (a sword ally's swordsman — fighterFrame)
+      fighter: null, target: null, retargetAt: 0, holding: false, anchor: null, look: null, strike: null,
     };
+    A.strike = (_m, dir) => fighterStrike(A, dir);
     if (A.attack === 'sword') loadSwordModelTemplate();
     allies.set(n.id, A);
     n.ally = true;
@@ -97,10 +130,29 @@ export function installTownAllies(T, ctx) {
     A.bow.removeFromParent();
     A.bow = null;
   };
+  // The swordsman put away: the townsperson back where it stood
+  const dropFighter = (A) => {
+    const e = A.fighter;
+    if (!e) return;
+    A.fighter = null;
+    A.target = null;
+    const n = A.n;
+    n.allyFighter = false;
+    if (e.group) {
+      n.x = e.group.position.x;
+      n.z = e.group.position.z;
+      n.yaw = e.group.rotation.y;
+    }
+    n.path = null;
+    n.moving = false;
+    e.targetHitHandler = null;
+    ctx.removeAllyFighter?.(e);
+  };
   const allyLeave = (n, { decide = true } = {}) => {
     const A = n && allies.get(n.id);
     if (!A) return;
     allies.delete(n.id);
+    dropFighter(A);
     dropBow(A);
     n.ally = false;
     if (A.drive && n.task?.type === 'ally') { n.task = null; if (decide && n.alive) T.decide(n); }
@@ -200,6 +252,8 @@ export function installTownAllies(T, ctx) {
       }
     }
     if (!T.walkable(sx, sz)) { sx = p.x - fx * 1.5; sz = p.z - fz * 1.5; }
+    // (a sword, as a swordsman: fights like a battle bot — fighterFrame)
+    if (A.attack === 'sword' && fighterFrame(A, dt, foes, sx, sz, fx, fz, retreat)) return true;
     const ds = Math.hypot(sx - n.x, sz - n.z);
     // (a sword: into the fight — the nearest foe to them that's near the player, or after them)
     if (A.attack === 'sword' && !retreat) {
@@ -231,6 +285,102 @@ export function installTownAllies(T, ctx) {
     if (attacking && (ds < 4 || mine) && T.simT > A.attackAt) attack(A, foe);
     updateBow(A);
     return true;
+  };
+
+  // ── A sword ally as a swordsman (ctx.spawnAllyFighter) — false: not one (indoors / none) ──
+  const liveFoe = (e) => !!e && !e.isDead && !!e.group?.parent;
+  const fighterFrame = (A, dt, foes, sx, sz, fx, fz, retreat) => {
+    const n = A.n;
+    let e = A.fighter;
+    if (!e) {
+      if (!ctx.spawnAllyFighter || T.rooms?.roomAt?.(n.x, n.z)) return false;
+      e = ctx.spawnAllyFighter({ x: n.x, z: n.z, yaw: n.yaw ?? 0, url: n.url, hearts: A.hp, swingChance: FIGHTER_SWING_CHANCE });
+      if (!e) return false;
+      A.fighter = e;
+      A.anchor ??= new THREE.Object3D();
+      A.look ??= new THREE.Object3D();
+      n.allyFighter = true; // (the body put away — townFolk.js drawable)
+      T.releaseBody(n);
+      dropBow(A);
+    }
+    if (!e.rigidBody) { dropFighter(A); return false; } // (taken away under them)
+    const pos = e.group.position;
+    n.x = pos.x;
+    n.z = pos.z;
+    n.yaw = e.group.rotation.y;
+    n.moving = false;
+    n.path = null;
+    // The foe closest to them (near the player, or after them), re-picked now and then
+    const p = T.playerPos();
+    const dp = dist2(pos.x, pos.z, p.x, p.z);
+    A.leashed = A.leashed ? dp > FIGHTER_LEASH_BACK * FIGHTER_LEASH_BACK : dp > FIGHTER_LEASH * FIGHTER_LEASH;
+    if (retreat || A.leashed) A.target = null;
+    else if (T.simT > A.retargetAt || !liveFoe(A.target)) {
+      A.retargetAt = T.simT + FIGHTER_RETARGET_S;
+      let best = null;
+      let bd = Infinity;
+      for (const f of foes) {
+        const q = f.group.position;
+        if (f._allyId !== n.id && dist2(p.x, p.z, q.x, q.z) > FIGHTER_SEEK * FIGHTER_SEEK) continue;
+        const d = dist2(pos.x, pos.z, q.x, q.z);
+        if (d < bd) { bd = d; best = f; }
+      }
+      A.target = best;
+    }
+    const foe = A.target;
+    if (foe) {
+      // (into the fight: winding up, swinging, blocking — its swings resolved by fighterStrike)
+      A.holding = false;
+      const d = Math.hypot(foe.group.position.x - pos.x, foe.group.position.z - pos.z);
+      e.speedScale = d > FIGHTER_FAR ? FIGHTER_FAR_SPEED : FIGHTER_SPEED;
+      e.script = null;
+      e.targetHitHandler = A.strike;
+      e.targetHitRadius = null;
+      e.update(dt, foe.group, null, false, true);
+      return true;
+    }
+    // No foe: to their spot beside the player, and stand there looking the way the fight is
+    const gy = pos.y;
+    A.anchor.position.set(sx, gy, sz);
+    A.look.position.set(sx + fx * 5, gy, sz + fz * 5);
+    const ds = Math.hypot(sx - pos.x, sz - pos.z);
+    A.holding = A.holding ? ds < FIGHTER_HOME_GO : ds < FIGHTER_HOME;
+    e.speedScale = ds > FIGHTER_FAR ? FIGHTER_FAR_SPEED : FIGHTER_SPEED;
+    e.script = A.holding ? PASSIVE : null;
+    e.targetHitHandler = NO_HIT;
+    e.update(dt, A.holding ? A.look : A.anchor, null, false, true);
+    return true;
+  };
+  // A foe they're trading blows with turns on them (a plain swordsman — one that can go for an
+  // ally, questTarget — not already after someone else; at most PER_ALLY on one ally)
+  const provoke = (A, foe) => {
+    if (!foe.questTarget || foe._allyId != null || Math.random() >= FIGHTER_ASSIGN_CHANCE) return;
+    let on = 0;
+    for (const f of liveFoes()) if (f._allyId === A.n.id) on += 1;
+    if (on >= PER_ALLY) return;
+    foe._allyRolled = true;
+    foe._allyRollAt = null;
+    foe._allyId = A.n.id;
+  };
+  // Their swing reached the foe they're fighting: its block (they recoil — EnemyPlayer), else a hit
+  const fighterStrike = (A, dir) => {
+    const foe = A.target;
+    const e = A.fighter;
+    if (!e || !liveFoe(foe)) return null;
+    const at = foe.group.position;
+    provoke(A, foe);
+    if (foe.blocksSwing?.(dir, e.group.position)) {
+      foe.applyBlockImpact?.(dir, { flash: false });
+      ctx.playSfx?.('parry', { x: at.x, y: at.y + 1, z: at.z });
+      return 'blocked';
+    }
+    const dx = at.x - e.group.position.x;
+    const dz = at.z - e.group.position.z;
+    const d = Math.hypot(dx, dz) || 1;
+    ctx.allyStrike?.(foe, { x: dx / d, z: dz / d });
+    ctx.playSfx?.('hit', { x: at.x, y: at.y + 1, z: at.z });
+    if (A.shouts.length && Math.random() < SHOUT_CHANCE) say(A.n, pickOf(A.shouts));
+    return 'hit';
   };
 
   const attack = (A, foe) => {
@@ -298,9 +448,21 @@ export function installTownAllies(T, ctx) {
     const A = allies.get(n.id);
     if (!up(A)) return;
     A.hp -= 1;
-    n.x += (dir?.x ?? 0) * 0.35;
-    n.z += (dir?.z ?? 0) * 0.35;
-    n.body?.character.playReaction?.(glbCharacterConfig.smallHitClip);
+    const e = A.fighter;
+    if (e) {
+      // (the swordsman takes it: blood, the hit clip, a shove — at 0, down in a heap)
+      e.applyDamage(1);
+      const l = Math.hypot(dir?.x ?? 0, dir?.z ?? 0);
+      if (l > 1e-4) {
+        _v.set(dir.x / l, 0, dir.z / l);
+        if (e.isDead) e.applyDirectKnockback({ direction: _v, horizSpeed: 6, upVelocity: 2.5, torqueMag: 50, ragdoll: true });
+        else e.applyKnockback({ direction: _v, strength: 2 });
+      }
+    } else {
+      n.x += (dir?.x ?? 0) * 0.35;
+      n.z += (dir?.z ?? 0) * 0.35;
+      n.body?.character.playReaction?.(glbCharacterConfig.smallHitClip);
+    }
     ctx.playSfx?.('hit', { x: n.x, y: T.groundY(n) + 1, z: n.z });
     if (A.hp <= 0) {
       A.down = true;
@@ -325,15 +487,18 @@ export function installTownAllies(T, ctx) {
   const allyTargetFor = (foe) => {
     let A = foe._allyId != null ? allies.get(foe._allyId) : null;
     if (foe._allyId != null && !up(A)) { foe._allyId = null; A = null; } // (fled / down / gone: back to the player)
-    if (!A && !foe._allyRolled && allies.size) {
+    if (!A && allies.size && (!foe._allyRolled || (foe._allyRollAt != null && T.simT > foe._allyRollAt))) {
       // (once it's come near an ally — nearer them than the player — it rolls once)
       const q = foe.group.position;
       const p = T.playerPos();
       const pd = dist2(q.x, q.z, p.x, p.z);
-      const near = [...allies.values()].filter((o) => up(o) && o.n.body && dist2(q.x, q.z, o.n.x, o.n.z) < Math.min(pd, ASSIGN_DIST * ASSIGN_DIST));
+      const near = [...allies.values()].filter((o) => up(o) && (o.n.body || o.fighter) && dist2(q.x, q.z, o.n.x, o.n.z) < Math.min(pd, ASSIGN_DIST * ASSIGN_DIST));
       if (near.length) {
         foe._allyRolled = true;
-        if (Math.random() < ASSIGN_CHANCE) {
+        // (a swordsman near: likelier, and rolled again now and then — the fight spreads as in a battle)
+        const swords = near.some((o) => o.fighter);
+        foe._allyRollAt = swords ? T.simT + FIGHTER_REROLL_S : null;
+        if (Math.random() < (swords ? FIGHTER_ASSIGN_CHANCE : ASSIGN_CHANCE)) {
           const counts = new Map();
           for (const e of liveFoes()) if (e._allyId != null) counts.set(e._allyId, (counts.get(e._allyId) ?? 0) + 1);
           const pick = near.filter((o) => (counts.get(o.n.id) ?? 0) < PER_ALLY)
@@ -342,8 +507,24 @@ export function installTownAllies(T, ctx) {
         }
       }
     }
-    if (!A || !A.n.body) return null;
+    if (!A || !(A.n.body || A.fighter)) return null;
     const n = A.n;
+    const e = A.fighter;
+    if (e) {
+      // (a swordsman: its block first — the foe recoils — as a battle bot's, matchMode resolveBotHit)
+      return {
+        model: e.group, hitRadius: null,
+        onHit: (_m, dir) => {
+          if (e.blocksSwing(dir, foe.group.position)) {
+            e.applyBlockImpact(dir, { flash: false });
+            ctx.playSfx?.('parry', { x: n.x, y: T.groundY(n) + 1, z: n.z });
+            return 'blocked';
+          }
+          allyHit(n, dir);
+          return 'hit';
+        },
+      };
+    }
     return { model: n.body.container, hitRadius: HIT_RADIUS, onHit: (_m, dir) => { allyHit(n, dir); return 'hit'; } };
   };
   const allyAssign = (foe, n) => {
@@ -364,6 +545,9 @@ export function installTownAllies(T, ctx) {
     allyJoin, allyLeave, allyLeaveAll, allyFrame, allyHit, allyTargetFor, allyAssign, updateAllyNpc, resetAllies,
     isAlly: (n) => !!n && allies.has(n.id),
     allyHp: (n) => allies.get(n?.id)?.hp ?? null,
-    alliesDebug: () => [...allies.values()].map((A) => ({ name: A.n.name, hp: A.hp, low: A.low, fled: A.fled, down: A.down, attack: A.attack })),
+    alliesDebug: () => [...allies.values()].map((A) => ({
+      name: A.n.name, hp: A.hp, low: A.low, fled: A.fled, down: A.down, attack: A.attack,
+      fighter: !!A.fighter, target: A.target ? 1 : 0, blocking: !!A.fighter?.isBlocking(),
+    })),
   });
 }

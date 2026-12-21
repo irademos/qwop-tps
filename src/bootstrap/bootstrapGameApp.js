@@ -12414,6 +12414,7 @@ async function initCore(runtimeContext) {
   const _townSfx = (kind, at = null) => {
     if (kind === 'hit') audioManager?.playSFX('SFX/Attacks/Sword Attacks Hits and Blocks/Sword Impact Hit 3.ogg', 0.6, { cooldownKey: at ? 'town-hit' : 'psw-hit', cooldownMs: 200, at });
     else if (kind === 'chop') audioManager?.playSFX('SFX/Attacks/Sword Attacks Hits and Blocks/Sword Parry 2.ogg', 0.18, { cooldownKey: 'town-chop', cooldownMs: 300, at });
+    else if (kind === 'parry') audioManager?.playSFX('SFX/Attacks/Sword Attacks Hits and Blocks/Sword Parry 2.ogg', 0.5, { cooldownKey: 'town-parry', cooldownMs: 150, at }); // (an ally's block — townAllies.js)
     else if (kind === 'fell') { // (a tree hitting the ground: a low boom under a thump)
       audioManager?.playSFX('SFX/Explosions/Explosion 1.ogg', 0.12, { cooldownKey: 'town-fell', cooldownMs: 600, at, falloff: { ref: 6, max: 60 } });
       audioManager?.playSound('thud', { at, falloff: { ref: 6, max: 60 } });
@@ -12565,6 +12566,28 @@ async function initCore(runtimeContext) {
       return enemy;
     },
     setFighterPassive: (enemy, on) => _townSetFighterPassive(enemy, on),
+    // A Town ally who fights with a sword (the hired pirates — townAllies.js): a swordsman
+    // (EnemyPlayer, the same AI as Multiplayer's bots) on the player's side. Not one of
+    // hordeEnemies — the player's sword / arrows / bombs, the auto-aim and the stage loop leave
+    // it alone; townAllies.js updates it, picks its target and resolves its swings. removeAllyFighter
+    // takes it away (a dead one fades out by itself).
+    spawnAllyFighter: ({ x, z, yaw = 0, url, hearts = 3, swingChance = 0.45 }) => {
+      if (!playerModel) return null;
+      const groundY = getTerrainHeight(x, z);
+      const enemy = new EnemyPlayer(scene, RAPIER, rapierWorld, {
+        position: new THREE.Vector3(x, Number.isFinite(groundY) ? groundY : playerModel.position.y, z),
+        hearts: Math.max(1, hearts), characterUrl: url, swingChance, swordDamage: 1, showHealthBar: false,
+      });
+      enemy.group.rotation.y = yaw;
+      enemy._camera = camera;
+      enemy._townAlly = true;
+      return enemy;
+    },
+    removeAllyFighter: (enemy) => {
+      if (!enemy) return;
+      if (enemy.group?.parent) enemy.group.parent.remove(enemy.group);
+      try { enemy.destroy?.(); } catch (_) { /* already gone */ }
+    },
     // The night defense (townDefense.js): an Endless wave out on the Showdown walk (the camp's gang —
     // its size and look from the town) — a start spot on the walk near (x, z) (ok: the town's nav
     // grid), start / stop, how it's going
