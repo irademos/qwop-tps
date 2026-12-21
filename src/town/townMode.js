@@ -1325,6 +1325,16 @@ export function createTownMode(ctx) {
       ctx.showBanner('BOUNTY!', `${name} is off to jail · 🪙 +${coins}`, 2600);
     },
     isActive: () => T.active,
+    // A line in the town's feed (townCoopWave.js — another player's wave)
+    feedLine: (text) => { if (T.active && T.ready) T.feedLine(text); },
+    // A shared town's wave fought together (townCoopWave.js): our sword allies fighting as
+    // swordsmen (sent to the others), and a townsperson another game runs whose swordsman we're
+    // drawing instead — their body put away meanwhile (townFolk.js drawable)
+    allyFighters: () => (T.active && T.ready ? T.allyFighterList() : []),
+    setNetAllyFighter: (id, on) => {
+      const n = T.active ? T.npcById?.(id) : null;
+      if (n && !T.mine(n)) n.allyFighter = !!on;
+    },
     // A walk-in house the player can't go into now (a locked / another's door — townTrade.js)
     walkInKeepOut: (house) => (T.active && T.ready ? T.walkInKeepOut(house) : false),
     // A bomb went off by a building / tree of the map (src/environment/blastDamage.js): the
@@ -1357,6 +1367,8 @@ export function createTownMode(ctx) {
       for (const at of T.octopusThreats()) if (T.distToPlayer(at) < range) out.push(at);
       // (the night sea monster after the player — townSeaMonster.js)
       for (const at of T.seaMonsterThreats()) if (T.distToPlayer(at) < range) out.push(at);
+      // (the bandits of a wave another player's game runs — townCoopWave.js)
+      for (const at of ctx.waveThreats?.(range) ?? []) out.push(at);
       return out;
     },
     // Someone talking with the player in the talk box — the canoe / broom / cart halt meanwhile

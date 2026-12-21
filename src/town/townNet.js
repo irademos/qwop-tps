@@ -253,6 +253,8 @@ export function createTownNet(ctx) {
     heardAt.set(from, Date.now());
     // (the world's messages carry `w: 1` — a `pl`'s `w` is the weapon it holds, e.g. 'sword')
     if (data.w === 1) { ctx.onWorldMessage(from, data); return; }
+    // (a wave fought together — townCoopWave.js)
+    if (data.op.startsWith('wv')) { ctx.onWaveMessage?.(from, data); return; }
     switch (data.op) {
       case 'pl': {
         const p = playerFor(from);
@@ -524,6 +526,10 @@ export function createTownNet(ctx) {
       return { id, name, stars, coins, hp, maxHp, x: pos?.x, z: pos?.z };
     }),
     playerCount: () => (on ? peerIds().length + 1 : 1),
+    // The other players as their `pl` says — id, blocking, bubble, blade (their sword mesh here),
+    // hp (townCoopWave.js: a wave's bandits going for them)
+    wavePlayers: () => players.values(),
+    wavePlayer: (pid) => (pid != null ? players.get(pid) ?? null : null),
     sendBounty: (to, coins) => send(to, { op: 'bounty', coins }),
     // Our bomb / spell — everyone draws it and checks it against themselves
     sendBomb: (origin, target) => broadcast({ op: 'bomb', o: origin.toArray().map(round3), t: target.toArray().map(round3) }),

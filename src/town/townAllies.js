@@ -544,6 +544,13 @@ export function installTownAllies(T, ctx) {
   Object.assign(T, {
     allyJoin, allyLeave, allyLeaveAll, allyFrame, allyHit, allyTargetFor, allyAssign, updateAllyNpc, resetAllies,
     isAlly: (n) => !!n && allies.has(n.id),
+    // The sword allies fighting as swordsmen now (a shared town's other players see them —
+    // townCoopWave.js): { id, name, url, e }
+    allyFighterList: () => {
+      const out = [];
+      for (const A of allies.values()) if (A.fighter && up(A)) out.push({ id: A.n.id, name: A.n.name, url: A.n.url, e: A.fighter });
+      return out;
+    },
     allyHp: (n) => allies.get(n?.id)?.hp ?? null,
     alliesDebug: () => [...allies.values()].map((A) => ({
       name: A.n.name, hp: A.hp, low: A.low, fled: A.fled, down: A.down, attack: A.attack,

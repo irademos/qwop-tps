@@ -935,6 +935,7 @@ async function initCore(runtimeContext) {
   let _blastDamage = null; // what bombs knock down (src/environment/blastDamage.js — made with the map helpers, below)
   let seaStart = null; // The guest's sea start (src/town/seaStart.js; created with the town)
   let townNet = null; // Town's shared room (src/town/townNet.js; created with the town)
+  let townCoopWave = null; // a wave fought together in a shared town (src/town/townCoopWave.js; with townNet)
   // Multiplayer battle (Team Battle / Free For All): everyone starts with the sword and finds
   // the rest on the arena's pickups; the real inventory / stats are set aside meanwhile and
   // put back afterwards (matchCtx.startMatchLoadout / endMatchLoadout) — null outside one
@@ -4946,7 +4947,12 @@ async function initCore(runtimeContext) {
   // battle's enemies (each { id, position, center, bladePoints, bladeDir, hasBlade, blocking,
   // blocksSwing?, ownBlood?, onHit(dmg, dir), onBlocked() })
   const _getPvpTargets = () => {
-    if (townNet?.isOn() && town?.isActive()) return townNet.getPvpTargets();
+    if (townNet?.isOn() && town?.isActive()) {
+      // (+ the bandits of a wave another player's game runs — townCoopWave.js)
+      const players = townNet.getPvpTargets();
+      const foes = townCoopWave?.getPvpTargets() ?? _noPvpTargets;
+      return foes.length ? players.concat(foes) : players;
+    }
     if (matchMode?.isFighting()) return matchMode.getEnemyCombatants();
     const opp = duelMode?.getOpponentCombat();
     return opp ? [opp] : _noPvpTargets;
@@ -11046,6 +11052,19 @@ async function initCore(runtimeContext) {
     _psUpdateKillHud(true);
     return _townWave.total;
   };
+  // A blow on a wave's / ambush's foe (one of the town ctx's fightFoes) from `dir` ({ x, z } — the
+  // way it was struck) by someone other than the local player — an ally (allyStrike), another
+  // player in a shared town (townCoopWave.js); true if it killed it
+  const _townStrikeFoe = (foe, dir) => {
+    if (!foe || foe.isDead || !foe._fightFoe) return false;
+    const d = new THREE.Vector3(dir?.x ?? 0, 0, dir?.z ?? 0);
+    if (d.lengthSq() < 1e-6) d.set(0, 0, 1);
+    d.normalize();
+    const killed = foe.applyDamage(1);
+    if (killed) foe.applyDirectKnockback({ direction: d, horizSpeed: 7, upVelocity: 3, torqueMag: 60, ragdoll: true });
+    else foe.applyKnockback?.({ direction: d, strength: 2.5 });
+    return killed;
+  };
   // Over: won (all beaten), lost (the player went down — town.onPlayerDown) or dropped (silent:
   // leaving Town). The ones still standing are taken away — where they stood goes to onEnd
   // (`standing`: [{ x, z, champion }]; `ahead`: where the ones not out yet would have come from),
@@ -11054,6 +11073,7 @@ async function initCore(runtimeContext) {
     const W = _townWave;
     if (!W) return null;
     _townWave = null;
+    townCoopWave?.waveEnded(won); // (a shared town's other players are told how it went)
     const killed = W.enemies.filter((e) => e.isDead).length;
     const standing = W.enemies.filter((e) => !e.isDead && e.group?.parent)
       .map((e) => ({ x: e.group.position.x, z: e.group.position.z, champion: !!e._waveChampion }));
@@ -11098,7 +11118,8 @@ async function initCore(runtimeContext) {
         enemy._waveChampion = W.toSpawn === 1 && W.def.champion;
         // (a plain swordsman may go for an ally beside the player instead)
         if (!(enemy instanceof BombThrowerEnemy) && !enemy.wand && !enemy.ranged && !(_psBoss?.enemy === enemy)) {
-          enemy.questTarget = () => town?.allyTargetFor?.(enemy) ?? null;
+          // (…or, in a shared town, for another player nearer it than ours — townCoopWave.js)
+          enemy.questTarget = () => town?.allyTargetFor?.(enemy) ?? townCoopWave?.targetFor(enemy) ?? null;
         }
         W.enemies.push(enemy);
         W.kinds.pop();
@@ -11937,10 +11958,17 @@ async function initCore(runtimeContext) {
     enemy.script = on ? { mode: 'passive' } : null;
     enemy.stationary = on;
   };
+  // Town's arrows' targets in a shared room: the other players, and the bandits of a wave another
+  // player's game runs (townCoopWave.js)
+  const _townShotTargets = () => {
+    const players = townNet.getShotTargets();
+    const foes = townCoopWave?.getShotTargets() ?? _noPvpTargets;
+    return foes.length ? players.concat(foes) : players;
+  };
   // Town's shared room: assignment, the connection, the other players (src/town/townNet.js)
   const TOWN_PVP_BOMB_DAMAGE = 2; // (a battle's BOMB_DAMAGE)
   // (made on first use: the town modules are loaded when Town / Story / the sea start is picked — _loadModeModules)
-  const _makeTownNet = ({ createTownNet }) => {
+  const _makeTownNet = ({ createTownNet, createTownCoopWave }) => {
   townNet = createTownNet({
     scene,
     getMultiplayer: () => multiplayer,
@@ -12003,7 +12031,39 @@ async function initCore(runtimeContext) {
     onAttackPlayer: (info) => town?.onAttackPlayer(info),
     onBounty: (name, coins) => town?.onBounty(name, coins),
     onWorldMessage: (from, data) => town?.handleNet(from, data),
+    onWaveMessage: (from, data) => townCoopWave?.handleMessage(from, data),
   });
+  // A wave fought together: ours sent to the others, theirs drawn and fought here
+  townCoopWave = createTownCoopWave({
+    net: townNet,
+    scene,
+    isTownActive: () => !!town?.isActive(),
+    getWave: () => (_townWave ? {
+      enemies: _townWave.enemies, total: _townWave.total, championName: _townWave.championName,
+      killed: _townWave.enemies.filter((e) => e.isDead).length,
+    } : null),
+    getAllyFighters: () => town?.allyFighters() ?? [],
+    getLocalPlayerModel: () => playerModel,
+    isLocalDead: () => playerDead,
+    // (another player's blow on one of our wave's bandits — as an ally's, the town ctx's allyStrike)
+    strikeFoe: (foe, dir) => _townStrikeFoe(foe, dir),
+    setRemotePose: matchCtx.setRemotePose,
+    getRemoteModel: (id) => otherPlayers[id]?.model || null,
+    removeRemoteModel: (id) => removeRemotePlayer(id, 'wave-over'),
+    createSwordMesh: duelCtx.createSwordMesh,
+    // (a bandit of another player's wave: its blow on us — no crime, nobody's)
+    applyHit: (dmg, dir) => { if (town?.isActive() && !playerDead) duelCtx.applyHit(dmg, dir); },
+    blockFlash: () => window._pswShowBlockFlash?.('player'),
+    showBanner: (title, sub, ms) => _showWorldBanner(title, sub, ms),
+    feedLine: (text) => town?.feedLine?.(text),
+    setNetAllyFighter: (id, on) => town?.setNetAllyFighter(id, on),
+    playerName: (pid) => townNet.playerName(pid),
+  });
+  // (dev console — townCoopWave.debug(): the waves others run that we're drawing)
+  runtimeContext.systems.townNet = townNet;
+  runtimeContext.systems.townCoopWave = townCoopWave;
+  window.townNet = townNet;
+  window.townCoopWave = townCoopWave;
   };
   // (Town's canoe and the sea start's) m of water over the map's ground (0: dry land; out past the map's ground: deep)
   const _waterDepthAt = (x, z) => {
@@ -12452,6 +12512,8 @@ async function initCore(runtimeContext) {
     domElement: renderer.domElement,
     getPlayerPosition: () => playerModel.position,
     getPlayerYaw: () => playerModel?.rotation.y ?? 0, // (the way the body faces — allies stand beside it, townAllies.js)
+    // The bandits of a wave another player's game runs within `range` m (feet) — townMode threats
+    waveThreats: (range) => townCoopWave?.threats(range) ?? [],
     // (the market's shop camera frames a counter from where the player stands)
     setPlayerHidden: (hidden) => { playerModel.visible = !hidden; },
     getPlayerName: () => playerName || 'friend',
@@ -12633,16 +12695,7 @@ async function initCore(runtimeContext) {
     },
     // A Town ally's sword (the hired pirates — townAllies.js): a blow on `foe` (one of fightFoes)
     // from `dir` ({ x, z } — the way it was struck); true if it killed it
-    allyStrike: (foe, dir) => {
-      if (!foe || foe.isDead || !foe._fightFoe) return false;
-      const d = new THREE.Vector3(dir?.x ?? 0, 0, dir?.z ?? 0);
-      if (d.lengthSq() < 1e-6) d.set(0, 0, 1);
-      d.normalize();
-      const killed = foe.applyDamage(1);
-      if (killed) foe.applyDirectKnockback({ direction: d, horizSpeed: 7, upVelocity: 3, torqueMag: 60, ragdoll: true });
-      else foe.applyKnockback({ direction: d, strength: 2.5 });
-      return killed;
-    },
+    allyStrike: (foe, dir) => _townStrikeFoe(foe, dir),
     // A Town ally casting (the wizard beside the player — townAllies.js): a wand blast from
     // `origin` ({ x, y, z }) along `dir` ({ x, z }) that only hits fight foes (side 'ally')
     castAllySpell: (origin, dir) => {
@@ -15088,6 +15141,7 @@ async function initCore(runtimeContext) {
     devRoam?.update();
     matchMode?.update(frameDelta);
     townNet?.update();
+    townCoopWave?.update();
     if (multiplayer && _netRecipients().length && now - lastPresenceSend >= presenceSendIntervalMs) {
       const payload = {
         type: "presence",
@@ -15361,7 +15415,7 @@ async function initCore(runtimeContext) {
       multiplayer,
       // (Town: the townsfolk near the player too)
       hordeEnemies: town?.isActive() ? [...hordeEnemies, ...town.getWeaponTargets()] : hordeEnemies,
-      pvpTargets: matchMode?.getShotTargets() ?? (townNet?.isOn() && town?.isActive() ? townNet.getShotTargets() : null),
+      pvpTargets: matchMode?.getShotTargets() ?? (townNet?.isOn() && town?.isActive() ? _townShotTargets() : null),
       pvpAlsoEnemies: !!(townNet?.isOn() && town?.isActive()),
       localTarget: _attacksHeld() ? null : _pembertonShotTarget
     });
