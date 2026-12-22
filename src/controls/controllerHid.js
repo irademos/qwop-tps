@@ -1,6 +1,6 @@
 // Switch controller ids + the browser's WebHID device picker — tiny, so the main chunk can open
 // the picker straight from a click (it needs the click's user gesture) before the controller code
-// itself (gameController.js, loaded on first use) is in. Used by gameController.js and swordPick.js.
+// itself (gameController.js, loaded on first use) is in. Used by gameController.js and bootstrapGameApp.js.
 
 export const NINTENDO_VID = 0x057e;
 export const PID_JOYCON_L = 0x2006;

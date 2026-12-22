@@ -1,10 +1,7 @@
-// The "move your phone" hint: when a gyro item (sword, wand, rod, oar, shield) or a ride
-// steered by the phone's lean (broom, cart, canoe) is out and the phone has stayed still for
-// a while, a little arm holding a phone shows how to move it — swinging, casting, tilting or
-// turning — with a line of text under it. Moving the phone puts it away; after the player has
-// done that HINT_MOVES_TO_STOP times it never shows again (localStorage HINT_STORE_KEY) —
-// except in the tutorial, where it always may. The first time each item / ride is out it shows
-// straight away, still phone or not, whatever that count (SEEN_STORE_KEY).
+// The "move your phone" hint: the first time a gyro item (sword, wand, rod, oar, shield) or a
+// ride steered by the phone's lean (broom, cart) is out, a little arm holding a phone shows how
+// to move it — swinging, casting, tilting or turning — with a line of text under it, until the
+// phone's moved. Once per item / ride, ever (localStorage SEEN_STORE_KEY).
 //
 // Like the Endless character chooser (src/endless/characterChooser.js) it is its own little
 // scene, drawn with the game's renderer into the rect of a DOM element (`.gyro-hint-stage`)
@@ -14,8 +11,8 @@
 // The motions are procedural: the arm turns about its shoulder, the elbow and wrist bend.
 //
 // createGyroHint({ renderer })
-//   → { update(dt, { wanted, kind, item, pose, tutorial }), render(), hide(), reset(), debug() }
-//   item: what's out — 'sword' | 'wand' | 'rod' | 'oar' | 'shield' | 'broom' | 'cart' (first-time hints)
+//   → { update(dt, { wanted, kind, item, pose }), render(), hide(), reset(), debug() }
+//   item: what's out — 'sword' | 'wand' | 'rod' | 'oar' | 'shield' | 'broom' | 'cart' (each shown once)
 //   kind: 'swing' | 'wand' | 'cast' | 'tilt' | 'aim'; pose: the phone's orientation (a
 //   THREE.Quaternion — any frame, only its changes count) or null
 import * as THREE from 'three';
@@ -24,17 +21,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 export const HINT_ARM_URL = '/assets/props/hint_arm.glb';
 export const HINT_PHONE_URL = '/assets/props/hint_phone.glb';
 
-const STILL_S = 4;              // the phone this still this long → the hint
-const TUTORIAL_STILL_S = 2.5;
-const STILL_DEG = 6;            // turning less than this counts as still
-const MOVED_DEG = 22;           // while it shows: turned this far from where it was → moved
-const HINT_MOVES_TO_STOP = 3;   // moved this many times with it up → never again
-const HINT_STORE_KEY = 'sq:gyroHintMoves';
-// The first time each item / ride is out with a gyro (whatever the count above), the hint
-// shows FIRST_DELAY_S after it comes out, still or not, until the phone's moved; items that
-// have had theirs: localStorage SEEN_STORE_KEY
-const FIRST_DELAY_S = 0.8;
-const SEEN_STORE_KEY = 'sq:gyroHintSeen';
+const MOVED_DEG = 22;           // turned this far from where it was when the hint came up → away
+const FIRST_DELAY_S = 0.8;      // shown this long after the item comes out
+const SEEN_AFTER_S = 1;         // up this long = seen (a menu cutting it off sooner doesn't count)
+const SEEN_STORE_KEY = 'sq:gyroHintSeen'; // the items that have had theirs
 const FADE_RATE = 6;            // 1/s, in and out
 
 const TEXT = {
@@ -77,13 +67,6 @@ function radialTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
-
-const readMoves = () => {
-  try { return Number(localStorage.getItem(HINT_STORE_KEY)) || 0; } catch { return 0; }
-};
-const writeMoves = (n) => {
-  try { localStorage.setItem(HINT_STORE_KEY, String(n)); } catch { /* private mode */ }
-};
 
 const readSeen = () => {
   try { return new Set(JSON.parse(localStorage.getItem(SEEN_STORE_KEY) || '[]')); } catch { return new Set(); }
@@ -179,18 +162,14 @@ export function createGyroHint({ renderer }) {
   };
 
   // ── State
-  let moves = readMoves();
   let shown = false;
   let fade = 0;
   let kind = 'swing';
   let t = 0;
-  let stillT = 0;
-  const ref = new THREE.Quaternion();
-  let hasRef = false;
+  const ref = new THREE.Quaternion(); // the phone when the hint came up
   const seen = readSeen();
   let item = null;        // what's out now ('sword', 'rod', 'broom'…), how long it's been out
   let itemT = 0;
-  let firstItem = null;   // showing for that item's first time
   let forced = false;   // shown from the dev console (debug().show) until hide()
 
   const setShown = (on) => {
@@ -207,7 +186,6 @@ export function createGyroHint({ renderer }) {
   // Arm-frame axes (in the arm's rest frame: +X along it, +Y the screen's way, +Z across)
   const turn = (axis, angle) => _q2.setFromAxisAngle(_ax.copy(axis).normalize(), angle);
 
-  // Pose the arm for the loop time t (s)
   // Pose the arm for the loop time t (s). The arm's own frame: +X along it, +Y the screen's
   // way (toward the camera), +Z across — `turn(Y, a)` sweeps the phone across the view,
   // `turn(Z, a)` tips it toward / away from the camera. `world` turns about the view's axes.
@@ -260,59 +238,37 @@ export function createGyroHint({ renderer }) {
       .multiply(_q.setFromAxisAngle(Y, wristRoll));
   };
 
-  const update = (dt, { wanted = false, kind: k = 'swing', item: it = null, pose: devicePose = null, tutorial = false } = {}) => {
-    const can = wanted && !!devicePose;
-    const allowed = can && (tutorial || moves < HINT_MOVES_TO_STOP);
+  const markSeen = () => {
+    if (!item || seen.has(item)) return;
+    seen.add(item);
+    writeSeen(seen);
+  };
+
+  const update = (dt, { wanted = false, kind: k = 'swing', item: it = null, pose: devicePose = null } = {}) => {
     // What's out, and for how long
-    const nowItem = can ? it : null;
+    const nowItem = wanted && devicePose ? it : null;
     if (nowItem !== item) {
       item = nowItem;
       itemT = 0;
-      // (a first-time hint is for the item it came up for)
-      if (shown && firstItem && firstItem !== item) { setShown(false); firstItem = null; }
+      if (shown && !forced) setShown(false); // (the hint is for the item it came up for)
     } else if (item) {
       itemT += dt;
     }
-    const firstTime = !!item && !seen.has(item);
-    // (≈ 24 KB: fetched as soon as a gyro item's out, so a first-time hint isn't kept waiting)
-    if (can) load();
     if (forced) {
       // (left as it is)
-    } else if (!can || (!allowed && !firstItem && !firstTime)) {
-      hasRef = false;
-      stillT = 0;
-      firstItem = null;
-      if (shown) setShown(false);
-    } else {
-      if (!hasRef) { ref.copy(devicePose); hasRef = true; stillT = 0; }
-      const deg = THREE.MathUtils.radToDeg(ref.angleTo(devicePose));
-      if (shown) {
-        if (deg > MOVED_DEG) {
-          setShown(false);
-          if (firstItem) { seen.add(firstItem); writeSeen(seen); firstItem = null; }
-          else if (!tutorial) { moves += 1; writeMoves(moves); }
-          ref.copy(devicePose);
-          stillT = 0;
-        }
-      } else if (firstTime && itemT >= FIRST_DELAY_S && (bones || failed)) {
-        // Its first time out: show it now, from where the phone is
-        kind = k;
-        firstItem = item;
-        ref.copy(devicePose);
-        stillT = 0;
-        setShown(true);
-      } else if (!allowed) {
-        stillT = 0;
-      } else if (deg > STILL_DEG) {
-        ref.copy(devicePose);
-        stillT = 0;
-      } else {
-        stillT += dt;
-        const need = tutorial ? TUTORIAL_STILL_S : STILL_S;
-        if (stillT > need * 0.5) load();
-        if (stillT >= need && (bones || failed)) { kind = k; setShown(true); }
+    } else if (shown) {
+      if (t >= SEEN_AFTER_S) markSeen();
+      if (THREE.MathUtils.radToDeg(ref.angleTo(devicePose)) > MOVED_DEG) {
+        markSeen();
+        setShown(false);
       }
-      if (shown && k !== kind) { kind = k; t = 0; }
+    } else if (item && !seen.has(item)) {
+      load(); // (≈ 24 KB: fetched as soon as it's wanted, so the hint isn't kept waiting)
+      if (itemT >= FIRST_DELAY_S && (bones || failed)) {
+        kind = k;
+        ref.copy(devicePose);
+        setShown(true);
+      }
     }
     fade += ((shown ? 1 : 0) - fade) * Math.min(1, dt * FADE_RATE);
     if (!shown && fade < 0.01) fade = 0;
@@ -360,11 +316,8 @@ export function createGyroHint({ renderer }) {
 
   const hide = () => {
     forced = false;
-    firstItem = null;
     if (shown) setShown(false);
     fade = 0;
-    hasRef = false;
-    stillT = 0;
     root.style.display = 'none';
   };
   hide();
@@ -373,11 +326,10 @@ export function createGyroHint({ renderer }) {
     update,
     render,
     hide,
-    // Forget the "moved it N times" count (dev console)
-    // Forget which items have had their first-time hint too
-    reset: () => { moves = 0; writeMoves(0); seen.clear(); writeSeen(seen); },
+    // Forget which items have had their hint (dev console)
+    reset: () => { seen.clear(); writeSeen(seen); },
     debug: () => ({
-      moves, shown, fade, stillT, kind, loaded: !!bones, failed, item, firstItem, seen: [...seen],
+      shown, fade, kind, loaded: !!bones, failed, item, seen: [...seen],
       // Show it now with a kind, for a look (dev console: gyroHint.debug().show('cast'))
       show: async (k = 'swing') => { await load(); kind = k; forced = true; setShown(true); },
       setTime: (s) => { t = s; pose(); },

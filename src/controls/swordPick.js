@@ -3,16 +3,11 @@
 // before the game's own popup code is in (that's set up in bootstrapGameApp once Rapier and the
 // weapons have loaded), so this small part runs from the very start:
 //   - showSwordPickWhileLoading() (from showModeLoading): the popup over the loading circle when
-//     no sword is connected and nothing's been chosen yet this page load — the circle's spinner
-//     goes behind it and a small "Loading…" shows in the card (CSS: body:has(#mode-loading…)).
-//   - A button pressed before the game's handlers are in: the gesture-bound part is done at once
-//     (the gyro permission and full screen for Use This Device, the browser's device picker for
-//     Connect Controller — none of those can wait for the load), the button gets a ✓ and the rest
-//     greys out (.is-pending), and the game finishes it once it's ready (takePendingSwordPick).
-//   - Play without phone just closes it, whenever.
-// bootstrapGameApp sets swordPick.connected / swordPick.show and swordPick.ready.
-import { gameControllerHidSupported, requestHidDevices } from './controllerHid.js';
-
+//     no sword is connected and nothing's been chosen yet this page load. While the circle's up
+//     it's only the phone's QR code (no buttons), once there is one (`.no-link` until then: just
+//     the circle); when loading's done the QR code goes and the usual choices show — all CSS
+//     (body:has(#mode-loading…) in styles.css).
+// bootstrapGameApp sets swordPick.connected / swordPick.show.
 // Under browser automation (navigator.webdriver) or with ?noPhonePopup the popup never comes up
 // by itself (it would cover the screenshots); ?phonePopup brings it back for a test of the popup
 const _params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
@@ -24,18 +19,12 @@ export const isTouchScreen = () => !!window.matchMedia?.('(pointer: coarse)').ma
 export const swordPick = {
   decided: false,          // one of the popup's choices taken this page load
   shown: false,            // put up by itself (while loading, or the game's own automatic popup)
-  ready: false,            // the game's own handlers are in
-  pending: null,           // a pick made before then: { kind, permission?, hid? }
   connected: () => false,  // (the game: a real sword / controller connected)
   show: null,              // (the game: put the popup up properly — its QR code, its texts)
 };
 
-const BTN_KIND = {
-  'phone-sword-connect-phone': 'phone',
-  'phone-sword-use-this-device': 'use',
-  'phone-sword-connect-controller': 'controller',
-  'phone-sword-qr-dismiss': 'dismiss',
-};
+const CHOICE_BTNS = '#phone-sword-connect-phone, #phone-sword-use-this-device, '
+  + '#phone-sword-connect-controller, #phone-sword-qr-dismiss';
 export const SWORD_PICK_CHOICE_DESC = () => (isTouchScreen()
   ? 'Swing this phone as your sword, or connect another device.'
   : 'Connect your phone and swing it as your sword.');
@@ -80,29 +69,8 @@ export function installSwordPick() {
     useBtn.classList.add('phone-sword-qr-primary');
     connectBtn.parentElement.insertBefore(useBtn, connectBtn);
   }
-  // (capture: before the buttons' own handlers — which aren't there yet while the game loads)
   modal.addEventListener('click', (e) => {
-    const btn = e.target.closest?.('button');
-    const kind = btn && BTN_KIND[btn.id];
-    if (!kind) return;
-    if (swordPick.ready) { swordPick.decided = true; return; } // (the game's handlers take it)
-    e.stopImmediatePropagation();
-    e.preventDefault();
-    if (swordPick.pending) return;
-    swordPick.decided = true;
-    if (kind === 'dismiss') { modal.classList.add('hidden'); return; }
-    const p = { kind };
-    if (kind === 'use') {
-      // (now, while the tap still counts — iOS asks for the gyro, full screen needs it too)
-      if (isTouchScreen()) lockLocalDeviceScreen();
-      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-        p.permission = DeviceOrientationEvent.requestPermission().catch(() => 'error');
-      }
-    }
-    if (kind === 'controller' && gameControllerHidSupported()) p.hid = requestHidDevices().catch(() => []);
-    swordPick.pending = p;
-    btn.classList.add('is-picked');
-    modal.classList.add('is-pending');
+    if (e.target.closest?.(CHOICE_BTNS)) swordPick.decided = true;
   }, true);
 }
 
@@ -113,19 +81,7 @@ export function showSwordPickWhileLoading() {
   if (!modal || !SWORD_PICK_AUTO_POPUP || swordPick.decided || swordPick.shown) return;
   if (swordPick.connected() || _hidRemembered || _padSeen()) return;
   swordPick.shown = true;
-  if (swordPick.ready && swordPick.show) { swordPick.show(); return; }
-  modal.classList.remove('qr-open');
-  const desc = modal.querySelector('.phone-sword-qr-desc');
-  if (desc) desc.textContent = SWORD_PICK_CHOICE_DESC();
+  if (swordPick.show) { swordPick.show(); return; }
+  // (the game isn't in yet: no QR code — it stays unseen behind the circle until show())
   modal.classList.remove('hidden');
-}
-
-// The game's handlers are in: the pick made before them (null if none), for the game to finish
-export function takePendingSwordPick() {
-  const p = swordPick.pending;
-  swordPick.pending = null;
-  const modal = modalEl();
-  modal?.classList.remove('is-pending');
-  modal?.querySelectorAll('.is-picked').forEach((b) => b.classList.remove('is-picked'));
-  return p;
 }

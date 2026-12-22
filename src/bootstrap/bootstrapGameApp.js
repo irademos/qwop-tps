@@ -58,7 +58,7 @@ import { appContext, setContextValue } from '../core/appContext.js';
 import { exposeDebugGlobals } from '../core/exposeDebugGlobals.js';
 import { keepScreenAwake } from '../core/wakeLock.js';
 import { createUiNav } from '../controls/uiNav.js';
-import { SWORD_PICK_AUTO_POPUP, SWORD_PICK_CHOICE_DESC, installSwordPick, lockLocalDeviceScreen, showSwordPickWhileLoading, swordPick, takePendingSwordPick } from '../controls/swordPick.js';
+import { SWORD_PICK_AUTO_POPUP, SWORD_PICK_CHOICE_DESC, installSwordPick, lockLocalDeviceScreen, showSwordPickWhileLoading, swordPick } from '../controls/swordPick.js';
 import { requestHidDevices } from '../controls/controllerHid.js';
 import { EnemyPlayer, swingCrossesBlade, PLAYER_BLOCK_MIN_ANGLE_DEG } from '../characters/EnemyPlayer.js';
 import { BombThrowerEnemy, BOMB_DEFLECT_SPEED, BOMB_GRAVITY, BOMB_SPEED, computeBombLobVelocity } from '../characters/BombThrowerEnemy.js';
@@ -352,8 +352,8 @@ const PERFORMANCE_PROFILE_CAPS = {
 
 // The loading circle (#mode-loading in index.html): up from a mode's pick on the start screen
 // until it has started (its map and lazy code in — the mode handler in bootstrapGameApp). With
-// no sword connected and nothing chosen yet, the phone / controller choices come up over it
-// (swordPick.js — usable while it loads)
+// no sword connected and nothing chosen yet, the phone's QR code comes up over it, and the
+// phone / controller choices once it's gone (swordPick.js)
 const _modeLoadingEl = () => document.getElementById('mode-loading');
 function showModeLoading() {
   const el = _modeLoadingEl();
@@ -7675,6 +7675,8 @@ async function initCore(runtimeContext) {
   const showPhoneSwordQr = async (peerId, open = _phoneSwordQrOpen) => {
     _phoneSwordQrShownAt = Date.now();
     _setPhoneSwordQrOpen(open);
+    // (no QR code: nothing to show over the loading circle — styles.css)
+    phoneSwordQrModal.classList.toggle('no-link', !peerId);
     if (!peerId) {
       _phoneSwordQrNoLink = true;
       phoneSwordQrCanvas.style.display = 'none';
@@ -7814,20 +7816,18 @@ async function initCore(runtimeContext) {
   }, true);
 
   // "Use This Device" — pipe the current device's own gyroscope into phoneSwordGyro.
-  // early: picked while the game was still loading (swordPick.js) — the full screen and the gyro
-  // permission were asked for then, from the tap ({ permission } — its promise, on iOS)
   let _localGyroHandler = null;
-  const _useThisDevice = async (early = null) => {
+  const _useThisDevice = async () => {
     if (typeof DeviceOrientationEvent === 'undefined') {
       alert('Gyroscope not available on this device.');
       return;
     }
     // (before anything is awaited, while the tap still counts as one — full screen needs it)
-    if (!early && window.matchMedia?.('(pointer: coarse)').matches) _lockLocalDeviceScreen();
+    if (window.matchMedia?.('(pointer: coarse)').matches) _lockLocalDeviceScreen();
     // iOS 13+ requires explicit permission from a user gesture
     if (typeof DeviceOrientationEvent.requestPermission === 'function') {
       try {
-        const perm = await (early?.permission ?? DeviceOrientationEvent.requestPermission());
+        const perm = await DeviceOrientationEvent.requestPermission();
         if (perm !== 'granted') { alert('Gyroscope permission denied.'); return; }
       } catch (e) {
         alert('Could not request gyroscope permission: ' + e.message);
@@ -8658,6 +8658,7 @@ async function initCore(runtimeContext) {
             if (isNew && phoneSwordConnectCalib) {
               // "Hold it straight up" — Okay with A (the interact action presses it)
               if (_controllerCalibDesc) _controllerCalibDesc.innerHTML = 'Hold the controller straight up, buttons facing you, and press <strong>A</strong>.';
+              phoneSwordConnectCalib.classList.add('for-controller');
               phoneSwordQrModal?.classList.add('hidden');
               phoneSwordConnectCalib.classList.remove('hidden');
             }
@@ -8728,6 +8729,7 @@ async function initCore(runtimeContext) {
     }
     // (the calibration popup reads "phone" again once the phone / this device is the sword)
     if (_controllerCalibDesc && !_gameControllerOwnsGyro()) _controllerCalibDesc.innerHTML = _controllerCalibDescPhone;
+    phoneSwordConnectCalib?.classList.toggle('for-controller', _gameControllerOwnsGyro());
     // A controller just came (any kind, motion or not): the connect popup's done its job — one
     // with motion brings up the calibration popup instead (gyroAttached); one without plays with
     // L / L1 + the right stick, nothing to calibrate
@@ -8740,27 +8742,14 @@ async function initCore(runtimeContext) {
   _controllerBtn?.addEventListener('click', () => { void _connectGameController(); });
   _controllerPairBtn?.addEventListener('click', () => { void _connectGameController(); });
 
-  // The popup's own handlers are all in now: a choice made in it while the game was still loading
-  // (swordPick.js — a ✓ on it, the rest greyed) is finished here; a popup put up then gets its
-  // proper texts / QR code. From now on it's shown over the loading circle through these.
+  // The popup's own handlers are all in now: one put up while the game was still loading
+  // (swordPick.js) gets its proper texts / QR code. From now on it's shown through these.
   swordPick.connected = () => _realSwordConnected() || !!_gameController?.describe().length;
   swordPick.show = () => {
     _phoneSwordQrAutoShown = true;
     void showPhoneSwordQr(_phoneSwordPeerId, false);
   };
-  swordPick.ready = true;
-  {
-    const early = takePendingSwordPick();
-    if (early?.kind === 'phone') void showPhoneSwordQr(_phoneSwordPeerId, true);
-    else if (early?.kind === 'use') void _useThisDevice(early);
-    else if (early?.kind === 'controller') {
-      if (early.hid) void _loadGameController().then(async (gc) => gc.addDevices(await early.hid));
-      else void _connectGameController(); // (no WebHID: it says so)
-    } else if (swordPick.shown && !phoneSwordQrModal.classList.contains('hidden')) {
-      _phoneSwordQrAutoShown = true;
-      void showPhoneSwordQr(_phoneSwordPeerId, false);
-    }
-  }
+  if (swordPick.shown && !phoneSwordQrModal.classList.contains('hidden')) swordPick.show();
   // Use This Device: touch and hold the player on screen → the calibration popup (hold the phone
   // straight up, Okay). Held still LONG_PRESS_CALIB_MS within LONG_PRESS_CALIB_SLOP_PX, on the
   // player's screen box (feet to head, projected).
@@ -8884,6 +8873,7 @@ async function initCore(runtimeContext) {
       clearTimeout(_autoConnectTimer);
       phoneSwordQrStatus.textContent = 'Phone connected!';
       phoneSwordQrStatus.classList.add('connected');
+      _setPhoneSwordQrOpen(true); // (the status line's in the QR part: seen even if loading just ended)
 
       // Auto-dismiss QR modal after short delay, then show calibration popup
       setTimeout(() => {
@@ -13519,13 +13509,13 @@ async function initCore(runtimeContext) {
   };
 
   // ── The "move your phone" hint (src/controls/gyroHint.js): a gyro item (sword / wand / rod /
-  // oar / shield) or a ride steered by the phone's lean (broom, cart) out, the phone (or this
-  // device, with Use This Device) still for a while, or an item / ride out for its first time → an arm moving a phone shows how. Not over menus,
+  // oar / shield) or a ride steered by the phone's lean (broom, cart) out for its first time,
+  // with a phone (or Use This Device) → an arm moving a phone shows how, once. Not over menus,
   // lobbies, talks or the calibration popup; drawn after the world (the game loop).
   const gyroHint = createGyroHint({ renderer });
   window.gyroHint = gyroHint;
   const _gyroHintPose = new THREE.Quaternion();
-  // What's out that the gyro works: { kind (the motion), item (first-time hints) } or null
+  // What's out that the gyro works: { kind (the motion), item (each hinted once) } or null
   const _gyroHintKind = () => {
     const id = _heldWeaponId();
     if (id === OAR_ITEM_ID) return { kind: 'tilt', item: 'oar' };
@@ -13555,7 +13545,6 @@ async function initCore(runtimeContext) {
       kind: what?.kind || 'swing',
       item: what?.item || null,
       pose: what ? _gyroHintPose : null,
-      tutorial: _tutorialRunning(),
     });
     gyroHint.render();
   };
@@ -15523,7 +15512,7 @@ async function initNetworkingAndPersistence(runtimeContext) {
 }
 
 export async function bootstrapGameApp() {
-  installSwordPick(); // (the sword choice popup usable while the game loads — swordPick.js)
+  installSwordPick(); // (the phone's QR code while the game loads — swordPick.js)
   appContext.settings.startupPhases = [];
   keepScreenAwake(); // phones (also "Use This Device" as the sword) shouldn't dim / sleep mid-game
 

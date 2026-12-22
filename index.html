@@ -125,9 +125,9 @@
   </div>
 
   <!-- Phone Sword: QR code modal shown on game start -->
-  <div id="phone-sword-qr-modal" class="phone-sword-qr-modal hidden">
+  <div id="phone-sword-qr-modal" class="phone-sword-qr-modal no-link hidden">
     <div class="phone-sword-qr-inner">
-      <!-- (shown while a picked mode loads — the popup sits over the loading circle: swordPick.js) -->
+      <!-- (while a picked mode loads: only "Loading…", the title and the QR code — swordPick.js, styles.css) -->
       <div class="sword-pick-loading" aria-hidden="true"><span class="sword-pick-loading-spinner"></span>Loading…</div>
       <div class="phone-sword-qr-title">Phone Sword</div>
       <p class="phone-sword-qr-desc">Use your phone's gyroscope as the sword</p>
@@ -187,6 +187,7 @@
     <div class="phone-sword-calib-inner">
       <div class="sword-pick-loading" aria-hidden="true"><span class="sword-pick-loading-spinner"></span>Loading…</div>
       <div class="phone-sword-calib-title">Calibrate Sword</div>
+      <img class="phone-sword-calib-hand" src="/assets/ui/calibrate_hand.webp" width="200" height="200" alt="">
       <p class="phone-sword-calib-desc">Point the phone straight up and click <strong>Okay</strong>.</p>
       <button id="phone-sword-connect-calib-ok" class="phone-sword-calib-set">Okay</button>
       <!-- (one Joy-Con connected without its partner: add it — bootstrapGameApp.js _refreshControllerUi) -->
@@ -198,6 +199,7 @@
   <div id="phone-sword-calib-modal" class="phone-sword-calib-modal hidden">
     <div class="phone-sword-calib-inner">
       <div class="phone-sword-calib-title">Calibrate Sword</div>
+      <img class="phone-sword-calib-hand" src="/assets/ui/calibrate_hand.webp" width="200" height="200" alt="">
       <p class="phone-sword-calib-desc">Hold your phone in the position that should be the sword's resting position, then tap <strong>Set Neutral</strong>.</p>
       <div class="phone-sword-calib-live" id="phone-sword-calib-live">
         <span id="phone-sword-calib-alpha">α —</span>
