@@ -542,8 +542,7 @@ export function createGameController(ctx) {
     }
     return addDevices(picked);
   };
-  // Devices picked in the browser's picker before this was loaded (a click while the game was
-  // still loading — swordPick.js / _connectGameController): opened like the ones picked here
+  // Devices picked in the browser's picker before this was loaded (_connectGameController): opened like the ones picked here
   const addDevices = async (picked) => {
     if (!picked?.length) return { ok: false, reason: 'cancelled' };
     for (const d of picked) await addHid(d);

@@ -2697,6 +2697,17 @@ body.settings-open #inventory-button {
   animation: ui-panel-in 0.28s var(--ease);
 }
 
+/* The hand holding a phone straight up (the "move your phone" hint's models, rendered) */
+.phone-sword-calib-hand {
+  width: 150px;
+  height: 150px;
+  object-fit: contain;
+}
+.for-controller .phone-sword-calib-hand { display: none; }
+@media (max-height: 560px) {
+  .phone-sword-calib-hand { width: 96px; height: 96px; }
+}
+
 .phone-sword-calib-live {
   background: var(--surface-input);
   border: 1px solid var(--border);
@@ -5984,7 +5995,7 @@ body:has(#mode-loading:not(.hidden)) #phone-sword-connect-calib {
   z-index: 9500;
   background: none;
 }
-body:has(#phone-sword-qr-modal:not(.hidden)) .mode-loading-spinner,
+body:has(#phone-sword-qr-modal:not(.hidden, .no-link)) .mode-loading-spinner,
 body:has(#phone-sword-connect-calib:not(.hidden)) .mode-loading-spinner { visibility: hidden; }
 .sword-pick-loading {
   display: none;
@@ -6006,17 +6017,12 @@ body:has(#mode-loading:not(.hidden)) .sword-pick-loading { display: inline-flex;
   border-top-color: var(--accent);
   animation: mode-loading-spin 0.9s linear infinite;
 }
-/* A choice taken before the game could act on it (still loading): ✓ on it, the rest greyed until
-   it's done — or the game's own short wait after Use This Device */
-.phone-sword-qr-modal.is-pending button {
-  opacity: 0.42;
-  pointer-events: none;
-  filter: grayscale(0.7);
-}
-.phone-sword-qr-modal button.is-picked {
-  opacity: 1;
-  filter: none;
-}
+/* …and the connect popup is only the phone's QR code: no buttons, and nothing at all (the big
+   spinner stays) until there's a code. Loading done, it's back to the usual choices */
+body:has(#mode-loading:not(.hidden)) #phone-sword-qr-modal.no-link { display: none; }
+body:has(#mode-loading:not(.hidden)) #phone-sword-qr-modal .phone-sword-qr-connect { display: flex; }
+body:has(#mode-loading:not(.hidden)) #phone-sword-qr-modal :is(button, .phone-sword-qr-choices, .phone-sword-qr-desc, .phone-sword-qr-url) { display: none; }
+/* Use This Device taken: ✓ on it for a moment before the calibration popup */
 .phone-sword-qr-modal button.is-picked::before {
   content: '✓';
   margin-right: 8px;
