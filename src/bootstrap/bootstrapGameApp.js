@@ -7617,16 +7617,26 @@ async function initCore(runtimeContext) {
 
   // Town's dive (src/town/townDive.js): the phone's turn / tip since its pose at the last reset,
   // the same quaternion math as the gun / shield aim above — { yaw (+ left), pitch (+ up), roll
-  // (+ leaned left, about the way it points) } or null (no gyro)
+  // (+ leaned left, about the way it points) } or null (no gyro). reset: true = the pose now is the
+  // rest; 'keepYaw' = the same but for its turn — a phone held turned left still reads turned left,
+  // and "forward" stays where it was (DIVE_KEEP_YAW_MAX at most: past that they've turned round)
+  const DIVE_KEEP_YAW_MAX = THREE.MathUtils.degToRad(60);
   const _diveGyro = { neutralQ: new THREE.Quaternion(), earthToGameQ: new THREE.Quaternion(), set: false };
   const _diveGyroLeft = new THREE.Vector3();
   const _readDiveGyro = (reset) => {
+    const keepYaw = reset === 'keepYaw' && _diveGyro.set
+      ? THREE.MathUtils.clamp(_readDiveGyro(false)?.yaw ?? 0, -DIVE_KEEP_YAW_MAX, DIVE_KEEP_YAW_MAX) : 0;
     const g = window.phoneSwordGyro;
     if (!g?.connected || !Number.isFinite(g.beta) || !Number.isFinite(g.gamma)) { _diveGyro.set = false; return null; }
     _pswDeviceQuat(Number.isFinite(g.alpha) ? g.alpha : 0, g.beta, g.gamma, _weaponAimDevQ);
     if (reset || !_diveGyro.set) {
       _diveGyro.set = true;
       _diveGyro.neutralQ.copy(_weaponAimDevQ);
+      if (keepYaw) {
+        // N = E⁻¹ · Ry(−yaw) · E · D (E: the old rest's frame) — the pose now, turned back to forward
+        _weaponAimTmpQ.setFromAxisAngle(_PSW_UP, -keepYaw).multiply(_diveGyro.earthToGameQ);
+        _diveGyro.neutralQ.premultiply(_weaponAimTmpQ.premultiply(_weaponAimRelQ.copy(_diveGyro.earthToGameQ).invert()));
+      }
       _pswEarthToGame(_diveGyro.neutralQ, _diveGyro.earthToGameQ);
     }
     const R = _weaponAimRelQ.copy(_weaponAimDevQ).multiply(_weaponAimTmpQ.copy(_diveGyro.neutralQ).invert());
@@ -11268,6 +11278,7 @@ async function initCore(runtimeContext) {
   const TOWN_AIM_RANGE = 12;          // m
   const TOWN_AIM_MANUAL_MS = 2500;    // ms turning by hand pauses it
   const RESTAURANT_CAM_TURN = 2.4;    // 1/s — the camera turning to the restaurant table the player's nearest
+  const RESTAURANT_CAM_JOB_MAX = 2.6; // rad/s at most, turning across the room to the diner / the counter while serving
   let _restCamLastYaw = null;         // (its yaw after the last frame: turned by hand since → leave it be…
   let _restCamSkipKey = null;         // …till another table's the nearest)
   const TOWN_AIM_SWITCH_CLOSER = 2.5; // m another threat must be closer to take over
@@ -14699,8 +14710,8 @@ async function initCore(runtimeContext) {
     }
 
     // ── Town, in the restaurant: the camera eases round to the table the player's nearest (the
-    // back tables, the eating tables — like the Showdown village's stations); turning it by hand
-    // leaves it be till another table's the nearest ──
+    // back tables, the eating tables — like the Showdown village's stations), serving, to who wants
+    // the dish in hand / the counter; turning it by hand leaves it be till that changes ──
     const _restFocus = !_townTalker && !_fishCamTurn && town?.isActive() && playerControls && !playerDead ? town.restaurantFocus?.() : null;
     if (_restFocus) {
       if (_restCamLastYaw !== null && Math.abs(wrapDeltaRad(playerControls.yaw - _restCamLastYaw)) > 0.01) _restCamSkipKey = _restFocus.key;
@@ -14710,7 +14721,9 @@ async function initCore(runtimeContext) {
         const _dx = _restFocus.at.x - _pp.x;
         const _dz = _restFocus.at.z - _pp.z;
         if (Math.hypot(_dx, _dz) > 0.3) {
-          playerControls.yaw += wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
+          const _turn = wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
+          const _most = _restFocus.job ? RESTAURANT_CAM_JOB_MAX * frameDelta : Infinity;
+          playerControls.yaw += THREE.MathUtils.clamp(_turn, -_most, _most);
         }
       }
       _restCamLastYaw = playerControls.yaw;

@@ -739,7 +739,7 @@ export function createUnderwater({ scene, getWaterLevel, getBottom: groundBottom
  *   getWaterLevel(x, z) → surface Y | null, getBottom(x, z) → the bottom's Y (real ground),
  *   heightScale() → the character's height scale,
  *   readGyro(reset) → { yaw, pitch } (rad, the phone's turn / tip since its pose at the last
- *     reset — + = left / up) or null (no gyro),
+ *     reset — + = left / up; reset true, or 'keepYaw': all but its turn) or null (no gyro),
  *   allowed() → may the player be under water now (Town, alive, not indoors…),
  *   putAway() → put whatever's in hand away, getNight() → 0…1,
  *   onChange() → the buttons / phone status, onDive(center) → a splash going under,
@@ -1136,19 +1136,21 @@ export function createTownDive(ctx) {
     ctx.onChange?.();
   };
 
-  // After being dragged (faced the shark's way, not the phone's): the phone's pose now is the
-  // new rest, so steering picks up from where they face
+  // The bow drawn / let down, or after being dragged (faced the shark's way, not the phone's):
+  // the phone's tip now is the new rest, so steering picks up from where they face. Its turn isn't
+  // ('keepYaw'): the phone held turned left stays turned left — else that became the middle, and
+  // straightening the phone turned them right (steer() takes the offset out of baseYaw: no jump)
   function gyroRebase() {
-    ctx.readGyro(true);
+    ctx.readGyro('keepYaw');
     gyroOn = false;
     gyroYaw = 0; gyroPitch = 0;
     baseYaw = ride.yaw;
     stickPitch = aimPitch;
   }
-  // Being dragged (the speared shark / octopus, a grabbed fish): the phone's pose now is the
-  // steering's rest
+  // Being dragged (the speared shark / octopus, a grabbed fish): the phone's tip now is the
+  // steering's rest (its turn kept, as above)
   function startSteer() {
-    ctx.readGyro(true);
+    ctx.readGyro('keepYaw');
     gyroOn = false;
     gyroYaw = 0; gyroPitch = 0;
     towSteer = 0;
@@ -1462,13 +1464,19 @@ export function createTownDive(ctx) {
     c.yaw = ride.yaw;
     lastYaw = c.yaw;
   };
+  const yawOffset = (yaw) => THREE.MathUtils.clamp(yaw * YAW_GAIN, -YAW_OFFSET_MAX, YAW_OFFSET_MAX);
   // The way they face: the gyro (absolute tip, offset + steady turn), else the stick
   const steer = (dt, c) => {
     // (yaw turned by something else since — a touch drag on the camera)
     baseYaw += wrap(c.yaw - lastYaw);
     const g = ctx.readGyro(false);
     if (g) {
-      if (!gyroOn) { gyroOn = true; gyroYaw = g.yaw; gyroPitch = g.pitch; basePitch = aimPitch - g.pitch * PITCH_GAIN; }
+      if (!gyroOn) {
+        // (from the way they face now, however the phone's turned / tipped)
+        gyroOn = true; gyroYaw = g.yaw; gyroPitch = g.pitch;
+        baseYaw -= yawOffset(g.yaw);
+        basePitch = aimPitch - g.pitch * PITCH_GAIN;
+      }
       const k = 1 - Math.exp(-GYRO_SMOOTH * dt);
       gyroYaw += wrap(g.yaw - gyroYaw) * k;
       gyroPitch += (g.pitch - gyroPitch) * k;
@@ -1476,8 +1484,7 @@ export function createTownDive(ctx) {
       if (yawAbs > TURN_DEADZONE) {
         baseYaw += Math.sign(gyroYaw) * Math.min(TURN_RATE_MAX, (yawAbs - TURN_DEADZONE) * TURN_RATE) * dt;
       }
-      const off = THREE.MathUtils.clamp(gyroYaw * YAW_GAIN, -YAW_OFFSET_MAX, YAW_OFFSET_MAX);
-      ride.yaw = baseYaw + off;
+      ride.yaw = baseYaw + yawOffset(gyroYaw);
       aimPitch = THREE.MathUtils.clamp(basePitch + gyroPitch * PITCH_GAIN, -PITCH_MAX, PITCH_MAX);
       stickPitch = aimPitch;
     } else {
@@ -1519,8 +1526,8 @@ export function createTownDive(ctx) {
       const grabbing = !drowning && !!grab;
       const aiming = !drowning && !towed && !grabbing && !!ctx.bowOut?.();
       if (!aiming) ctx.putAway?.();
-      // (the bow drawn / let down: the phone's pose now is the gyro's new rest, keeping the way
-      // they face — the pose at the dive's start, often the phone tipped back flat to press Dive,
+      // (the bow drawn / let down: the phone's tip now is the gyro's new rest, keeping the way
+      // they face and the phone's turn — the pose at the dive's start, often the phone tipped back flat to press Dive,
       // is a bad frame for a bow held up like a gun: its turn read as a tip, aim off or backwards)
       if (aiming !== aimingWas) { aimingWas = aiming; gyroRebase(); }
       // (dragged along: the phone's tilt / the stick steers whatever's pulling)
