@@ -11278,6 +11278,7 @@ async function initCore(runtimeContext) {
   const TOWN_AIM_RANGE = 12;          // m
   const TOWN_AIM_MANUAL_MS = 2500;    // ms turning by hand pauses it
   const RESTAURANT_CAM_TURN = 2.4;    // 1/s — the camera turning to the restaurant table the player's nearest
+  const RESTAURANT_CAM_JOB_MAX = 2.6; // rad/s at most, turning across the room to the diner / the counter while serving
   let _restCamLastYaw = null;         // (its yaw after the last frame: turned by hand since → leave it be…
   let _restCamSkipKey = null;         // …till another table's the nearest)
   const TOWN_AIM_SWITCH_CLOSER = 2.5; // m another threat must be closer to take over
@@ -14709,8 +14710,8 @@ async function initCore(runtimeContext) {
     }
 
     // ── Town, in the restaurant: the camera eases round to the table the player's nearest (the
-    // back tables, the eating tables — like the Showdown village's stations); turning it by hand
-    // leaves it be till another table's the nearest ──
+    // back tables, the eating tables — like the Showdown village's stations), serving, to who wants
+    // the dish in hand / the counter; turning it by hand leaves it be till that changes ──
     const _restFocus = !_townTalker && !_fishCamTurn && town?.isActive() && playerControls && !playerDead ? town.restaurantFocus?.() : null;
     if (_restFocus) {
       if (_restCamLastYaw !== null && Math.abs(wrapDeltaRad(playerControls.yaw - _restCamLastYaw)) > 0.01) _restCamSkipKey = _restFocus.key;
@@ -14720,7 +14721,9 @@ async function initCore(runtimeContext) {
         const _dx = _restFocus.at.x - _pp.x;
         const _dz = _restFocus.at.z - _pp.z;
         if (Math.hypot(_dx, _dz) > 0.3) {
-          playerControls.yaw += wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
+          const _turn = wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
+          const _most = _restFocus.job ? RESTAURANT_CAM_JOB_MAX * frameDelta : Infinity;
+          playerControls.yaw += THREE.MathUtils.clamp(_turn, -_most, _most);
         }
       }
       _restCamLastYaw = playerControls.yaw;

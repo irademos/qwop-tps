@@ -1649,6 +1649,8 @@ body.settings-open #inventory-button {
 }
 .town-dish-label:hover { background: var(--surface-strong); border-color: var(--accent-ring); }
 .town-dish-label:active { transform: translate(-50%, -100%) scale(0.96); }
+/* (someone's asked for it) */
+.town-dish-label.is-wanted { border-color: var(--accent); box-shadow: 0 0 10px var(--accent-ring); }
 .town-dish-labels.is-picking .town-dish-label { background: var(--surface-strong); }
 
 .town-book-item {
