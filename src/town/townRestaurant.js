@@ -19,10 +19,9 @@
 // clock runs at its usual pace; the last DINNER_COUNTDOWN_S before the rush, the top bar counts
 // down to it (`dinnerTopText` — townMode.js applyTime). A raid can blow it up (townRebuild.js —
 // rebuilt with wood): while it's rubble, no dinner rush (`restaurantRuined`), its fire and pot gone.
-// Inside, the camera turns to the table the player's nearest (`restaurantFocus` — bootstrapGameApp.js
-// _frameTownCamera), like the Showdown village's stations — and while serving, to what's next: a
-// dish in hand, the diner who wants it; empty hands, the counter while a dish someone wants is on
-// it. What's next glows too (`updateGlows`): the dishes asked for on the counter, or whoever wants
+// While serving, the camera turns to what's next (`restaurantFocus` — bootstrapGameApp.js
+// _frameTownCamera): a dish in hand, the diner who wants it; empty hands, the counter while a dish
+// someone wants is on it, the front door while nobody's asking for food. What's next glows too (`updateGlows`): the dishes asked for on the counter, or whoever wants
 // the one in hand (their place at the table, them, and their order bigger — the others' faded).
 
 import * as THREE from 'three';
@@ -55,9 +54,7 @@ const BACK_REACH = 1.4;               // m off the back table's edge: its button
 const LABEL_REACH = 2.6;              // m off it: the dishes' names show (clickable)
 const LABEL_LIFT = 0.2;               // m over a dish: its name (the back row's higher)
 const LABEL_ROW_LIFT = 0.14;
-const FOCUS_NEAR = 1.0;               // m off a table: the camera turned right round to it…
-const FOCUS_FAR = 2.4;                // …from this far off (eased in between)
-const FOCUS_SWITCH = 0.35;            // m closer another table must be to take over
+const DOOR_NEAR = 0.8;                // m from the front door: the camera no longer turned to it (eased in over the next metre)
 const FOCUS_END_IN = 0.8;             // m in from the counter's ends the camera's turned to at most
 const ROW_MAX = 5;                    // dishes in a row on one table (more: a second row behind)
 const WORK_NEAR = 1.6;                // m from the chopping table / the fire: the camera's left to them (cooking to order)
@@ -201,8 +198,7 @@ export function installTownRestaurant(T, ctx) {
     tableSig: '',
     tableDishes: [],     // the back tables' dishes ({ dish, g, row })
     picking: false,      // Pick food (a controller / the phone): the dishes' names are a menu
-    focus: null,         // the table the camera's turned to…
-    target: null,        // …or, a dish in hand, the diner who wants it
+    target: null,        // a dish in hand: the diner who wants it (the camera's turned to them)
     held: null,          // the dish in the player's hands
     wrongNoteAt: -1e9,
     welcomeAt: -1e9,
@@ -292,11 +288,8 @@ export function installTownRestaurant(T, ctx) {
     // (the back table's side to the room, and its long way — the dishes laid along it)
     const sideOf = (t) => (t.alongX ? { x: 0, z: Math.sign(-t.cz) || 1 } : { x: Math.sign(-t.cx) || 1, z: 0 });
     const roomSide = sideOf(back);
-    // (every table, for the camera to turn to — restaurantFocus; the serving ones as one)
-    const allTables = tables.filter((t) => !serve.includes(t)).map((t, i) => ({ ...t, key: `t${i}`, world: world({ x: t.cx, z: t.cz }, t.top) }));
-    allTables.push({ ...back, key: 'serve', counter: true, world: world({ x: back.cx, z: back.cz }, back.top) });
     return {
-      key: 'restaurant', house, seats, tables: allTables,
+      key: 'restaurant', house, seats,
       back: { ...back, tables: serve, world: world({ x: back.cx, z: back.cz }, back.top), roomSide },
       chop: chop && { ...chop, world: world({ x: chop.cx, z: chop.cz }, chop.top), roomSide: sideOf(chop) },
       fire: world(fireL),
@@ -783,11 +776,11 @@ export function installTownRestaurant(T, ctx) {
     placeLabels();
   };
 
-  // The table the camera turns to inside (bootstrapGameApp.js _frameTownCamera — like the Showdown
-  // village's stations): the nearest one within FOCUS_FAR — the big ones by the back wall, the
-  // eating tables — { at (its top's middle), key, w (0 → 1 as the player comes up to it) }, or null
+  // What the camera turns to while serving (bootstrapGameApp.js _frameTownCamera): whoever wants the
+  // dish in hand; empty hands, the counter while a dish on it is asked for, or the front door while
+  // nobody's asking — { at, key, w (0 → 1: how strongly) }, or null (the camera's left to the player)
   const _focusAt = new THREE.Vector3();
-  const _focus = { at: _focusAt, key: '', w: 0, job: false };
+  const _focus = { at: _focusAt, key: '', w: 0 };
   // The nearest diner who wants the dish in hand (kept to till they're served or gone), or null
   const wantedBy = () => {
     if (!S.serving || !S.carrying) { S.target = null; return null; }
@@ -805,49 +798,37 @@ export function installTownRestaurant(T, ctx) {
   const offBox = (t, l) => Math.hypot(Math.max(t.x0 - l.x, 0, l.x - t.x1), Math.max(t.z0 - l.z, 0, l.z - t.z1));
   const restaurantFocus = () => {
     const P = R();
-    if (!P?.tables || !inside() || ruined()) { S.focus = null; return null; }
-    const p = T.playerPos();
-    const l = P.house.toLocal(p.x, p.z);
-    const off = (t) => offBox(t, l);
-    // (serving, a dish in hand: whoever wants it, from anywhere in the room)
+    if (!P || !S.serving || !inside() || ruined()) return null;
+    // (a dish in hand: whoever wants it, from anywhere in the room)
     const diner = wantedBy();
     if (diner) {
-      S.focus = null;
       _focus.w = 1;
-      _focus.job = true;
       _focus.key = `diner:${diner.n.id ?? diner.n.name}`;
       _focusAt.set(diner.seat.seat.x, diner.seat.seat.y, diner.seat.seat.z);
       return _focus;
     }
-    let best = null;
-    let bd = Infinity;
-    for (const t of P.tables) {
-      const d = off(t);
-      if (d < bd) { bd = d; best = t; }
-    }
-    // (serving with empty hands: the counter from anywhere, while a dish on it is asked for —
-    // but not at the chopping table or the fire, making one)
-    const counter = S.serving && !S.carrying && !T.cooking && S.tableDishes.some((d) => isWanted(d.g))
-      && !(P.chop && off(P.chop) < WORK_NEAR) && dist2(p.x, p.z, P.fire.x, P.fire.z) > WORK_NEAR * WORK_NEAR
-      ? P.tables.find((t) => t.counter) : null;
-    if (counter) { best = counter; bd = 0; S.focus = counter; }
-    // (the one turned to keeps it unless another's clearly nearer)
-    if (S.focus && S.focus !== best) {
-      const keep = off(S.focus);
-      if (keep < FOCUS_FAR && keep - bd < FOCUS_SWITCH) { best = S.focus; bd = keep; }
-    }
-    if (!best || bd > FOCUS_FAR) { S.focus = null; return null; }
-    S.focus = best;
-    const t = THREE.MathUtils.clamp((bd - FOCUS_NEAR) / (FOCUS_FAR - FOCUS_NEAR), 0, 1);
-    _focus.w = 1 - t * t * (3 - 2 * t);
-    _focus.key = best.key;
-    _focus.job = !!counter;
-    if (best.counter) {
+    if (S.carrying || S.picking || T.cooking) return null;
+    // (not at the chopping table or the fire, making something)
+    const p = T.playerPos();
+    const l = P.house.toLocal(p.x, p.z);
+    if ((P.chop && offBox(P.chop, l) < WORK_NEAR) || dist2(p.x, p.z, P.fire.x, P.fire.z) <= WORK_NEAR * WORK_NEAR) return null;
+    if (S.tableDishes.some((d) => isWanted(d.g))) {
       // (the long serving counter: square on to the part of it they're at, not round to its middle)
-      const along = (v, a, b) => THREE.MathUtils.clamp(v, a + FOCUS_END_IN, b - FOCUS_END_IN);
-      const w = best.alongX ? P.house.toWorld(along(l.x, best.x0, best.x1), best.cz) : P.house.toWorld(best.cx, along(l.z, best.z0, best.z1));
-      _focusAt.set(w.x, best.world.y, w.z);
-    } else _focusAt.set(best.world.x, best.world.y, best.world.z);
+      const b = P.back;
+      const along = (v, a, c) => THREE.MathUtils.clamp(v, a + FOCUS_END_IN, c - FOCUS_END_IN);
+      const w = b.alongX ? P.house.toWorld(along(l.x, b.x0, b.x1), b.cz) : P.house.toWorld(b.cx, along(l.z, b.z0, b.z1));
+      _focus.w = 1;
+      _focus.key = 'serve';
+      _focusAt.set(w.x, b.world.y, w.z);
+      return _focus;
+    }
+    // (someone's waiting on a dish that isn't cooked yet: left to the player, off to make it)
+    if (S.diners.some((d) => d.phase === 'wait')) return null;
+    const { door } = P.house;
+    const w = P.house.toWorld(door.x, P.house.halfD);
+    _focus.w = THREE.MathUtils.clamp(Math.sqrt(dist2(p.x, p.z, w.x, w.z)) - DOOR_NEAR, 0, 1);
+    _focus.key = 'door';
+    _focusAt.set(w.x, P.house.origin.y, w.z);
     return _focus;
   };
   // The restaurant came down (townRebuild.js onRuinChange): the rush is over, everyone at the
@@ -878,7 +859,6 @@ export function installTownRestaurant(T, ctx) {
     putBack({ quiet: true });
     closePick();
     labels.classList.add('hidden');
-    S.focus = null;
     S.target = null;
     for (const o of [...discs, ...halos]) o.removeFromParent();
     for (const d of S.tableDishes) disposeObject(d.dish);

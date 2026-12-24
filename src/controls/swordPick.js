@@ -5,6 +5,8 @@
 //   - showSwordPickWhileLoading() (from showModeLoading): the popup over the loading circle when
 //     no sword is connected and nothing's been chosen yet this page load — the circle's spinner
 //     goes behind it and a small "Loading…" shows in the card (CSS: body:has(#mode-loading…)).
+//     On a touch screen the loading circle's shown alone (no QR code to scan there): the popup
+//     waits for it to go (swordPick.waiting → swordPickLoadingDone, from hideModeLoading).
 //   - A button pressed before the game's handlers are in: the gesture-bound part is done at once
 //     (the gyro permission and full screen for Use This Device, the browser's device picker for
 //     Connect Controller — none of those can wait for the load), the button gets a ✓ and the rest
@@ -24,6 +26,7 @@ export const isTouchScreen = () => !!window.matchMedia?.('(pointer: coarse)').ma
 export const swordPick = {
   decided: false,          // one of the popup's choices taken this page load
   shown: false,            // put up by itself (while loading, or the game's own automatic popup)
+  waiting: false,          // (a touch screen) to be put up once the loading circle's gone
   ready: false,            // the game's own handlers are in
   pending: null,           // a pick made before then: { kind, permission?, hid? }
   connected: () => false,  // (the game: a real sword / controller connected)
@@ -111,6 +114,7 @@ export function installSwordPick() {
 export function showSwordPickWhileLoading() {
   const modal = modalEl();
   if (!modal || !SWORD_PICK_AUTO_POPUP || swordPick.decided || swordPick.shown) return;
+  if (isTouchScreen()) { swordPick.waiting = true; return; }
   if (swordPick.connected() || _hidRemembered || _padSeen()) return;
   swordPick.shown = true;
   if (swordPick.ready && swordPick.show) { swordPick.show(); return; }
@@ -118,6 +122,17 @@ export function showSwordPickWhileLoading() {
   const desc = modal.querySelector('.phone-sword-qr-desc');
   if (desc) desc.textContent = SWORD_PICK_CHOICE_DESC();
   modal.classList.remove('hidden');
+}
+
+// The loading circle's gone: on a touch screen, ask now (not if the mode's load failed — the
+// start screen's back up; the next pick asks)
+export function swordPickLoadingDone(failed = false) {
+  if (!swordPick.waiting) return;
+  swordPick.waiting = false;
+  if (failed || swordPick.decided || swordPick.shown) return;
+  if (swordPick.connected() || _hidRemembered || _padSeen()) return;
+  swordPick.shown = true;
+  swordPick.show?.();
 }
 
 // The game's handlers are in: the pick made before them (null if none), for the game to finish

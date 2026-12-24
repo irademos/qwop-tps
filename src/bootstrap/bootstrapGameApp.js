@@ -58,7 +58,7 @@ import { appContext, setContextValue } from '../core/appContext.js';
 import { exposeDebugGlobals } from '../core/exposeDebugGlobals.js';
 import { keepScreenAwake } from '../core/wakeLock.js';
 import { createUiNav } from '../controls/uiNav.js';
-import { SWORD_PICK_AUTO_POPUP, SWORD_PICK_CHOICE_DESC, installSwordPick, lockLocalDeviceScreen, showSwordPickWhileLoading, swordPick, takePendingSwordPick } from '../controls/swordPick.js';
+import { SWORD_PICK_AUTO_POPUP, SWORD_PICK_CHOICE_DESC, installSwordPick, lockLocalDeviceScreen, showSwordPickWhileLoading, swordPick, swordPickLoadingDone, takePendingSwordPick } from '../controls/swordPick.js';
 import { requestHidDevices } from '../controls/controllerHid.js';
 import { EnemyPlayer, swingCrossesBlade, PLAYER_BLOCK_MIN_ANGLE_DEG } from '../characters/EnemyPlayer.js';
 import { BombThrowerEnemy, BOMB_DEFLECT_SPEED, BOMB_GRAVITY, BOMB_SPEED, computeBombLobVelocity } from '../characters/BombThrowerEnemy.js';
@@ -353,7 +353,7 @@ const PERFORMANCE_PROFILE_CAPS = {
 // The loading circle (#mode-loading in index.html): up from a mode's pick on the start screen
 // until it has started (its map and lazy code in — the mode handler in bootstrapGameApp). With
 // no sword connected and nothing chosen yet, the phone / controller choices come up over it
-// (swordPick.js — usable while it loads)
+// (swordPick.js — usable while it loads); on a phone / tablet only once it's gone
 const _modeLoadingEl = () => document.getElementById('mode-loading');
 function showModeLoading() {
   const el = _modeLoadingEl();
@@ -362,11 +362,13 @@ function showModeLoading() {
   el.setAttribute('aria-hidden', 'false');
   showSwordPickWhileLoading();
 }
-function hideModeLoading() {
+// failed: the mode didn't start (back to the start screen — nothing to ask yet)
+function hideModeLoading({ failed = false } = {}) {
   const el = _modeLoadingEl();
   if (!el) return;
   el.classList.add('hidden');
   el.setAttribute('aria-hidden', 'true');
+  swordPickLoadingDone(failed);
 }
 
 function createArcadeOverlay(startOverlay) {
@@ -7741,6 +7743,8 @@ async function initCore(runtimeContext) {
     if (!SWORD_PICK_AUTO_POPUP) return;
     // (already up over the loading circle, or a choice made there: not again)
     if (swordPick.shown || swordPick.decided) return;
+    // (a touch screen, a mode loading: once the loading circle's gone — swordPickLoadingDone)
+    if (swordPick.waiting) return;
     // (a game controller's already connected — with or without motion: no need to ask)
     if (_gameController?.describe().length) return;
     if (!startOverlay.classList.contains('hidden')) {
@@ -10042,10 +10046,11 @@ async function initCore(runtimeContext) {
       if (window.phoneSwordGyro?.connected) return false;
       phoneSwordQrStatus.textContent = 'Waiting for phone…';
       phoneSwordQrStatus.classList.remove('connected');
+      if (swordPick.waiting) return true; // (a touch screen: put up once the loading circle's gone)
       void showPhoneSwordQr(_phoneSwordPeerId, false);
       return true;
     },
-    isPhoneSetupOpen: () => !phoneSwordQrModal.classList.contains('hidden')
+    isPhoneSetupOpen: () => swordPick.waiting || !phoneSwordQrModal.classList.contains('hidden')
       || (!!phoneSwordConnectCalib && !phoneSwordConnectCalib.classList.contains('hidden')),
     getButton: _tutorialButton,
     setPhoneHighlight: (name) => { _tutorialPhoneHighlight = name || null; },
@@ -11277,10 +11282,10 @@ async function initCore(runtimeContext) {
   let _townCamTarget = null;          // the threat tracked last frame (its feet)
   const TOWN_AIM_RANGE = 12;          // m
   const TOWN_AIM_MANUAL_MS = 2500;    // ms turning by hand pauses it
-  const RESTAURANT_CAM_TURN = 2.4;    // 1/s — the camera turning to the restaurant table the player's nearest
-  const RESTAURANT_CAM_JOB_MAX = 2.6; // rad/s at most, turning across the room to the diner / the counter while serving
+  const RESTAURANT_CAM_TURN = 2.4;    // 1/s — the camera turning while serving in the restaurant
+  const RESTAURANT_CAM_JOB_MAX = 2.6; // rad/s at most, turning across the room (to the diner / the counter / the door)
   let _restCamLastYaw = null;         // (its yaw after the last frame: turned by hand since → leave it be…
-  let _restCamSkipKey = null;         // …till another table's the nearest)
+  let _restCamSkipKey = null;         // …till what's next changes)
   const TOWN_AIM_SWITCH_CLOSER = 2.5; // m another threat must be closer to take over
   const _teleportPlayer = (x, z, yaw) => {
     // (in a walk-in house: its floor, not the roof — the top of the ground there)
@@ -13613,7 +13618,7 @@ async function initCore(runtimeContext) {
   };
   const _modeLoadFailed = (gameMode, err) => {
     console.error(`[modes] couldn't load ${gameMode}:`, err);
-    hideModeLoading();
+    hideModeLoading({ failed: true });
     _resetForMenu();
     arcadeOverlay.showStartScreen();
     window.alert?.("Couldn't load that mode — check the connection and try again.");
@@ -13705,7 +13710,7 @@ async function initCore(runtimeContext) {
     if (_phoneSwordQrDeferred) {
       _phoneSwordQrDeferred = false;
       // (not if it's already up over the loading circle, or a choice was made there — swordPick.js)
-      if (!_realSwordConnected() && !_gameController?.describe().length && !swordPick.decided
+      if (!_realSwordConnected() && !_gameController?.describe().length && !swordPick.decided && !swordPick.waiting
         && phoneSwordQrModal.classList.contains('hidden')) {
         swordPick.shown = true;
         void showPhoneSwordQr(_phoneSwordPeerId, false);
@@ -14709,9 +14714,8 @@ async function initCore(runtimeContext) {
       _aimCameraPitchAt(_townTalker, frameDelta);
     }
 
-    // ── Town, in the restaurant: the camera eases round to the table the player's nearest (the
-    // back tables, the eating tables — like the Showdown village's stations), serving, to who wants
-    // the dish in hand / the counter; turning it by hand leaves it be till that changes ──
+    // ── Town, in the restaurant: serving: the camera eases round to who wants the dish in
+    // hand / the counter / the front door (nobody asking); turning it by hand leaves it be till that changes ──
     const _restFocus = !_townTalker && !_fishCamTurn && town?.isActive() && playerControls && !playerDead ? town.restaurantFocus?.() : null;
     if (_restFocus) {
       if (_restCamLastYaw !== null && Math.abs(wrapDeltaRad(playerControls.yaw - _restCamLastYaw)) > 0.01) _restCamSkipKey = _restFocus.key;
@@ -14722,7 +14726,7 @@ async function initCore(runtimeContext) {
         const _dz = _restFocus.at.z - _pp.z;
         if (Math.hypot(_dx, _dz) > 0.3) {
           const _turn = wrapDeltaRad(Math.atan2(_dx, _dz) - playerControls.yaw) * Math.min(1, frameDelta * RESTAURANT_CAM_TURN * _restFocus.w);
-          const _most = _restFocus.job ? RESTAURANT_CAM_JOB_MAX * frameDelta : Infinity;
+          const _most = RESTAURANT_CAM_JOB_MAX * frameDelta;
           playerControls.yaw += THREE.MathUtils.clamp(_turn, -_most, _most);
         }
       }
