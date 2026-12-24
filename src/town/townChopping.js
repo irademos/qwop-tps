@@ -1,8 +1,9 @@
 // Town: the restaurant's chopping table (the far-left big table at the back — townRestaurant.js
 // planRestaurant's `chop`). With a raw fish in the bag, Chop fish lays one out along the table
 // and a knife hangs over its left end: a guided chop. With the phone, only its up / down counts
-// (the blade's pitch — playerModel.userData.gyroArmQuat, the sword's pose): swing it down and the
-// knife comes down and cuts; lift it and the knife moves along to the next cut on the right.
+// (the blade's pitch — playerModel.userData.gyroArmQuat, the sword's pose), from wherever it's
+// held: a small dip (CHOP_DEG down from the highest since the last cut) and the knife comes down
+// and cuts; a little back up (LIFT_DEG) and it moves along to the next cut on the right.
 // CUTS cuts and the fish is chopped fish (GOODS choppedFish — served at dinner). Without a gyro,
 // a Chop button does each cut. The pieces are the fish model clipped to each slice (world-space
 // clipping planes), pushed apart a little at every cut.
@@ -18,10 +19,12 @@ const GAP = 0.035;               // m each cut pushes the pieces right of it alo
 const FISH_IN = 0.4;             // m in from the table's room-side edge: the fish
 const REACH = 1.4;               // m off the table's edge: its buttons
 const LEAVE = 2.4;               // m off it: walked away (the chop's dropped)
-const DOWN_DEG = 20;             // the blade's pitch under this: a chop…
-const UP_DEG = 48;               // …over this: lifted (the knife moves on)
-const PITCH_LOW = 8;             // the knife's height follows the pitch between these
-const PITCH_HIGH = 62;
+const CHOP_DEG = 14;             // the blade dipped this far from its highest since the lift: a chop…
+const LIFT_DEG = 8;              // …back up this far from its lowest since the cut: lifted (the knife moves on)
+const SETTLE_S = 0.4;            // s at the start the phone's pose isn't counted (the button's press rocks it)
+const CUT_HOLD_S = 0.15;         // s the knife's down at least after a cut (the swing's rebound isn't a lift)
+const KNIFE_FOLLOW = 22;         // /s the knife's height follows the phone
+const POLE = 0.35;               // the blade within ~20° of straight up: leaned over back or not is told here
 const KNIFE_LIFT = 0.3;          // m over the fish at the top of its swing
 const KNIFE_SLIDE = 10;          // /s the knife slides along to the next cut
 const BUTTON_CHOP_S = 0.32;      // s a button chop takes (down and up again)
@@ -75,14 +78,18 @@ export function installTownChopping(T, ctx) {
     const l = P().house.toLocal(p.x, p.z);
     return Math.hypot(Math.max(t.x0 - l.x, 0, l.x - t.x1), Math.max(t.z0 - l.z, 0, l.z - t.z1));
   };
-  // The phone's blade pitch (degrees up from level), or null with no live gyro
+  // The phone's blade pitch (degrees up from level; leaned back past straight up: over 90, so
+  // lifting it right over isn't taken for a dip), or null with no live gyro
+  let leanedBack = false;
   const phonePitch = () => {
     if (!ctx.hasGyro()) return null;
     const ud = ctx.getPlayerModel?.()?.userData;
     const gq = ud?.gyroArmQuat;
     if (!gq || performance.now() - (ud.gyroArmTime || 0) > GYRO_MAX_AGE_MS) return null;
     _v.set(0, 0, 1).applyQuaternion(gq);
-    return THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(_v.y, -1, 1)));
+    const flat = Math.hypot(_v.x, _v.z);
+    if (flat < POLE) leanedBack = _v.y > 0 && _v.z < 0;
+    return THREE.MathUtils.radToDeg(Math.atan2(_v.y, leanedBack ? -flat : flat));
   };
 
   // Each piece's clipping planes, from where its slice of the fish is now
@@ -131,11 +138,13 @@ export function installTownChopping(T, ctx) {
     const right = _u.set(-_v.z, 0, _v.x);
     if (u.dot(right) < 0) u.negate();
     const o = new THREE.Vector3(c.x, y, c.z);
+    leanedBack = false;
     C = {
-      // (w: across the fish, toward the player; with the phone, lifted first — 'lift')
-      o, u, w: new THREE.Vector3(-u.z, 0, u.x), y, cut: 0, phase: phonePitch() != null ? 'lift' : 'ready', x: CUT_AT[0] * FISH_LEN - 0.2,
+      // (w: across the fish, toward the player; from: the phone's highest / lowest pitch since the
+      // last lift / cut — null: from the next one read)
+      o, u, w: new THREE.Vector3(-u.z, 0, u.x), y, cut: 0, phase: 'ready', x: CUT_AT[0] * FISH_LEN - 0.2,
       height: KNIFE_LIFT, pieces: [], knife: makeKnife(), doneAt: 0, buttonAt: 0,
-      gyro: phonePitch() != null,
+      gyro: phonePitch() != null, from: null, startAt: T.simT, cutAt: 0,
     };
     // (the slices between the cuts: CUTS + 1 pieces, the ends open)
     const edges = [-1, ...CUT_AT, 1];
@@ -161,7 +170,7 @@ export function installTownChopping(T, ctx) {
     T.root.add(C.knife);
     ctx.playSfx?.('pickup');
     T.feedLine(C.gyro
-      ? 'Swing the phone down to chop — lift it to move along the fish.'
+      ? 'Dip the phone to chop — a small flick will do — and lift it a little for the next cut.'
       : 'Press Chop for each cut along the fish.');
     T.actsAt = 0;
   };
@@ -189,6 +198,8 @@ export function installTownChopping(T, ctx) {
     for (let i = C.cut + 1; i < C.pieces.length; i++) C.pieces[i].to += GAP;
     C.cut += 1;
     C.phase = 'lift';
+    C.from = null;
+    C.cutAt = T.simT;
     ctx.playSfx?.('chop', C.knife.position);
     if (C.cut >= CUTS) {
       C.phase = 'done';
@@ -273,13 +284,18 @@ export function installTownChopping(T, ctx) {
     const pitch = phonePitch();
     if (pitch != null) {
       C.gyro = true;
-      // (only the phone's up / down: the knife's height follows it)
-      const k = THREE.MathUtils.clamp((pitch - PITCH_LOW) / (PITCH_HIGH - PITCH_LOW), 0, 1);
-      C.height = KNIFE_LIFT * k;
-      if (C.phase === 'ready' && pitch < DOWN_DEG) chop();
-      else if (C.phase === 'lift' && pitch > UP_DEG) { C.phase = 'ready'; T.actsAt = 0; }
-      // (just cut: the knife stays down in the fish till the phone's lifted)
-      if ((C.phase === 'lift' && C.cut > 0) || C.phase === 'done') C.height = Math.min(C.height, 0.04);
+      // (only the phone's up / down, from however it's held: the knife's height follows the dip)
+      let want = 0;   // (just cut: down in the fish till the phone's lifted)
+      if (C.phase === 'ready') {
+        C.from = C.from == null || T.simT - C.startAt < SETTLE_S ? pitch : Math.max(C.from, pitch);
+        const dip = C.from - pitch;
+        want = KNIFE_LIFT * (1 - Math.min(1, dip / CHOP_DEG));
+        if (dip >= CHOP_DEG) { chop(); C.height = 0; }
+      } else if (C.phase === 'lift') {
+        C.from = C.from == null ? pitch : Math.min(C.from, pitch);
+        if (T.simT - C.cutAt > CUT_HOLD_S && pitch - C.from >= LIFT_DEG) { C.phase = 'ready'; C.from = pitch; T.actsAt = 0; }
+      }
+      C.height += (want - C.height) * Math.min(1, dt * KNIFE_FOLLOW);
     } else {
       // (a button chop: down, then back up and along)
       const s = C.buttonAt ? (T.simT - C.buttonAt) / BUTTON_CHOP_S : 1;

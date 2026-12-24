@@ -7617,16 +7617,26 @@ async function initCore(runtimeContext) {
 
   // Town's dive (src/town/townDive.js): the phone's turn / tip since its pose at the last reset,
   // the same quaternion math as the gun / shield aim above — { yaw (+ left), pitch (+ up), roll
-  // (+ leaned left, about the way it points) } or null (no gyro)
+  // (+ leaned left, about the way it points) } or null (no gyro). reset: true = the pose now is the
+  // rest; 'keepYaw' = the same but for its turn — a phone held turned left still reads turned left,
+  // and "forward" stays where it was (DIVE_KEEP_YAW_MAX at most: past that they've turned round)
+  const DIVE_KEEP_YAW_MAX = THREE.MathUtils.degToRad(60);
   const _diveGyro = { neutralQ: new THREE.Quaternion(), earthToGameQ: new THREE.Quaternion(), set: false };
   const _diveGyroLeft = new THREE.Vector3();
   const _readDiveGyro = (reset) => {
+    const keepYaw = reset === 'keepYaw' && _diveGyro.set
+      ? THREE.MathUtils.clamp(_readDiveGyro(false)?.yaw ?? 0, -DIVE_KEEP_YAW_MAX, DIVE_KEEP_YAW_MAX) : 0;
     const g = window.phoneSwordGyro;
     if (!g?.connected || !Number.isFinite(g.beta) || !Number.isFinite(g.gamma)) { _diveGyro.set = false; return null; }
     _pswDeviceQuat(Number.isFinite(g.alpha) ? g.alpha : 0, g.beta, g.gamma, _weaponAimDevQ);
     if (reset || !_diveGyro.set) {
       _diveGyro.set = true;
       _diveGyro.neutralQ.copy(_weaponAimDevQ);
+      if (keepYaw) {
+        // N = E⁻¹ · Ry(−yaw) · E · D (E: the old rest's frame) — the pose now, turned back to forward
+        _weaponAimTmpQ.setFromAxisAngle(_PSW_UP, -keepYaw).multiply(_diveGyro.earthToGameQ);
+        _diveGyro.neutralQ.premultiply(_weaponAimTmpQ.premultiply(_weaponAimRelQ.copy(_diveGyro.earthToGameQ).invert()));
+      }
       _pswEarthToGame(_diveGyro.neutralQ, _diveGyro.earthToGameQ);
     }
     const R = _weaponAimRelQ.copy(_weaponAimDevQ).multiply(_weaponAimTmpQ.copy(_diveGyro.neutralQ).invert());

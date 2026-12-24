@@ -2,15 +2,16 @@
 // its room 'restaurant' — townRooms.js addPlaced(…, 'restaurant'), townLayout.js). It's always open
 // (no door — townHomes.js doorAccess); a fire and pot in its corner cook like
 // the campfire's (townCooking.js). From DINNER_FROM_H to DINNER_TO_H it's the **dinner rush**:
-// at the middle one of the big tables by the back wall the player starts serving — one of each
-// cooked food in their bag (MENU_IDS) is laid out on it (planRestaurant's `back`). The far-left big
+// at the big tables by the back wall — the middle and the right one, one long counter — the player
+// starts serving: one of each cooked food in their bag (MENU_IDS) is laid out, spread over the two
+// (planRestaurant's `back`: both together, `back.tables`: each). The far-left big
 // table is the chopping table (planRestaurant's `chop` — townChopping.js: raw fish → chopped fish). Townsfolk come in (hungry ones first), sit at the
 // tables (the benches — `seats`, the Sitting clip) and want one of the foods the player has (each
 // order kept back from what's left — `reserved`), shown over their heads — or, made to order, one
 // the player has the ingredients for but hasn't cooked yet (`cook`: dearer — COOK_PRICE_MULT, and
 // more patient; cooked at the fire / chopped at the chopping table meanwhile, it turns up on the
-// back table). Each dish on the back table has its name over it (a button — `labels`): clicked /
-// tapped it's in the player's hands (a controller / the phone: Pick food, then the stick / d-pad
+// back tables). Each dish there has its name over it (a button — `labels` — that reaches down over
+// the plate too): name or plate clicked / tapped, it's in the player's hands (a controller / the phone: Pick food, then the stick / d-pad
 // moves between them and A takes one — the uiNav menu `dishPickRoot`) (it stays in the bag till
 // it's served — nothing's lost if the town's left meanwhile; the last one's gone from the table);
 // carried to the table of someone who wants it, it's set down in front of them and paid for
@@ -54,6 +55,11 @@ const LABEL_ROW_LIFT = 0.14;
 const FOCUS_NEAR = 1.0;               // m off a table: the camera turned right round to it…
 const FOCUS_FAR = 2.4;                // …from this far off (eased in between)
 const FOCUS_SWITCH = 0.35;            // m closer another table must be to take over
+const FOCUS_END_IN = 0.8;             // m in from the counter's ends the camera's turned to at most
+const ROW_MAX = 5;                    // dishes in a row on one table (more: a second row behind)
+const LABEL_GAP = 4;                  // px between two names (one that'd overlap is put a line higher)
+const PLATE_R = 0.2;                  // m: a plate's clickable half width…
+const PLATE_HIT_MIN = 22;             // …at least this many px
 const SERVE_REACH = 1.45;             // m from a diner (or the spot their food goes): served
 const SEAT_SPREAD = 0.25;             // m either side of a bench's middle: its two seats
 const SEAT_DROP = 0.16;               // m the sitting body sinks from the bench top (the clip's hips)
@@ -166,7 +172,7 @@ export function installTownRestaurant(T, ctx) {
     served: 0,
     earned: 0,
     tableSig: '',
-    tableDishes: [],     // the back table's dishes ({ dish, g, row })
+    tableDishes: [],     // the back tables' dishes ({ dish, g, row })
     picking: false,      // Pick food (a controller / the phone): the dishes' names are a menu
     focus: null,         // the table the camera's turned to
     held: null,          // the dish in the player's hands
@@ -200,8 +206,8 @@ export function installTownRestaurant(T, ctx) {
   const onTable = () => MENU_IDS.filter((g) => have(g) - (S.carrying === g ? 1 : 0) > 0);
 
   // ── The plan (townLayout.js buildLayout): from the house's furniture — the big tables at the back
-  // (far bigger than the eating tables; left to right from the door: the chopping table, the
-  // serving table in the middle — `back`), the benches' seats facing their tables, the fire's corner ──
+  // (far bigger than the eating tables; left to right from the door: the chopping table, then the
+  // serving tables — `back`), the benches' seats facing their tables, the fire's corner ──
   const planRestaurant = (house) => {
     const tables = house.markers.filter((m) => m.kind === 'table' && m.own.inside).map((m) => m.own);
     const benches = house.markers.filter((m) => m.kind === 'bench' && m.own.inside).map((m) => m.own);
@@ -211,7 +217,13 @@ export function installTownRestaurant(T, ctx) {
     // (local −x: the left, seen from the doorway — the door's in the +z wall)
     const big = tables.filter((t) => area(t) > maxArea * BIG_TABLE).sort((a, b) => a.cx - b.cx);
     const chop = big.length > 1 ? big[0] : null;
-    const back = big.length > 1 ? big[Math.floor(big.length / 2)] : big[0];
+    // (the rest, side by side: one long serving counter)
+    const serve = big.length > 1 ? big.slice(1) : big;
+    const box = {
+      x0: Math.min(...serve.map((t) => t.x0)), x1: Math.max(...serve.map((t) => t.x1)),
+      z0: Math.min(...serve.map((t) => t.z0)), z1: Math.max(...serve.map((t) => t.z1)),
+    };
+    const back = { ...serve[0], ...box, cx: (box.x0 + box.x1) / 2, cz: (box.z0 + box.z1) / 2 };
     const small = tables.filter((t) => !big.includes(t));
     const world = (l, y = 0) => ({ ...house.toWorld(l.x, l.z), y: house.origin.y + y });
     const yawOf = (l, f) => {
@@ -252,17 +264,18 @@ export function installTownRestaurant(T, ctx) {
     // (the back table's side to the room, and its long way — the dishes laid along it)
     const sideOf = (t) => (t.alongX ? { x: 0, z: Math.sign(-t.cz) || 1 } : { x: Math.sign(-t.cx) || 1, z: 0 });
     const roomSide = sideOf(back);
-    // (every table, for the camera to turn to — restaurantFocus)
-    const allTables = tables.map((t, i) => ({ ...t, key: `t${i}`, world: world({ x: t.cx, z: t.cz }, t.top) }));
+    // (every table, for the camera to turn to — restaurantFocus; the serving ones as one)
+    const allTables = tables.filter((t) => !serve.includes(t)).map((t, i) => ({ ...t, key: `t${i}`, world: world({ x: t.cx, z: t.cz }, t.top) }));
+    allTables.push({ ...back, key: 'serve', counter: true, world: world({ x: back.cx, z: back.cz }, back.top) });
     return {
       key: 'restaurant', house, seats, tables: allTables,
-      back: { ...back, world: world({ x: back.cx, z: back.cz }, back.top), roomSide },
+      back: { ...back, tables: serve, world: world({ x: back.cx, z: back.cz }, back.top), roomSide },
       chop: chop && { ...chop, world: world({ x: chop.cx, z: chop.cz }, chop.top), roomSide: sideOf(chop) },
       fire: world(fireL),
       fireBlock: { x0: fireL.x - FIRE_KEEP, x1: fireL.x + FIRE_KEEP, z0: fireL.z - FIRE_KEEP, z1: fireL.z + FIRE_KEEP, top: 0.4 },
     };
   };
-  // How far the player is off the back table's edge (m)
+  // How far the player is off the back tables' edge (m)
   const backDist = () => {
     const P = R();
     if (!P || !inside()) return Infinity;
@@ -272,7 +285,7 @@ export function installTownRestaurant(T, ctx) {
     return Math.hypot(Math.max(b.x0 - l.x, 0, l.x - b.x1), Math.max(b.z0 - l.z, 0, l.z - b.z1));
   };
 
-  // ── The back table's spread (rebuilt as what's on it changes) ──
+  // ── The back tables' spread (rebuilt as what's on it changes) ──
   const syncTable = () => {
     const P = R();
     const list = S.serving ? onTable() : [];
@@ -281,20 +294,24 @@ export function installTownRestaurant(T, ctx) {
     S.tableSig = sig;
     for (const d of S.tableDishes) disposeObject(d.dish);
     S.tableDishes = [];
-    const b = P.back;
-    const len = b.alongX ? b.x1 - b.x0 : b.z1 - b.z0;
-    // (two rows when it's a long spread: the room's side first)
-    const perRow = Math.max(1, Math.ceil(list.length / 2));
-    const twoRows = list.length > 4;
+    const { tables, roomSide } = P.back;
+    // (shared out evenly, table by table)
+    const share = Math.ceil(list.length / tables.length);
     list.forEach((g, i) => {
-      const row = twoRows ? Math.floor(i / perRow) : 0;
-      const k = twoRows ? i % perRow : i;
-      const n = twoRows ? perRow : list.length;
-      const along = -len / 2 + (len * (k + 1)) / (n + 1);
+      const b = tables[Math.floor(i / share)];
+      const j = i % share;
+      const here = Math.min(share, list.length - (i - j));   // (on this table)
+      const len = b.alongX ? b.x1 - b.x0 : b.z1 - b.z0;
+      // (two rows when it's a lot for one table: the room's side first)
+      const twoRows = here > ROW_MAX;
+      const perRow = twoRows ? Math.ceil(here / 2) : here;
+      const row = Math.floor(j / perRow);
+      const n = row ? here - perRow : perRow;
+      const along = -len / 2 + (len * ((j % perRow) + 0.5)) / n;
       // (m toward the room's side of the table: the front row nearer the player)
       const across = twoRows ? (row ? -0.2 : 0.3) : 0.2;
-      const lx = b.cx + (b.alongX ? along : b.roomSide.x * across);
-      const lz = b.cz + (b.alongX ? b.roomSide.z * across : along);
+      const lx = b.cx + (b.alongX ? along : roomSide.x * across);
+      const lz = b.cz + (b.alongX ? roomSide.z * across : along);
       const w = P.house.toWorld(lx, lz);
       const dish = makeDish(g);
       dish.position.set(w.x, P.house.origin.y + b.top, w.z);
@@ -305,7 +322,8 @@ export function installTownRestaurant(T, ctx) {
     buildLabels();
   };
 
-  // ── The dishes' names over them (buttons: clicked / tapped, it's picked up) ──
+  // ── The dishes' names over them (buttons: clicked / tapped, it's picked up; each reaches down
+  // over its plate — the ::after in styles.css, sized here by --hit-w / --hit-h) ──
   const labels = el('div', 'town-dish-labels hidden');
   labels.addEventListener('pointerdown', (e) => e.stopPropagation());
   T.hud.append(labels);
@@ -315,6 +333,7 @@ export function installTownRestaurant(T, ctx) {
       b.type = 'button';
       b.addEventListener('click', () => take(d.g));
       d.btn = b;
+      d.w = 0;   // (its size on screen: measured once it's shown)
       return b;
     }));
   };
@@ -331,7 +350,9 @@ export function installTownRestaurant(T, ctx) {
     const cam = ctx.camera;
     const w = window.innerWidth;
     const h = window.innerHeight;
-    for (const d of S.tableDishes) {
+    for (let i = 0; i < S.tableDishes.length; i++) {
+      const d = S.tableDishes[i];
+      d.shown = false;
       if (!d.btn) continue;
       _lp.copy(d.dish.position);
       _lp.y += LABEL_LIFT + d.row * LABEL_ROW_LIFT;
@@ -339,8 +360,30 @@ export function installTownRestaurant(T, ctx) {
       const off = _lp.z > 1 || _lp.x < -1.1 || _lp.x > 1.1 || _lp.y < -1.1 || _lp.y > 1.1;
       d.btn.style.display = off ? 'none' : '';
       if (off) continue;
-      d.btn.style.left = `${((_lp.x * 0.5 + 0.5) * w).toFixed(1)}px`;
-      d.btn.style.top = `${((-_lp.y * 0.5 + 0.5) * h).toFixed(1)}px`;
+      if (!d.w) { d.w = d.btn.offsetWidth; d.h = d.btn.offsetHeight; }
+      d.x = (_lp.x * 0.5 + 0.5) * w;
+      // (as many lines up as it takes to clear the names already placed; the lower ones on top,
+      // so a higher one's reach down to its plate never covers them)
+      let top = (-_lp.y * 0.5 + 0.5) * h;
+      let line = 0;
+      for (let j = 0; j < i; j++) {
+        const o = S.tableDishes[j];
+        if (!o.shown || Math.abs(o.x - d.x) >= (o.w + d.w) / 2 + LABEL_GAP || Math.abs(o.y - top) >= d.h + LABEL_GAP) continue;
+        top = o.y - d.h - LABEL_GAP;
+        line += 1;
+        j = -1;   // (from the first again, a line up)
+      }
+      d.y = top;
+      d.shown = true;
+      d.btn.style.zIndex = String(20 - line - d.row * 5);
+      d.btn.style.left = `${d.x.toFixed(1)}px`;
+      d.btn.style.top = `${top.toFixed(1)}px`;
+      // (down to the plate's near edge on screen, and as wide as it)
+      const dist = Math.max(0.5, cam.position.distanceTo(d.dish.position));
+      const r = Math.max(PLATE_HIT_MIN, (PLATE_R * cam.projectionMatrix.elements[5] * h) / (2 * dist));
+      _lp.copy(d.dish.position).project(cam);
+      d.btn.style.setProperty('--hit-w', `${(r * 2).toFixed(0)}px`);
+      d.btn.style.setProperty('--hit-h', `${Math.max(0, (-_lp.y * 0.5 + 0.5) * h - top + r * 0.8).toFixed(0)}px`);
     }
   };
   // Pick food (a controller's A / the phone's interact): the names become a menu — the uiNav menu
@@ -627,8 +670,8 @@ export function installTownRestaurant(T, ctx) {
     S.welcomeAt = T.simT;
     if (S.serving) return;
     T.feedLine(inHours()
-      ? 'The restaurant — it\'s the dinner rush! Start serving at the big table at the back. No dishes? They\'ll order what you can cook (dearer).'
-      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big table at the back. Chop fish at the table on the left.');
+      ? 'The restaurant — it\'s the dinner rush! Start serving at the big tables at the back. No dishes? They\'ll order what you can cook (dearer).'
+      : 'The restaurant. The dinner rush is from 5 to 8 — serve it from the big tables at the back. Chop fish at the table on the left.');
   };
 
   // ── Each frame (townMode.js update) ──
@@ -686,7 +729,12 @@ export function installTownRestaurant(T, ctx) {
     const t = THREE.MathUtils.clamp((bd - FOCUS_NEAR) / (FOCUS_FAR - FOCUS_NEAR), 0, 1);
     _focus.w = 1 - t * t * (3 - 2 * t);
     _focus.key = best.key;
-    _focusAt.set(best.world.x, best.world.y, best.world.z);
+    if (best.counter) {
+      // (the long serving counter: square on to the part of it they're at, not round to its middle)
+      const along = (v, a, b) => THREE.MathUtils.clamp(v, a + FOCUS_END_IN, b - FOCUS_END_IN);
+      const w = best.alongX ? P.house.toWorld(along(l.x, best.x0, best.x1), best.cz) : P.house.toWorld(best.cx, along(l.z, best.z0, best.z1));
+      _focusAt.set(w.x, best.world.y, w.z);
+    } else _focusAt.set(best.world.x, best.world.y, best.world.z);
     return _focus;
   };
   // The restaurant came down (townRebuild.js onRuinChange): the rush is over, everyone at the

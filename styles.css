@@ -1622,7 +1622,7 @@ body.settings-open #inventory-button {
 .town-cook-grid { margin-top: 10px; }
 
 /* The restaurant's dinner rush (src/town/townRestaurant.js): each dish's name over it on the back
-   table — tapped / clicked it's picked up; Pick food (a controller / the phone) makes them a menu */
+   tables — it or the plate under it (::after, sized by placeLabels) tapped / clicked, it's picked up; Pick food (a controller / the phone) makes them a menu */
 .town-dish-labels { position: absolute; inset: 0; pointer-events: none; }
 .town-dish-label {
   position: absolute;
@@ -1637,6 +1637,15 @@ body.settings-open #inventory-button {
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: background 0.12s var(--ease), border-color 0.12s var(--ease);
+}
+.town-dish-label::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: var(--hit-w, 0);
+  height: var(--hit-h, 0);
+  transform: translateX(-50%);
 }
 .town-dish-label:hover { background: var(--surface-strong); border-color: var(--accent-ring); }
 .town-dish-label:active { transform: translate(-50%, -100%) scale(0.96); }
