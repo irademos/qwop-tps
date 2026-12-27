@@ -18,6 +18,7 @@ import { createBlastDamage } from '../environment/blastDamage.js';
 import { measureTrunk } from '../environment/treeTrunks.js';
 import { registerMapMeshes, raycastMapSegment } from '../environment/mapCollision.js';
 import { updateBulletImpacts } from '../combat/bulletImpact.js';
+import { SKY_GLOW_GLSL, setWaterSkyTexture, syncWaterSky } from '../environment/waterSky.js';
 import { presetStyleReference, setStyleReference, stylizeObject } from '../environment/artStyle.js';
 import { paintTints, tintMapHouses } from '../environment/houseTints.js';
 import { clampWalkInCamera, collectWalkInHouses, dressWalkInHouses, resetWalkInHouses, updateWalkInHouses, walkInHouseAt, walkInTeleported } from '../environment/walkInHouses.js';
@@ -1393,6 +1394,7 @@ async function initCore(runtimeContext) {
       (texture) => {
         texture.image[2] = rotateSkyboxFaceClockwise(texture.image[2]);
         texture.needsUpdate = true;
+        setWaterSkyTexture(texture); // (mirrored on the water)
       }
     );
   scene.background = skyboxTexture;
@@ -1675,22 +1677,9 @@ async function initCore(runtimeContext) {
         uniform vec3 uSunDir;
         uniform float uStrength;
         varying vec3 vDir;
+        ${SKY_GLOW_GLSL}
         void main() {
-          vec3 d = normalize(vDir);
-          vec3 sunFlat = normalize(vec3(uSunDir.x, 0.0, uSunDir.z));
-          float toSun = max(dot(normalize(vec3(d.x, 0.0, d.z)), sunFlat), 0.0);
-          float h = max(d.y, 0.0);
-          float band = exp(-h * 5.0);                  // the horizon band
-          float sunSide = pow(toSun, 3.0);
-          float near = pow(max(dot(d, normalize(uSunDir)), 0.0), 24.0); // round the sun itself
-          vec3 red = vec3(1.0, 0.28, 0.12);
-          vec3 orange = vec3(1.0, 0.58, 0.22);
-          vec3 pink = vec3(0.85, 0.45, 0.65);
-          vec3 col = mix(orange, red, clamp(1.0 - h * 4.0, 0.0, 1.0) * (0.4 + 0.6 * sunSide));
-          col = mix(pink, col, clamp(band + sunSide, 0.0, 1.0));
-          col = mix(col, vec3(1.0, 0.85, 0.5), near);
-          float a = band * (0.3 + 0.7 * sunSide) + 0.18 * (1.0 - band) + near * 0.6;
-          gl_FragColor = vec4(col, clamp(a * uStrength, 0.0, 0.92));
+          gl_FragColor = skyGlowColor(normalize(vDir), uSunDir, uStrength);
         }`,
       side: THREE.BackSide,
       transparent: true,
@@ -1714,9 +1703,10 @@ async function initCore(runtimeContext) {
     g.material.uniforms.uStrength.value = strength;
     g.material.uniforms.uSunDir.value.copy(_sunOffset).normalize();
   };
-  // (before each render: the dome stays centred on the camera)
+  // (before each render: the dome stays centred on the camera, the water mirrors the sky as it is)
   const _syncSkyGlow = () => {
     if (_skyGlow?.visible) _skyGlow.position.copy(camera.position);
+    syncWaterSky(scene, _skyGlow);
   };
   const _applySun = () => {
     // (the water: dimmed with the night, whatever else applies)

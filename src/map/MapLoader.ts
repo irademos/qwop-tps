@@ -50,6 +50,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import JSZip from 'jszip'
+import { SKY_GLOW_GLSL, WATER_SKY_DOWN, WATER_SKY_GRAZING, waterSkyUniforms } from '../environment/waterSky.js'
 
 // ── Exported constants ─────────────────────────────────────────────────────
 // These define the fixed terrain resolution used by both editor and runtime.
@@ -979,6 +980,7 @@ const WATER_VERT = /* glsl */`
 #include <fog_pars_vertex>
 uniform float uTime;
 varying vec3  vWorld;
+varying vec3  vWorldPos;
 
 void main() {
   vWorld = position;
@@ -987,6 +989,7 @@ void main() {
              + sin(pos.z * 2.2 + uTime * 1.0) * 0.02
              + sin((pos.x + pos.z) * 1.2 - uTime * 0.8) * 0.01;
   pos.y += wave;
+  vWorldPos = (modelMatrix * vec4(pos, 1.0)).xyz;
   vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
@@ -1000,7 +1003,15 @@ uniform float uOpacity;
 uniform float uTime;
 uniform float uBrightness;
 varying vec3  vWorld;
+varying vec3  vWorldPos;
+// (game edit) the sky mirrored on it — src/environment/waterSky.js
+uniform samplerCube uSky;
+uniform float uSkyMix;
+uniform float uSkyIntensity;
+uniform float uSkyGlow;
+uniform vec3  uSkySunDir;
 #include <fog_pars_fragment>
+${SKY_GLOW_GLSL}
 
 void main() {
   // World-space UV for repeating pattern independent of polygon size
@@ -1019,7 +1030,37 @@ void main() {
   color += shimmer * 0.07;
   color *= uBrightness;
 
-  gl_FragColor = vec4(color, uOpacity);
+  float alpha = uOpacity;
+
+  // The sky's mirror image, seen from above only
+  vec3 toEye = cameraPosition - vWorldPos;
+  if (uSkyMix > 0.0 && toEye.y > 0.0) {
+    float dist = length(toEye);
+    vec3 V = toEye / dist;
+    // Broad ripples wobble its edges (calmer far off, where they'd be finer than a pixel)
+    vec2 p = vWorldPos.xz;
+    float amp = 0.004 + 0.028 / (1.0 + dist * 0.06);
+    vec2 tilt = vec2(
+      sin(p.x * 0.9 + p.y * 0.35 + uTime * 0.9) + 0.6 * sin(p.x * 0.4 - p.y * 1.7 - uTime * 1.2),
+      sin(p.y * 1.1 - p.x * 0.3 + uTime * 0.8) + 0.6 * sin(p.y * 2.3 + p.x * 0.7 - uTime * 1.3)
+    ) * amp;
+    vec3 R = reflect(-V, normalize(vec3(tilt.x, 1.0, tilt.y)));
+    R.y = max(R.y, 0.02);      // (never the skybox's own lower half)
+    R = normalize(R);
+    // (a mip softer, so far ripples don't sparkle)
+    vec3 sky = textureCube(uSky, vec3(-R.x, R.yz), 1.0).rgb * uSkyIntensity;
+    sky = sRGBTransferOETF(vec4(sky, 1.0)).rgb;   // (this shader's colours are written as they are)
+    if (uSkyGlow > 0.0) {
+      vec4 glow = skyGlowColor(R, uSkySunDir, uSkyGlow);
+      sky = mix(sky, glow.rgb, glow.a);
+    }
+    float graze = 1.0 - V.y;
+    float k = mix(${WATER_SKY_DOWN.toFixed(3)}, ${WATER_SKY_GRAZING.toFixed(3)}, graze * graze) * uSkyMix;
+    color = mix(color, sky, k);
+    alpha = mix(alpha, 1.0, k);
+  }
+
+  gl_FragColor = vec4(color, alpha);
   #include <fog_fragment>
 }
 `
@@ -1040,6 +1081,7 @@ export function createWaterMaterial(): THREE.ShaderMaterial {
       uDeepColor:    { value: new THREE.Color('#1a5b8e') },
       uOpacity:      { value: 0.78 },
       uBrightness:   { value: 1 },   // × the colour (the game dims it at night)
+      ...waterSkyUniforms,           // (game edit) shared by every water material, not cloned
     },
     transparent: true,
     depthWrite:  false,
